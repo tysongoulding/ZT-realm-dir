@@ -512,12 +512,30 @@ function NS.ExtractLinkInfo(input)
     return sanitizeRecipeName(plain), nil, nil
 end
 
-local function upsertShardRecipe(shard, recipeName, profession, link, reagents, addedAt)
+local function getCatalogBackfill(recipeName)
+    if type(NS.GetCatalogRecipe) == "function" then
+        return NS.GetCatalogRecipe(recipeName)
+    end
+    return nil
+end
+
+local function upsertShardRecipe(shard, recipeName, profession, link, reagents, addedAt, spellID, itemID)
     local clean = sanitizeRecipeName(recipeName)
     if clean == "" then
         return nil
     end
-    local normProf = (NS.NormalizeProfession and NS.NormalizeProfession(profession)) or profession
+    local cat = getCatalogBackfill(clean)
+    local explicitProf = (NS.NormalizeProfession and NS.NormalizeProfession(profession)) or trim(profession or "")
+    local normProf = explicitProf
+    if normProf == "" and cat and type(cat.profession) == "string" and cat.profession ~= "" then
+        normProf = cat.profession
+    end
+    local explicitMats = normalizeReagentsList(reagents)
+    local catMats = (cat and type(cat.reagents) == "table" and #cat.reagents > 0) and normalizeReagentsList(cat.reagents) or {}
+    local resolvedSpellID = spellID or (cat and cat.spellID) or nil
+    local resolvedItemID = itemID or (cat and cat.itemID) or nil
+    local resolvedMinSkill = (cat and cat.minSkill) or nil
+
     local existing = shard.recipes[clean]
     local now = addedAt or nowTime()
     if type(existing) ~= "table" then
@@ -525,20 +543,39 @@ local function upsertShardRecipe(shard, recipeName, profession, link, reagents, 
             name = clean,
             profession = normProf or "",
             link = link,
-            reagents = normalizeReagentsList(reagents),
+            reagents = (#explicitMats > 0) and explicitMats or catMats,
+            spellID = resolvedSpellID,
+            itemID = resolvedItemID,
+            minSkill = resolvedMinSkill,
             addedAt = now,
         }
         shard.recipes[clean] = existing
     else
-        if normProf and normProf ~= "" then
+        if explicitProf ~= "" then
+            existing.profession = explicitProf
+        elseif (not existing.profession or existing.profession == "") and normProf ~= "" then
             existing.profession = normProf
         end
         if link and link ~= "" then
             existing.link = link
         end
-        local normMats = normalizeReagentsList(reagents)
-        if #normMats > 0 then
-            existing.reagents = normMats
+        if #explicitMats > 0 then
+            existing.reagents = explicitMats
+        elseif (type(existing.reagents) ~= "table" or #existing.reagents == 0) and #catMats > 0 then
+            existing.reagents = catMats
+        end
+        if spellID then
+            existing.spellID = spellID
+        elseif not existing.spellID and resolvedSpellID then
+            existing.spellID = resolvedSpellID
+        end
+        if itemID then
+            existing.itemID = itemID
+        elseif not existing.itemID and resolvedItemID then
+            existing.itemID = resolvedItemID
+        end
+        if not existing.minSkill and resolvedMinSkill then
+            existing.minSkill = resolvedMinSkill
         end
         if not existing.addedAt or existing.addedAt == 0 then
             existing.addedAt = now
@@ -566,6 +603,8 @@ function NS.GetLocalCatalog()
                             profession = (NS.NormalizeProfession and NS.NormalizeProfession(rEntry.profession or profName)) or profName,
                             link = rEntry.link,
                             reagents = normalizeReagentsList(rEntry.reagents),
+                            spellID = rEntry.spellID,
+                            itemID = rEntry.itemID,
                             addedAt = tonumber(rEntry.addedAt) or 0,
                         }
                     end
@@ -590,12 +629,20 @@ function NS.GetLocalCatalog()
                     if rEntry.profession and rEntry.profession ~= "" then
                         existing.profession = (NS.NormalizeProfession and NS.NormalizeProfession(rEntry.profession)) or rEntry.profession
                     end
+                    if rEntry.spellID and not existing.spellID then
+                        existing.spellID = rEntry.spellID
+                    end
+                    if rEntry.itemID and not existing.itemID then
+                        existing.itemID = rEntry.itemID
+                    end
                 else
                     catalog[clean] = {
                         name = clean,
                         profession = (NS.NormalizeProfession and NS.NormalizeProfession(rEntry.profession)) or rEntry.profession or "",
                         link = rEntry.link,
                         reagents = mats,
+                        spellID = rEntry.spellID,
+                        itemID = rEntry.itemID,
                         addedAt = tonumber(rEntry.addedAt) or 0,
                     }
                 end
@@ -678,7 +725,7 @@ function NS.HydrateLocalCatalogToShard()
                 primaryProf = entry.profession
             end
         end
-        upsertShardRecipe(shard, rName, entry.profession, entry.link, entry.reagents, entry.addedAt)
+        upsertShardRecipe(shard, rName, entry.profession, entry.link, entry.reagents, entry.addedAt, entry.spellID, entry.itemID)
     end
     if primaryProf and primaryProf ~= "" then
         rec.profession = primaryProf
@@ -1111,9 +1158,12 @@ function NS.LinkRecipe(recipeInput, profession, reagentsInput)
         return false, "Invalid recipe name or link."
     end
 
+    local cat = getCatalogBackfill(cleanName)
     local normProf = NS.NormalizeProfession and NS.NormalizeProfession(profession)
     if not normProf or normProf == "" then
-        if linkType == "enchant" then
+        if cat and type(cat.profession) == "string" and cat.profession ~= "" then
+            normProf = cat.profession
+        elseif linkType == "enchant" then
             normProf = "Enchanting"
         else
             local me = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey()
@@ -1130,11 +1180,17 @@ function NS.LinkRecipe(recipeInput, profession, reagentsInput)
     local reagents = NS.ParseReagentsText(reagentsInput)
     local now = nowTime()
     local existing = charDB.linkedRecipes[cleanName]
+    local finalReagents = (#reagents > 0) and reagents or ((existing and existing.reagents) or {})
+    if #finalReagents == 0 and cat and type(cat.reagents) == "table" and #cat.reagents > 0 then
+        finalReagents = normalizeReagentsList(cat.reagents)
+    end
     local entry = {
         name = cleanName,
         profession = normProf,
         link = rawLink or (existing and existing.link),
-        reagents = (#reagents > 0) and reagents or ((existing and existing.reagents) or {}),
+        reagents = finalReagents,
+        spellID = (existing and existing.spellID) or (cat and cat.spellID) or nil,
+        itemID = (existing and existing.itemID) or (cat and cat.itemID) or nil,
         addedAt = (existing and existing.addedAt and existing.addedAt > 0) and existing.addedAt or now,
     }
 
@@ -1365,8 +1421,9 @@ function NS.ParseTradeMessage(msg, sender, channelName, now)
                 existing.recipes[rName] = true
                 added = true
             end
-            local profGuess = links[i].linkType == "enchant" and "Enchanting" or existing.profession
-            upsertShardRecipe(shard, rName, profGuess, links[i].link, nil, currentTime)
+            local cat = getCatalogBackfill(rName)
+            local profGuess = (cat and cat.profession) or (links[i].linkType == "enchant" and "Enchanting") or existing.profession
+            upsertShardRecipe(shard, rName, profGuess, links[i].link, nil, currentTime, cat and cat.spellID, cat and cat.itemID)
         end
         if added then
             notifyUpdated()
@@ -1380,8 +1437,15 @@ function NS.ParseTradeMessage(msg, sender, channelName, now)
     for i = 1, #links do
         local rName = links[i].name
         rec.recipes[rName] = true
-        local profGuess = links[i].linkType == "enchant" and "Enchanting" or ""
-        upsertShardRecipe(shard, rName, profGuess, links[i].link, nil, currentTime)
+        local cat = getCatalogBackfill(rName)
+        local profGuess = (cat and cat.profession) or (links[i].linkType == "enchant" and "Enchanting") or ""
+        local rEntry = upsertShardRecipe(shard, rName, profGuess, links[i].link, nil, currentTime, cat and cat.spellID, cat and cat.itemID)
+        if rEntry and rEntry.profession and rEntry.profession ~= "" then
+            rec.professions[rEntry.profession] = true
+            if not rec.profession or rec.profession == "" then
+                rec.profession = rEntry.profession
+            end
+        end
     end
 
     notifyUpdated()
@@ -2006,7 +2070,13 @@ function NS.HandleAddonMessage(prefix, message, channel, sender)
             local clean = sanitizeRecipeName(rName)
             if clean ~= "" then
                 rec.recipes[clean] = true
-                upsertShardRecipe(shard, clean, prof, nil, nil, now)
+                local rEntry = upsertShardRecipe(shard, clean, prof, nil, nil, now)
+                if rEntry and rEntry.profession and rEntry.profession ~= "" then
+                    rec.professions[rEntry.profession] = true
+                    if not rec.profession or rec.profession == "" then
+                        rec.profession = rEntry.profession
+                    end
+                end
             end
         end
 

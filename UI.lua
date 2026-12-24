@@ -113,9 +113,9 @@ local THEME = {
     rowHoverBg          = { 0.12, 0.16, 0.25, 0.95 },
     rowSelectedBg       = { 0.13, 0.18, 0.29, 0.98 },
 
-    statusOnline        = { 0.13, 0.85, 0.45, 1.00 },
-    statusTrade         = { 0.98, 0.75, 0.14, 1.00 },
-    statusOffline       = { 0.39, 0.45, 0.55, 1.00 },
+    statusOnline        = { 0.10, 0.85, 0.42, 1.00 },
+    statusTrade         = { 0.95, 0.68, 0.14, 1.00 },
+    statusOffline       = { 0.45, 0.50, 0.58, 1.00 },
 }
 NS.Theme = THEME
 
@@ -629,16 +629,16 @@ function NS.FormatCrafterRow(entry)
     local indicator = NS.FormatStatusIndicator(entry.status, entry.isSpotlight)
     local displayName = entry.displayName or (NS.FormatDisplayName and NS.FormatDisplayName(entry.name)) or tostring(entry.name or "")
     if entry.isOffline or entry.status == "offline" then
-        return string.format("%s |cff64748b%s|r", indicator, displayName)
+        return string.format("%s |cff777777%s  Offline|r", indicator, displayName)
     elseif entry.status == "trade" then
-        return string.format("%s |cffffd27f%s|r  |cfff59e0bSeen in Trade|r", indicator, displayName)
+        return string.format("%s |cffffd27f%s|r  |cfff59e0bSeen in Trade|r  |cff64748bRight-click to whisper|r", indicator, displayName)
     else
         local loc = entry.locationText or "Online"
         local notePart = ""
         if entry.spotlight and type(entry.spotlight.note) == "string" and entry.spotlight.note ~= "" then
             notePart = " |cffffd100(" .. entry.spotlight.note .. ")|r"
         end
-        return string.format("%s |cfff1f5f9%s|r%s  |cff94a3b8%s|r", indicator, displayName, notePart, loc)
+        return string.format("%s |cffffffff%s|r%s  |cff94a3b8%s|r  |cff64748bRight-click to whisper|r", indicator, displayName, notePart, loc)
     end
 end
 
@@ -692,6 +692,11 @@ local function normalizeSearchScope(scope)
     return nil
 end
 
+local RECIPE_VISIBLE_ROWS = 6
+local CRAFTER_VISIBLE_ROWS = 5
+NS.RECIPE_VISIBLE_ROWS = RECIPE_VISIBLE_ROWS
+NS.CRAFTER_VISIBLE_ROWS = CRAFTER_VISIBLE_ROWS
+
 local uiState = {
     query = "",
     searchScope = "all",
@@ -702,6 +707,9 @@ local uiState = {
     linkerOpen = false,
     adminOpen = false,
     linkerRecipeFocused = false,
+    recipeScrollOffset = 0,
+    crafterScrollOffset = 0,
+    lastFilterSig = nil,
     lastQueryResult = nil,
     lastCrafterRows = {},
 }
@@ -710,6 +718,83 @@ NS.UIState = uiState
 
 function NS.GetSearchScope()
     return uiState.searchScope or "all"
+end
+
+local function sortCrafterRows(rows, sortMode)
+    table.sort(rows, function(a, b)
+        if sortMode == "alpha" then
+            if a.isOffline ~= b.isOffline then
+                return not a.isOffline
+            end
+            return a.name < b.name
+        elseif sortMode == "closest" then
+            if a.isOffline ~= b.isOffline then
+                return not a.isOffline
+            end
+            if a.sameZone ~= b.sameZone then
+                return a.sameZone
+            end
+            if a.distance ~= b.distance then
+                return a.distance < b.distance
+            end
+            if a.statusRank ~= b.statusRank then
+                return a.statusRank < b.statusRank
+            end
+            return a.name < b.name
+        else
+            -- online_first: Spotlight -> Online -> Trade -> Offline -> Closest -> Name
+            if a.isOffline ~= b.isOffline then
+                return not a.isOffline
+            end
+            if a.isSpotlight ~= b.isSpotlight then
+                return a.isSpotlight
+            end
+            if a.statusRank ~= b.statusRank then
+                return a.statusRank < b.statusRank
+            end
+            if a.sameZone ~= b.sameZone then
+                return a.sameZone
+            end
+            if a.distance ~= b.distance then
+                return a.distance < b.distance
+            end
+            return a.name < b.name
+        end
+    end)
+    return rows
+end
+
+local function lookupRecipeMeta(shard, recipeName)
+    if type(recipeName) ~= "string" or recipeName == "" then
+        return nil
+    end
+    local live = shard and shard.recipes and shard.recipes[recipeName] or nil
+    if not live and shard and type(shard.recipes) == "table" then
+        local targetLower = recipeName:lower()
+        for rName, rMeta in pairs(shard.recipes) do
+            if type(rMeta) == "table" and tostring(rName):lower() == targetLower then
+                live = rMeta
+                break
+            end
+        end
+    end
+    local cat = (type(NS.GetCatalogRecipe) == "function") and NS.GetCatalogRecipe(recipeName) or nil
+    if not live and not cat then
+        return nil
+    end
+    local liveMats = (live and type(live.reagents) == "table" and #live.reagents > 0) and live.reagents or nil
+    local catMats = (cat and type(cat.reagents) == "table" and #cat.reagents > 0) and cat.reagents or nil
+    return {
+        name = (live and live.name) or (cat and cat.name) or recipeName,
+        profession = (live and live.profession and live.profession ~= "" and live.profession) or (cat and cat.profession) or "",
+        link = live and live.link or nil,
+        reagents = liveMats or catMats or {},
+        spellID = (live and live.spellID) or (cat and cat.spellID) or nil,
+        itemID = (live and live.itemID) or (cat and cat.itemID) or nil,
+        minSkill = (live and live.minSkill) or (cat and cat.minSkill) or 1,
+        addedAt = (live and tonumber(live.addedAt)) or 0,
+        isCatalog = (cat ~= nil),
+    }
 end
 
 function NS.GetRecipeCrafters(recipeName, opts)
@@ -725,7 +810,7 @@ function NS.GetRecipeCrafters(recipeName, opts)
         return {}
     end
     local targetLower = targetRecipe:lower()
-    local recipeMeta = shard.recipes[targetRecipe]
+    local recipeMeta = lookupRecipeMeta(shard, targetRecipe)
     local recipeProf = recipeMeta and recipeMeta.profession or nil
 
     local onlineOnly = opts.onlineOnly == true
@@ -775,7 +860,7 @@ function NS.GetRecipeCrafters(recipeName, opts)
                         distance = distance,
                         locationText = locationText,
                         canWhisper = not isOffline,
-                        colorPrefix = isOffline and "|cff64748b" or "|cfff1f5f9",
+                        colorPrefix = isOffline and "|cff777777" or "|cffffffff",
                     }
                     row.formattedText = NS.FormatCrafterRow(row)
                     rows[#rows + 1] = row
@@ -784,48 +869,7 @@ function NS.GetRecipeCrafters(recipeName, opts)
         end
     end
 
-    table.sort(rows, function(a, b)
-        if sortMode == "alpha" then
-            if a.isOffline ~= b.isOffline then
-                return not a.isOffline
-            end
-            return a.name < b.name
-        elseif sortMode == "closest" then
-            if a.isOffline ~= b.isOffline then
-                return not a.isOffline
-            end
-            if a.sameZone ~= b.sameZone then
-                return a.sameZone
-            end
-            if a.distance ~= b.distance then
-                return a.distance < b.distance
-            end
-            if a.statusRank ~= b.statusRank then
-                return a.statusRank < b.statusRank
-            end
-            return a.name < b.name
-        else
-            -- online_first: Spotlight -> Online -> Trade -> Offline -> Closest -> Name
-            if a.isOffline ~= b.isOffline then
-                return not a.isOffline
-            end
-            if a.isSpotlight ~= b.isSpotlight then
-                return a.isSpotlight
-            end
-            if a.statusRank ~= b.statusRank then
-                return a.statusRank < b.statusRank
-            end
-            if a.sameZone ~= b.sameZone then
-                return a.sameZone
-            end
-            if a.distance ~= b.distance then
-                return a.distance < b.distance
-            end
-            return a.name < b.name
-        end
-    end)
-
-    return rows
+    return sortCrafterRows(rows, sortMode)
 end
 
 function NS.QueryDirectory(queryOrOpts, extraOpts)
@@ -868,61 +912,178 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
     else
         filterProf = nil
     end
+    local filterProfLower = filterProf and filterProf:lower() or nil
 
     local onlineOnly = opts.onlineOnly == true
     local sortMode = opts.sortMode or "online_first"
 
-    -- Collect every known recipe across shard.recipes and shard.crafters
-    local recipeSet = {}
-    for rName, rMeta in pairs(shard.recipes or {}) do
-        if type(rMeta) == "table" then
-            recipeSet[rName] = rMeta
-        end
+    local playerMapID, playerX, playerY = 0, 0, 0
+    if NS.GetPlayerLocation then
+        playerMapID, playerX, playerY = NS.GetPlayerLocation()
     end
-    for _, crafter in pairs(shard.crafters or {}) do
+
+    -- 1. Single-pass index of all shard crafters by recipeLower for fast O(N) queries across 2,376+ recipes
+    local craftersByRecipeLower = {}
+    local crafterExtraRecipes = {}
+    local spotlightCache = {}
+
+    local function getCachedSpotlight(normName, profKey)
+        local ck = normName .. "|" .. tostring(profKey or "")
+        local cached = spotlightCache[ck]
+        if cached ~= nil then
+            return cached.isSpot, cached.entry
+        end
+        local isSpot, spotEntry = false, nil
+        if NS.IsCrafterSpotlighted then
+            isSpot, spotEntry = NS.IsCrafterSpotlighted(normName, profKey, currentTime)
+        end
+        spotlightCache[ck] = { isSpot = isSpot, entry = spotEntry }
+        return isSpot, spotEntry
+    end
+
+    for normName, crafter in pairs(shard.crafters or {}) do
         if type(crafter) == "table" and type(crafter.recipes) == "table" then
-            for rName, enabled in pairs(crafter.recipes) do
-                if enabled and not recipeSet[rName] then
-                    recipeSet[rName] = {
-                        name = rName,
-                        profession = crafter.profession or "",
-                        reagents = {},
-                        addedAt = crafter.lastSeen or 0,
-                    }
+            local status, statusRank = NS.GetCrafterStatus(crafter, currentTime)
+            local isOffline = (status == "offline")
+            if (not onlineOnly) or (not isOffline) then
+                local sameZone, distance, locationText = NS.GetCrafterLocationInfo(crafter, playerMapID, playerX, playerY)
+                if isOffline then
+                    locationText = "Offline"
+                end
+                local displayName = (NS.FormatDisplayName and NS.FormatDisplayName(normName)) or normName
+                local baseInfo = {
+                    name = normName,
+                    nameLower = normName:lower(),
+                    displayName = displayName,
+                    displayLower = displayName:lower(),
+                    crafter = crafter,
+                    status = status,
+                    statusRank = statusRank,
+                    isOnline = (status == "online"),
+                    isTrade = (status == "trade"),
+                    isOffline = isOffline,
+                    sameZone = sameZone,
+                    distance = distance,
+                    locationText = locationText,
+                    canWhisper = not isOffline,
+                    colorPrefix = isOffline and "|cff777777" or "|cffffffff",
+                }
+                for rName, enabled in pairs(crafter.recipes) do
+                    if enabled then
+                        local rk = tostring(rName):lower()
+                        local bucket = craftersByRecipeLower[rk]
+                        if not bucket then
+                            bucket = {}
+                            craftersByRecipeLower[rk] = bucket
+                        end
+                        bucket[#bucket + 1] = baseInfo
+                        if not crafterExtraRecipes[rk] then
+                            crafterExtraRecipes[rk] = {
+                                name = tostring(rName),
+                                profession = crafter.profession or "",
+                                addedAt = crafter.lastSeen or 0,
+                            }
+                        end
+                    end
                 end
             end
         end
     end
 
+    -- 2. Index live shard.recipes by lowercase key
+    local liveRecipesByLower = {}
+    for rName, rMeta in pairs(shard.recipes or {}) do
+        if type(rMeta) == "table" then
+            local displayName = (type(rMeta.name) == "string" and rMeta.name ~= "") and rMeta.name or tostring(rName)
+            liveRecipesByLower[displayName:lower()] = rMeta
+        end
+    end
+
+    -- 3. Merge full WoW: Forever RecipesCatalog (2,376 recipes) + live shard.recipes + crafter-only recipes
+    local mergedList = {}
+    local seenLower = {}
+
+    if type(NS.BuildCatalogIndex) == "function" then
+        local _, catalogList = NS.BuildCatalogIndex()
+        for i = 1, #catalogList do
+            local cat = catalogList[i]
+            local rk = cat.key
+            local live = liveRecipesByLower[rk]
+            seenLower[rk] = true
+
+            local prof = (live and live.profession and live.profession ~= "" and live.profession) or cat.profession or ""
+            local useLiveMats = (live and type(live.reagents) == "table" and #live.reagents > 0)
+            local reagents = useLiveMats and live.reagents or cat.reagents
+            mergedList[#mergedList + 1] = {
+                key = rk,
+                name = (live and live.name and live.name ~= "" and live.name) or cat.name,
+                profession = prof,
+                link = live and live.link or nil,
+                reagents = reagents,
+                reagentsSearch = (not useLiveMats) and cat.reagentsSearch or nil,
+                spellID = (live and live.spellID) or cat.spellID,
+                itemID = (live and live.itemID) or cat.itemID,
+                minSkill = (live and live.minSkill) or cat.minSkill or 1,
+                addedAt = (live and tonumber(live.addedAt)) or 0,
+                isCatalog = true,
+            }
+        end
+    end
+
+    for rk, live in pairs(liveRecipesByLower) do
+        if not seenLower[rk] then
+            seenLower[rk] = true
+            local name = (type(live.name) == "string" and live.name ~= "") and live.name or rk
+            mergedList[#mergedList + 1] = {
+                key = rk,
+                name = name,
+                profession = live.profession or "",
+                link = live.link,
+                reagents = live.reagents or {},
+                spellID = live.spellID,
+                itemID = live.itemID,
+                minSkill = live.minSkill or 1,
+                addedAt = tonumber(live.addedAt) or 0,
+                isCatalog = false,
+            }
+        end
+    end
+
+    for rk, extra in pairs(crafterExtraRecipes) do
+        if not seenLower[rk] then
+            seenLower[rk] = true
+            mergedList[#mergedList + 1] = {
+                key = rk,
+                name = extra.name,
+                profession = extra.profession or "",
+                link = nil,
+                reagents = {},
+                minSkill = 1,
+                addedAt = tonumber(extra.addedAt) or 0,
+                isCatalog = false,
+            }
+        end
+    end
+
+    -- 4. Filter, match & score all merged recipes
     local matchedPlayersMap = {}
     local results = {}
     local checkRecipes = (scope == "all" or scope == "recipes")
     local checkMaterials = (scope == "all" or scope == "materials")
     local checkPlayers = (scope == "all" or scope == "players")
 
-    for rName, rMeta in pairs(recipeSet) do
+    for i = 1, #mergedList do
+        local rMeta = mergedList[i]
         local prof = rMeta.profession or ""
-        local profOk = (filterProf == nil) or (prof:lower() == filterProf:lower())
+        local profLower = prof:lower()
+        local profOk = (filterProfLower == nil) or (profLower == filterProfLower)
 
         if profOk then
-            local allCrafters = NS.GetRecipeCrafters(rName, {
-                onlineOnly = onlineOnly,
-                sortMode = sortMode,
-                now = currentTime,
-            })
+            local rawCrafters = craftersByRecipeLower[rMeta.key]
+            local hasAnyCrafter = (rawCrafters ~= nil and #rawCrafters > 0)
 
-            local onlineCount = 0
-            local tradeCount = 0
-            for i = 1, #allCrafters do
-                if allCrafters[i].isOnline then
-                    onlineCount = onlineCount + 1
-                elseif allCrafters[i].isTrade then
-                    tradeCount = tradeCount + 1
-                end
-            end
-
-            -- If onlineOnly is enabled, skip recipes with 0 matching visible crafters
-            if (not onlineOnly) or (#allCrafters > 0) then
+            -- If onlineOnly is true, skip recipes with 0 online/trade crafters immediately
+            if (not onlineOnly) or hasAnyCrafter then
                 local matchRecipe = false
                 local matchMaterial = false
                 local matchPlayer = false
@@ -933,42 +1094,92 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                 else
                     -- 1. Match recipe name (and profession when scope == "all")
                     if checkRecipes then
-                        if rName:lower():find(q, 1, true) then
+                        if rMeta.key:find(q, 1, true) then
                             matchRecipe = true
-                        elseif scope == "all" and prof:lower():find(q, 1, true) then
+                        elseif scope == "all" and profLower:find(q, 1, true) then
                             matchRecipe = true
                         end
                     end
 
                     -- 2. Match crafting material name
-                    if checkMaterials and type(rMeta.reagents) == "table" then
-                        for i = 1, #rMeta.reagents do
-                            local mat = rMeta.reagents[i]
-                            if type(mat) == "table" and type(mat.name) == "string" and mat.name:lower():find(q, 1, true) then
-                                matchMaterial = true
-                                matchedMaterialName = mat.name
-                                break
+                    if checkMaterials and type(rMeta.reagents) == "table" and #rMeta.reagents > 0 then
+                        local maybeMat = (not rMeta.reagentsSearch) or (rMeta.reagentsSearch:find(q, 1, true) ~= nil)
+                        if maybeMat then
+                            for j = 1, #rMeta.reagents do
+                                local mat = rMeta.reagents[j]
+                                if type(mat) == "table" and type(mat.name) == "string" and mat.name:lower():find(q, 1, true) then
+                                    matchMaterial = true
+                                    matchedMaterialName = mat.name
+                                    break
+                                end
                             end
                         end
                     end
 
                     -- 3. Match any player who crafts this recipe
-                    if checkPlayers then
-                        for i = 1, #allCrafters do
-                            local c = allCrafters[i]
-                            if c.name:lower():find(q, 1, true) or c.displayName:lower():find(q, 1, true) then
+                    if checkPlayers and hasAnyCrafter then
+                        for j = 1, #rawCrafters do
+                            local bc = rawCrafters[j]
+                            if bc.nameLower:find(q, 1, true) or bc.displayLower:find(q, 1, true) then
                                 matchPlayer = true
-                                matchedPlayersMap[c.name] = c
                             end
                         end
                     end
                 end
 
                 if matchRecipe or matchMaterial or matchPlayer then
+                    local allCrafters = {}
+                    local onlineCount = 0
+                    local tradeCount = 0
+                    local hasOnlineSpotlight = false
+
+                    if hasAnyCrafter then
+                        for j = 1, #rawCrafters do
+                            local bc = rawCrafters[j]
+                            local isSpot, spotEntry = getCachedSpotlight(bc.name, prof ~= "" and prof or bc.crafter.profession)
+                            local row = {
+                                name = bc.name,
+                                displayName = bc.displayName,
+                                crafter = bc.crafter,
+                                status = bc.status,
+                                statusRank = bc.statusRank,
+                                isOnline = bc.isOnline,
+                                isTrade = bc.isTrade,
+                                isOffline = bc.isOffline,
+                                isSpotlight = isSpot,
+                                spotlight = spotEntry,
+                                sameZone = bc.sameZone,
+                                distance = bc.distance,
+                                locationText = bc.locationText,
+                                canWhisper = bc.canWhisper,
+                                colorPrefix = bc.colorPrefix,
+                            }
+                            row.formattedText = NS.FormatCrafterRow(row)
+                            allCrafters[#allCrafters + 1] = row
+
+                            if row.isOnline then
+                                onlineCount = onlineCount + 1
+                                if row.isSpotlight then
+                                    hasOnlineSpotlight = true
+                                end
+                            elseif row.isTrade then
+                                tradeCount = tradeCount + 1
+                            end
+                            if matchPlayer and (bc.nameLower:find(q, 1, true) or bc.displayLower:find(q, 1, true)) then
+                                matchedPlayersMap[row.name] = row
+                            end
+                        end
+                        sortCrafterRows(allCrafters, sortMode)
+                    end
+
                     results[#results + 1] = {
-                        name = rName,
+                        name = rMeta.name,
                         profession = prof,
                         link = rMeta.link,
+                        spellID = rMeta.spellID,
+                        itemID = rMeta.itemID,
+                        minSkill = rMeta.minSkill or 1,
+                        isCatalog = rMeta.isCatalog,
                         reagents = rMeta.reagents or {},
                         reagentsSummary = NS.FormatReagentsSummary(rMeta.reagents, checkMaterials and q or ""),
                         matchedMaterial = matchedMaterialName,
@@ -977,6 +1188,7 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                             material = matchMaterial,
                             player = matchPlayer,
                         },
+                        hasOnlineSpotlight = hasOnlineSpotlight,
                         onlineCount = onlineCount,
                         tradeCount = tradeCount,
                         totalCount = #allCrafters,
@@ -992,14 +1204,22 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
         if sortMode == "alpha" then
             return a.name < b.name
         end
-        if (a.onlineCount > 0) ~= (b.onlineCount > 0) then
-            return a.onlineCount > 0
+        if a.hasOnlineSpotlight ~= b.hasOnlineSpotlight then
+            return a.hasOnlineSpotlight
         end
         if a.onlineCount ~= b.onlineCount then
             return a.onlineCount > b.onlineCount
         end
+        if a.tradeCount ~= b.tradeCount then
+            return a.tradeCount > b.tradeCount
+        end
         if a.totalCount ~= b.totalCount then
             return a.totalCount > b.totalCount
+        end
+        local aSkill = tonumber(a.minSkill) or 1
+        local bSkill = tonumber(b.minSkill) or 1
+        if aSkill ~= bSkill then
+            return aSkill < bSkill
         end
         return a.name < b.name
     end)
@@ -1078,8 +1298,8 @@ end
 
 local function createRecipeRow(parent, index)
     local row = CreateFrame("Button", nil, parent, getBackdropTemplate())
-    row:SetSize(430, 38)
-    row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -((index - 1) * 40))
+    row:SetSize(454, 30)
+    row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -((index - 1) * 32))
     row._rowIndex = index
     row._hovered = false
     row._isSelected = false
@@ -1088,27 +1308,27 @@ local function createRecipeRow(parent, index)
 
     row.accentBar = createColorBar(row, "OVERLAY", THEME.goldBar)
     if row.accentBar then
-        row.accentBar:SetSize(3, 38)
+        row.accentBar:SetSize(3, 30)
         row.accentBar:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
         row.accentBar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
         row.accentBar:Hide()
     end
 
-    row.titleText = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    row.titleText:SetPoint("TOPLEFT", row, "TOPLEFT", 9, -4)
+    row.titleText = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    row.titleText:SetPoint("TOPLEFT", row, "TOPLEFT", 9, -3)
     row.titleText:SetPoint("RIGHT", row, "RIGHT", -68, 0)
     if type(row.titleText.SetJustifyH) == "function" then
         row.titleText:SetJustifyH("LEFT")
     end
 
     row.countText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.countText:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -5)
+    row.countText:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -3)
     if type(row.countText.SetJustifyH) == "function" then
         row.countText:SetJustifyH("RIGHT")
     end
 
     row.subText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.subText:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 9, 4)
+    row.subText:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 9, 3)
     row.subText:SetPoint("RIGHT", row, "RIGHT", -8, 0)
     if type(row.subText.SetJustifyH) == "function" then
         row.subText:SetJustifyH("LEFT")
@@ -1127,10 +1347,14 @@ local function createRecipeRow(parent, index)
 end
 
 local function createCrafterRow(parent, index)
-    local row = CreateFrame("Frame", nil, parent, getBackdropTemplate())
-    row:SetSize(430, 26)
-    row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -((index - 1) * 28))
+    local row = CreateFrame("Button", nil, parent, getBackdropTemplate())
+    row:SetSize(454, 24)
+    row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -((index - 1) * 25))
     row._rowIndex = index
+    row._hovered = false
+    if type(row.RegisterForClicks) == "function" then
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    end
 
     applyBackdrop(row, (index % 2 == 0) and THEME.rowEvenBg or THEME.rowOddBg, THEME.btnGhostBorder)
 
@@ -1142,14 +1366,61 @@ local function createCrafterRow(parent, index)
 
     row.infoText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.infoText:SetPoint("LEFT", row, "LEFT", 22, 0)
-    row.infoText:SetPoint("RIGHT", row, "RIGHT", -86, 0)
+    row.infoText:SetPoint("RIGHT", row, "RIGHT", -82, 0)
     if type(row.infoText.SetJustifyH) == "function" then
         row.infoText:SetJustifyH("LEFT")
     end
 
-    row.whisperBtn = createFlatButton(row, 76, 20, "pill")
+    row.whisperBtn = createFlatButton(row, 72, 18, "pill")
     row.whisperBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
     row.whisperBtn:SetText("Whisper")
+
+    row:SetScript("OnClick", function(self, mouseButton)
+        local entry = self.entryData
+        if not entry then
+            return
+        end
+        if mouseButton == "RightButton" then
+            if entry.canWhisper and not entry.isOffline then
+                NS.PrefillWhisper(entry.name, self.recipeName)
+            end
+        end
+    end)
+
+    row:SetScript("OnEnter", function(self)
+        self._hovered = true
+        local entry = self.entryData
+        if entry and not entry.isOffline then
+            updateBackdropColors(self, THEME.rowHoverBg, THEME.cardBorder)
+        end
+        if entry and type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            local dName = entry.displayName or entry.name or ""
+            if entry.isOnline then
+                GameTooltip:AddLine("|cffffffff" .. dName .. " (Online)|r")
+                if entry.locationText and entry.locationText ~= "" then
+                    GameTooltip:AddLine(entry.locationText, 0.65, 0.75, 0.85)
+                end
+                GameTooltip:AddLine("Right-click to whisper", 0.10, 0.85, 0.42)
+            elseif entry.isTrade then
+                GameTooltip:AddLine("|cffffd27f" .. dName .. " (Seen in Trade)|r")
+                GameTooltip:AddLine("Right-click to whisper", 0.95, 0.68, 0.14)
+            else
+                GameTooltip:AddLine("|cff777777" .. dName .. " (Offline)|r")
+                GameTooltip:AddLine("Crafter is currently offline", 0.50, 0.55, 0.62)
+            end
+            GameTooltip:Show()
+        end
+    end)
+
+    row:SetScript("OnLeave", function(self)
+        self._hovered = false
+        local baseBg = ((self._rowIndex or 1) % 2 == 0) and THEME.rowEvenBg or THEME.rowOddBg
+        updateBackdropColors(self, baseBg, THEME.btnGhostBorder)
+        if type(GameTooltip) == "table" and type(GameTooltip.Hide) == "function" then
+            GameTooltip:Hide()
+        end
+    end)
 
     return row
 end
@@ -1391,6 +1662,244 @@ function NS.RefreshRightColumn()
     end
 end
 
+function NS.GetRecipeScrollState()
+    local recipes = (uiState.lastQueryResult and uiState.lastQueryResult.recipes) or {}
+    local total = #recipes
+    local maxOffset = math.max(0, total - RECIPE_VISIBLE_ROWS)
+    local offset = math.max(0, math.min(uiState.recipeScrollOffset or 0, maxOffset))
+    local firstVisible = total > 0 and (offset + 1) or 0
+    local lastVisible = total > 0 and math.min(total, offset + RECIPE_VISIBLE_ROWS) or 0
+    return {
+        offset = offset,
+        recipeScrollOffset = offset,
+        visibleRows = RECIPE_VISIBLE_ROWS,
+        total = total,
+        maxOffset = maxOffset,
+        firstVisible = firstVisible,
+        lastVisible = lastVisible,
+        poolSize = #recipeRows,
+    }
+end
+
+function NS.RenderRecipeList()
+    if not mainFrame then
+        return NS.GetRecipeScrollState()
+    end
+
+    local recipes = (uiState.lastQueryResult and uiState.lastQueryResult.recipes) or {}
+    local total = #recipes
+    local maxOffset = math.max(0, total - RECIPE_VISIBLE_ROWS)
+    local offset = math.max(0, math.min(uiState.recipeScrollOffset or 0, maxOffset))
+    uiState.recipeScrollOffset = offset
+
+    local firstVisible = total > 0 and (offset + 1) or 0
+    local lastVisible = total > 0 and math.min(total, offset + RECIPE_VISIBLE_ROWS) or 0
+
+    if mainFrame.recipeHeaderLabel then
+        if total > 0 then
+            mainFrame.recipeHeaderLabel:SetText(string.format("|cff94a3b8Recipes (%d-%d of %d)|r", firstVisible, lastVisible, total))
+        else
+            mainFrame.recipeHeaderLabel:SetText("|cff94a3b8Recipes (0)|r")
+        end
+    end
+    if mainFrame.recipeCountLabel then
+        if total > 0 then
+            mainFrame.recipeCountLabel:SetText(string.format("|cff94a3b8%d-%d / %d|r", firstVisible, lastVisible, total))
+        else
+            mainFrame.recipeCountLabel:SetText("|cff94a3b80 recipe(s)|r")
+        end
+    end
+
+    if mainFrame.recipePrevBtn then
+        setButtonEnabled(mainFrame.recipePrevBtn, offset > 0)
+    end
+    if mainFrame.recipeNextBtn then
+        setButtonEnabled(mainFrame.recipeNextBtn, offset < maxOffset)
+    end
+
+    local selectedName = uiState.selectedRecipe
+    local visibleCount = math.min(RECIPE_VISIBLE_ROWS, total - offset)
+    if visibleCount < 0 then
+        visibleCount = 0
+    end
+
+    for slot = 1, RECIPE_VISIBLE_ROWS do
+        local row = recipeRows[slot]
+        if slot <= visibleCount then
+            local dataIdx = offset + slot
+            local item = recipes[dataIdx]
+            if not row then
+                row = createRecipeRow(mainFrame.recipeContent, slot)
+                recipeRows[slot] = row
+            end
+
+            local isSelected = (selectedName ~= nil and selectedName == item.name)
+            row._isSelected = (isSelected == true)
+            updateRecipeRowVisual(row)
+
+            local nameColor = isSelected and "|cffffd100" or "|cfff1f5f9"
+            local profTag = (item.profession ~= "") and (" |cff7dd3fc[" .. item.profession .. "]|r") or ""
+            row.titleText:SetText(nameColor .. item.name .. "|r" .. profTag)
+
+            local countColor = (item.onlineCount > 0) and "|cff22c55e" or "|cff64748b"
+            row.countText:SetText(string.format("%s%d|r |cff64748b/ %d|r", countColor, item.onlineCount, item.totalCount))
+
+            local sub = item.reagentsSummary ~= "" and item.reagentsSummary or "No materials recorded"
+            row.subText:SetText("|cff94a3b8" .. sub .. "|r")
+
+            row.recipeData = item
+            row:SetScript("OnClick", function()
+                NS.SelectRecipe(item.name)
+            end)
+            row:Show()
+        elseif row then
+            row.recipeData = nil
+            row:Hide()
+        end
+    end
+
+    mainFrame.recipeRows = recipeRows
+    return NS.GetRecipeScrollState()
+end
+
+function NS.ScrollRecipes(delta)
+    local d = tonumber(delta) or 0
+    local recipes = (uiState.lastQueryResult and uiState.lastQueryResult.recipes) or {}
+    local maxOffset = math.max(0, #recipes - RECIPE_VISIBLE_ROWS)
+    local nextOffset = math.max(0, math.min((uiState.recipeScrollOffset or 0) + d, maxOffset))
+    uiState.recipeScrollOffset = nextOffset
+    NS.RenderRecipeList()
+    return nextOffset
+end
+
+function NS.GetCrafterScrollState()
+    local rows = uiState.lastCrafterRows or {}
+    local total = #rows
+    local maxOffset = math.max(0, total - CRAFTER_VISIBLE_ROWS)
+    local offset = math.max(0, math.min(uiState.crafterScrollOffset or 0, maxOffset))
+    return {
+        offset = offset,
+        crafterScrollOffset = offset,
+        visibleRows = CRAFTER_VISIBLE_ROWS,
+        total = total,
+        maxOffset = maxOffset,
+        poolSize = #crafterRows,
+    }
+end
+
+function NS.RenderCrafterList()
+    if not mainFrame then
+        return NS.GetCrafterScrollState()
+    end
+
+    local rows = uiState.lastCrafterRows or {}
+    local selectedName = uiState.selectedRecipe
+    local total = #rows
+    local maxOffset = math.max(0, total - CRAFTER_VISIBLE_ROWS)
+    local offset = math.max(0, math.min(uiState.crafterScrollOffset or 0, maxOffset))
+    uiState.crafterScrollOffset = offset
+
+    if mainFrame.crafterPrevBtn then
+        if total > CRAFTER_VISIBLE_ROWS then
+            mainFrame.crafterPrevBtn:Show()
+            setButtonEnabled(mainFrame.crafterPrevBtn, offset > 0)
+        else
+            mainFrame.crafterPrevBtn:Hide()
+        end
+    end
+    if mainFrame.crafterNextBtn then
+        if total > CRAFTER_VISIBLE_ROWS then
+            mainFrame.crafterNextBtn:Show()
+            setButtonEnabled(mainFrame.crafterNextBtn, offset < maxOffset)
+        else
+            mainFrame.crafterNextBtn:Hide()
+        end
+    end
+
+    if total == 0 then
+        for i = 1, #crafterRows do
+            crafterRows[i].entryData = nil
+            crafterRows[i].recipeName = nil
+            crafterRows[i]:Hide()
+        end
+        if mainFrame.crafterEmptyText then
+            if selectedName and selectedName ~= "" then
+                mainFrame.crafterEmptyText:SetText("|cff94a3b8No directory crafters synced for this recipe yet.|r")
+                mainFrame.crafterEmptyText:Show()
+            else
+                mainFrame.crafterEmptyText:Hide()
+            end
+        end
+        mainFrame.crafterRows = crafterRows
+        return NS.GetCrafterScrollState()
+    end
+
+    if mainFrame.crafterEmptyText then
+        mainFrame.crafterEmptyText:Hide()
+    end
+
+    local visibleCount = math.min(CRAFTER_VISIBLE_ROWS, total - offset)
+    if visibleCount < 0 then
+        visibleCount = 0
+    end
+
+    for slot = 1, CRAFTER_VISIBLE_ROWS do
+        local row = crafterRows[slot]
+        if slot <= visibleCount then
+            local entry = rows[offset + slot]
+            if not row then
+                row = createCrafterRow(mainFrame.crafterContent, slot)
+                crafterRows[slot] = row
+            end
+            if row.statusDot then
+                if entry.status == "online" then
+                    setTextureColor(row.statusDot, THEME.statusOnline)
+                elseif entry.status == "trade" then
+                    setTextureColor(row.statusDot, THEME.statusTrade)
+                else
+                    setTextureColor(row.statusDot, THEME.statusOffline)
+                end
+            end
+            row.infoText:SetText(entry.formattedText)
+            row.entryData = entry
+            row.recipeName = selectedName
+            if type(row.whisperBtn.SetActiveStyle) == "function" then
+                row.whisperBtn:SetActiveStyle(entry.canWhisper == true)
+            end
+            setButtonEnabled(row.whisperBtn, entry.canWhisper)
+            if entry.canWhisper then
+                local target = entry.name
+                local rName = selectedName
+                row.whisperBtn:SetText("Whisper")
+                row.whisperBtn:SetScript("OnClick", function()
+                    NS.PrefillWhisper(target, rName)
+                end)
+            else
+                row.whisperBtn:SetText("|cff777777Offline|r")
+                row.whisperBtn:SetScript("OnClick", nil)
+            end
+            row:Show()
+        elseif row then
+            row.entryData = nil
+            row.recipeName = nil
+            row:Hide()
+        end
+    end
+
+    mainFrame.crafterRows = crafterRows
+    return NS.GetCrafterScrollState()
+end
+
+function NS.ScrollCrafters(delta)
+    local d = tonumber(delta) or 0
+    local rows = uiState.lastCrafterRows or {}
+    local maxOffset = math.max(0, #rows - CRAFTER_VISIBLE_ROWS)
+    local nextOffset = math.max(0, math.min((uiState.crafterScrollOffset or 0) + d, maxOffset))
+    uiState.crafterScrollOffset = nextOffset
+    NS.RenderCrafterList()
+    return nextOffset
+end
+
 function NS.RefreshSelectedRecipeCrafters(recipeEntry)
     if not mainFrame then
         return {}
@@ -1398,7 +1907,7 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
 
     local selectedName = recipeEntry and recipeEntry.name or uiState.selectedRecipe
     local shard = NS.GetActiveShard and NS.GetActiveShard() or { recipes = {} }
-    local meta = selectedName and shard.recipes[selectedName] or nil
+    local meta = selectedName and lookupRecipeMeta(shard, selectedName) or nil
 
     if not selectedName or selectedName == "" then
         if mainFrame.selectedRecipeHeader then
@@ -1407,11 +1916,9 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
         if mainFrame.selectedMaterialsText then
             mainFrame.selectedMaterialsText:SetText("")
         end
-        for i = 1, #crafterRows do
-            crafterRows[i]:Hide()
-        end
         uiState.lastCrafterRows = {}
         mainFrame.lastCrafterRows = {}
+        NS.RenderCrafterList()
         return {}
     end
 
@@ -1419,9 +1926,22 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
     local reagents = (recipeEntry and recipeEntry.reagents) or (meta and meta.reagents) or {}
     local matsSummary = NS.FormatReagentsSummary(reagents, uiState.query)
 
+    local rows = (recipeEntry and recipeEntry.crafters) or NS.GetRecipeCrafters(selectedName, {
+        onlineOnly = uiState.onlineOnly,
+        sortMode = uiState.sortMode,
+    })
+
+    local onlineCnt = 0
+    for i = 1, #rows do
+        if rows[i].isOnline then
+            onlineCnt = onlineCnt + 1
+        end
+    end
+
     if mainFrame.selectedRecipeHeader then
         local profTag = (prof ~= "") and ("  |cff7dd3fc[" .. prof .. "]|r") or ""
-        mainFrame.selectedRecipeHeader:SetText("|cffffd100" .. selectedName .. "|r" .. profTag)
+        local cntTag = string.format("  |cff94a3b8(%d online / %d total)|r", onlineCnt, #rows)
+        mainFrame.selectedRecipeHeader:SetText("|cffffd100" .. selectedName .. "|r" .. profTag .. cntTag)
     end
     if mainFrame.selectedMaterialsText then
         mainFrame.selectedMaterialsText:SetText(
@@ -1430,57 +1950,9 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
         )
     end
 
-    local rows = (recipeEntry and recipeEntry.crafters) or NS.GetRecipeCrafters(selectedName, {
-        onlineOnly = uiState.onlineOnly,
-        sortMode = uiState.sortMode,
-    })
-
-    for i = 1, #rows do
-        local entry = rows[i]
-        local row = crafterRows[i]
-        if not row then
-            row = createCrafterRow(mainFrame.crafterContent, i)
-            crafterRows[i] = row
-        end
-        if row.statusDot then
-            if entry.status == "online" then
-                setTextureColor(row.statusDot, THEME.statusOnline)
-            elseif entry.status == "trade" then
-                setTextureColor(row.statusDot, THEME.statusTrade)
-            else
-                setTextureColor(row.statusDot, THEME.statusOffline)
-            end
-        end
-        row.infoText:SetText(entry.formattedText)
-        row.entryData = entry
-        if type(row.whisperBtn.SetActiveStyle) == "function" then
-            row.whisperBtn:SetActiveStyle(entry.canWhisper == true)
-        end
-        setButtonEnabled(row.whisperBtn, entry.canWhisper)
-        if entry.canWhisper then
-            local target = entry.name
-            local rName = selectedName
-            row.whisperBtn:SetText("Whisper")
-            row.whisperBtn:SetScript("OnClick", function()
-                NS.PrefillWhisper(target, rName)
-            end)
-        else
-            row.whisperBtn:SetText("|cff64748bOffline|r")
-            row.whisperBtn:SetScript("OnClick", nil)
-        end
-        row:Show()
-    end
-
-    for i = #rows + 1, #crafterRows do
-        crafterRows[i]:Hide()
-    end
-
-    if mainFrame.crafterContent and type(mainFrame.crafterContent.SetHeight) == "function" then
-        mainFrame.crafterContent:SetHeight(math.max(1, #rows * 28))
-    end
-
     uiState.lastCrafterRows = rows
     mainFrame.lastCrafterRows = rows
+    NS.RenderCrafterList()
     return rows
 end
 
@@ -1540,6 +2012,18 @@ function NS.RefreshDirectory()
         end
     end
 
+    local filterSig = table.concat({
+        query,
+        tostring(uiState.searchScope or "all"),
+        tostring(uiState.selectedProfession or ""),
+        tostring(uiState.onlineOnly == true),
+        tostring(uiState.sortMode or "online_first"),
+    }, "|")
+    if uiState.lastFilterSig ~= filterSig then
+        uiState.recipeScrollOffset = 0
+        uiState.lastFilterSig = filterSig
+    end
+
     local result = NS.QueryDirectory({
         query = query,
         scope = uiState.searchScope,
@@ -1550,10 +2034,7 @@ function NS.RefreshDirectory()
     uiState.lastQueryResult = result
     mainFrame.lastQueryResult = result
 
-    if mainFrame.recipeCountLabel then
-        mainFrame.recipeCountLabel:SetText("|cff94a3b8" .. tostring(#result.recipes) .. " recipe(s)|r")
-    end
-
+    local prevSelected = uiState.selectedRecipe
     local selectedEntry = nil
     if uiState.selectedRecipe then
         for i = 1, #result.recipes do
@@ -1571,43 +2052,11 @@ function NS.RefreshDirectory()
         uiState.selectedRecipe = nil
     end
 
-    for i = 1, #result.recipes do
-        local item = result.recipes[i]
-        local row = recipeRows[i]
-        if not row then
-            row = createRecipeRow(mainFrame.recipeContent, i)
-            recipeRows[i] = row
-        end
-
-        local isSelected = (selectedEntry and selectedEntry.name == item.name)
-        row._isSelected = (isSelected == true)
-        updateRecipeRowVisual(row)
-
-        local nameColor = isSelected and "|cffffd100" or "|cfff1f5f9"
-        local profTag = (item.profession ~= "") and (" |cff7dd3fc[" .. item.profession .. "]|r") or ""
-        row.titleText:SetText(nameColor .. item.name .. "|r" .. profTag)
-
-        local countColor = (item.onlineCount > 0) and "|cff22c55e" or "|cff64748b"
-        row.countText:SetText(string.format("%s%d|r |cff64748b/ %d|r", countColor, item.onlineCount, item.totalCount))
-
-        local sub = item.reagentsSummary ~= "" and item.reagentsSummary or "No materials recorded"
-        row.subText:SetText("|cff94a3b8" .. sub .. "|r")
-
-        row.recipeData = item
-        row:SetScript("OnClick", function()
-            NS.SelectRecipe(item.name)
-        end)
-        row:Show()
+    if prevSelected ~= uiState.selectedRecipe then
+        uiState.crafterScrollOffset = 0
     end
 
-    for i = #result.recipes + 1, #recipeRows do
-        recipeRows[i]:Hide()
-    end
-
-    if mainFrame.recipeContent and type(mainFrame.recipeContent.SetHeight) == "function" then
-        mainFrame.recipeContent:SetHeight(math.max(1, #result.recipes * 40))
-    end
-
+    NS.RenderRecipeList()
     NS.RefreshSelectedRecipeCrafters(selectedEntry)
     NS.RefreshLeftColumn()
     NS.RefreshRightColumn()
@@ -1904,6 +2353,9 @@ function NS.BuildUI(forceRebuild)
     uiState.linkerOpen = false
     uiState.adminOpen = false
     uiState.linkerRecipeFocused = false
+    uiState.recipeScrollOffset = 0
+    uiState.crafterScrollOffset = 0
+    uiState.lastFilterSig = nil
 
     -- Custom frameless dark-slate BackdropTemplate window (zero BasicFrameTemplateWithInset!)
     local f = CreateFrame("Frame", "ProfDirFrame", UIParent, getBackdropTemplate())
@@ -1963,7 +2415,7 @@ function NS.BuildUI(forceRebuild)
 
     f.versionText = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.versionText:SetPoint("LEFT", f.shardBadge, "RIGHT", 8, 0)
-    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.3.1") .. "|r")
+    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.4.0") .. "|r")
 
     -- Custom flat close button (X) in top-right header
     f.closeBtn = createFlatButton(f.headerBar, 24, 22, "close")
@@ -2178,45 +2630,79 @@ function NS.BuildUI(forceRebuild)
     f.centerDirPanel:SetSize(468, 412)
     f.centerDirPanel:SetPoint("TOPLEFT", f.filterBar, "BOTTOMLEFT", 0, -6)
 
-    -- Elevated Recipe Results Card
-    f.recipeListCard = createElevatedCard(f.centerDirPanel, 468, 200, nil)
+    -- Elevated Recipe Results Card (virtual-scrolled fixed pool for 2,376+ recipes)
+    f.recipeListCard = createElevatedCard(f.centerDirPanel, 468, 224, nil)
     f.recipeListCard:SetPoint("TOPLEFT", f.centerDirPanel, "TOPLEFT", 0, 0)
 
-    local recHdr = f.recipeListCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    recHdr:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 10, -7)
-    recHdr:SetText("|cff94a3b8RECIPES|r")
+    f.recipeHeaderLabel = f.recipeListCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    f.recipeHeaderLabel:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 10, -7)
+    f.recipeHeaderLabel:SetText("|cff94a3b8Recipes (0)|r")
+
+    f.recipeNextBtn = createFlatButton(f.recipeListCard, 36, 16, "default")
+    f.recipeNextBtn:SetPoint("TOPRIGHT", f.recipeListCard, "TOPRIGHT", -8, -4)
+    f.recipeNextBtn:SetText("Down")
+    f.recipeNextBtn:SetScript("OnClick", function()
+        NS.ScrollRecipes(RECIPE_VISIBLE_ROWS)
+    end)
+
+    f.recipePrevBtn = createFlatButton(f.recipeListCard, 30, 16, "default")
+    f.recipePrevBtn:SetPoint("RIGHT", f.recipeNextBtn, "LEFT", -4, 0)
+    f.recipePrevBtn:SetText("Up")
+    f.recipePrevBtn:SetScript("OnClick", function()
+        NS.ScrollRecipes(-RECIPE_VISIBLE_ROWS)
+    end)
 
     f.recipeCountLabel = f.recipeListCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    f.recipeCountLabel:SetPoint("TOPRIGHT", f.recipeListCard, "TOPRIGHT", -10, -7)
+    f.recipeCountLabel:SetPoint("RIGHT", f.recipePrevBtn, "LEFT", -8, 0)
     f.recipeCountLabel:SetText("|cff94a3b80 recipe(s)|r")
 
     local recDivider = createColorBar(f.recipeListCard, "ARTWORK", THEME.divider)
     if recDivider then
         recDivider:SetHeight(1)
-        recDivider:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 8, -22)
-        recDivider:SetPoint("TOPRIGHT", f.recipeListCard, "TOPRIGHT", -8, -22)
+        recDivider:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 8, -23)
+        recDivider:SetPoint("TOPRIGHT", f.recipeListCard, "TOPRIGHT", -8, -23)
     end
 
-    f.recipeScroll = CreateFrame("ScrollFrame", nil, f.recipeListCard, "UIPanelScrollFrameTemplate")
-    f.recipeScroll:SetSize(436, 170)
-    f.recipeScroll:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 6, -26)
+    f.recipeScroll = CreateFrame("Frame", nil, f.recipeListCard)
+    f.recipeScroll:SetSize(454, 194)
+    f.recipeScroll:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 7, -27)
+    if type(f.recipeScroll.EnableMouseWheel) == "function" then
+        f.recipeScroll:EnableMouseWheel(true)
+    end
+    f.recipeScroll:SetScript("OnMouseWheel", function(_, wheelDelta)
+        NS.ScrollRecipes(-(wheelDelta or 0) * 2)
+    end)
 
     f.recipeContent = CreateFrame("Frame", nil, f.recipeScroll)
-    f.recipeContent:SetSize(432, 170)
-    if type(f.recipeScroll.SetScrollChild) == "function" then
-        f.recipeScroll:SetScrollChild(f.recipeContent)
-    end
+    f.recipeContent:SetSize(454, 194)
+    f.recipeContent:SetPoint("TOPLEFT", f.recipeScroll, "TOPLEFT", 0, 0)
 
     -- Elevated Selected Recipe & Crafters Card (with 2px gold top bar)
-    f.crafterSection = createElevatedCard(f.centerDirPanel, 468, 204, "top")
+    f.crafterSection = createElevatedCard(f.centerDirPanel, 468, 182, "top")
     f.crafterSection:SetPoint("BOTTOMLEFT", f.centerDirPanel, "BOTTOMLEFT", 0, 0)
 
-    f.selectedRecipeHeader = f.crafterSection:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    f.selectedRecipeHeader:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 10, -10)
-    f.selectedRecipeHeader:SetPoint("RIGHT", f.crafterSection, "RIGHT", -10, 0)
+    f.selectedRecipeHeader = f.crafterSection:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    f.selectedRecipeHeader:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 10, -8)
+    f.selectedRecipeHeader:SetPoint("RIGHT", f.crafterSection, "RIGHT", -82, 0)
     if type(f.selectedRecipeHeader.SetJustifyH) == "function" then
         f.selectedRecipeHeader:SetJustifyH("LEFT")
     end
+
+    f.crafterNextBtn = createFlatButton(f.crafterSection, 34, 16, "default")
+    f.crafterNextBtn:SetPoint("TOPRIGHT", f.crafterSection, "TOPRIGHT", -8, -6)
+    f.crafterNextBtn:SetText("Down")
+    f.crafterNextBtn:SetScript("OnClick", function()
+        NS.ScrollCrafters(CRAFTER_VISIBLE_ROWS)
+    end)
+    f.crafterNextBtn:Hide()
+
+    f.crafterPrevBtn = createFlatButton(f.crafterSection, 28, 16, "default")
+    f.crafterPrevBtn:SetPoint("RIGHT", f.crafterNextBtn, "LEFT", -4, 0)
+    f.crafterPrevBtn:SetText("Up")
+    f.crafterPrevBtn:SetScript("OnClick", function()
+        NS.ScrollCrafters(-CRAFTER_VISIBLE_ROWS)
+    end)
+    f.crafterPrevBtn:Hide()
 
     f.selectedMaterialsText = f.crafterSection:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.selectedMaterialsText:SetPoint("TOPLEFT", f.selectedRecipeHeader, "BOTTOMLEFT", 0, -4)
@@ -2228,19 +2714,28 @@ function NS.BuildUI(forceRebuild)
     local crafterDivider = createColorBar(f.crafterSection, "ARTWORK", THEME.divider)
     if crafterDivider then
         crafterDivider:SetHeight(1)
-        crafterDivider:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 8, -46)
-        crafterDivider:SetPoint("TOPRIGHT", f.crafterSection, "TOPRIGHT", -8, -46)
+        crafterDivider:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 8, -42)
+        crafterDivider:SetPoint("TOPRIGHT", f.crafterSection, "TOPRIGHT", -8, -42)
     end
 
-    f.crafterScroll = CreateFrame("ScrollFrame", nil, f.crafterSection, "UIPanelScrollFrameTemplate")
-    f.crafterScroll:SetSize(436, 148)
-    f.crafterScroll:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 6, -50)
+    f.crafterScroll = CreateFrame("Frame", nil, f.crafterSection)
+    f.crafterScroll:SetSize(454, 130)
+    f.crafterScroll:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 7, -46)
+    if type(f.crafterScroll.EnableMouseWheel) == "function" then
+        f.crafterScroll:EnableMouseWheel(true)
+    end
+    f.crafterScroll:SetScript("OnMouseWheel", function(_, wheelDelta)
+        NS.ScrollCrafters(-(wheelDelta or 0))
+    end)
 
     f.crafterContent = CreateFrame("Frame", nil, f.crafterScroll)
-    f.crafterContent:SetSize(432, 148)
-    if type(f.crafterScroll.SetScrollChild) == "function" then
-        f.crafterScroll:SetScrollChild(f.crafterContent)
-    end
+    f.crafterContent:SetSize(454, 130)
+    f.crafterContent:SetPoint("TOPLEFT", f.crafterScroll, "TOPLEFT", 0, 0)
+
+    f.crafterEmptyText = f.crafterContent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.crafterEmptyText:SetPoint("CENTER", f.crafterContent, "CENTER", 0, 0)
+    f.crafterEmptyText:SetText("|cff94a3b8No directory crafters synced for this recipe yet.|r")
+    f.crafterEmptyText:Hide()
 
     -- ========================================================================
     -- Inline "+ Link Recipe" Panel (Modern Elevated Card, Shift-click aware)

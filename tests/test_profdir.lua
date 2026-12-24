@@ -1,4 +1,4 @@
--- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.3.1 (WoW: Forever Interface 16001)
+-- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.4.0 (WoW: Forever Interface 16001)
 
 local passed = 0
 local failed = 0
@@ -100,6 +100,7 @@ local function createMockWidget(widgetType, name, parent, template)
     function w:SetAllPoints(target) self._allPoints = target or true end
     function w:SetMovable(v) self._movable = v end
     function w:EnableMouse(v) self._mouse = v end
+    function w:EnableMouseWheel(v) self._mouseWheel = v end
     function w:SetClampedToScreen(v) self._clamped = v end
     function w:RegisterForDrag(...) self._drag = { ... } end
     function w:RegisterForClicks(...) self._clicks = { ... } end
@@ -372,6 +373,7 @@ local function loadAddonFile(relPath)
 end
 
 loadAddonFile("Config.lua")
+loadAddonFile("RecipesCatalog.lua")
 loadAddonFile("Snapshot.lua")
 loadAddonFile("Sync.lua")
 loadAddonFile("UI.lua")
@@ -403,7 +405,7 @@ end
 -- ============================================================================
 
 runTest("1. Config constants, 7 exact professions, shard helpers & FNV-1a 32-bit vectors", function()
-    assertEqual(NS.VERSION, "0.3.1", "VERSION")
+    assertEqual(NS.VERSION, "0.4.0", "VERSION")
     assertEqual(NS.PREFIX, "PROFDIR", "PREFIX")
     assertEqual(NS.MAX_PACKET_LEN, 200, "MAX_PACKET_LEN")
     assertEqual(#NS.PROFESSIONS, 7, "7 professions")
@@ -1009,11 +1011,11 @@ runTest("8. Wireframe 3-Column UI: Unified Search (Recipe/Material/Player), 7-Pr
     assertTrue(adminFrame.adminPanel ~= nil, "Admin panel exists for shard admin")
     assertEqual(#NS.PROFESSIONS, 7, "7 profession sidebar buttons")
 
-    -- Test 1: Search by CRAFTING MATERIAL ("Arcanite Bar") matches "Lionheart Helm" with gold highlight!
+    -- Test 1: Search by CRAFTING MATERIAL ("Arcanite Bar") matches "Lionheart Helm" at #1 with gold highlight!
     adminFrame.searchBox:SetText("Arcanite Bar")
     local matRes = adminFrame.lastQueryResult
-    assertEqual(#matRes.recipes, 1, "material search matches Lionheart Helm")
-    assertEqual(matRes.recipes[1].name, "Lionheart Helm", "matched Lionheart Helm by Arcanite Bar")
+    assertTrue(#matRes.recipes >= 1, "material search matches Lionheart Helm (and catalog recipes)")
+    assertEqual(matRes.recipes[1].name, "Lionheart Helm", "matched Lionheart Helm first by online spotlighted crafter")
     assertEqual(matRes.recipes[1].matchReasons.material, true, "matchReasons.material is true")
     assertEqual(matRes.recipes[1].matchedMaterial, "Arcanite Bar", "matchedMaterial captured")
     assertTrue(matRes.recipes[1].reagentsSummary:find("|cffffd700Arcanite Bar x12|r", 1, true) ~= nil, "matched material highlighted in gold")
@@ -1049,19 +1051,22 @@ runTest("8. Wireframe 3-Column UI: Unified Search (Recipe/Material/Player), 7-Pr
     assertEqual(playerRes.recipes[1].matchReasons.player, true, "matchReasons.player is true")
     assertEqual(adminFrame.lastCrafterRows[1].name, "kael-forevernormal", "Kael shown in crafters list")
 
-    -- Test 3: Search by RECIPE NAME ("Crusader")
-    adminFrame.searchBox:SetText("Crusader")
+    -- Test 3: Search by RECIPE NAME ("Enchant Weapon - Crusader")
+    adminFrame.searchBox:SetText("Enchant Weapon - Crusader")
     assertEqual(adminFrame.lastQueryResult.recipes[1].name, "Enchant Weapon - Crusader", "recipe name search")
 
     -- Clear search & test 7-profession sidebar + dynamic bottom-left Per-Profession Spotlight card
     adminFrame.searchBox:SetText("")
     adminFrame.professionButtons["Blacksmithing"]:Click()
     assertEqual(NS.UIState.selectedProfession, "Blacksmithing", "selected Blacksmithing")
-    assertEqual(#adminFrame.lastQueryResult.recipes, 1, "filtered to Blacksmithing recipes")
+    assertEqual(#adminFrame.lastQueryResult.recipes, 487, "filtered to all 487 WoW: Forever Blacksmithing recipes")
+    assertEqual(adminFrame.lastQueryResult.recipes[1].name, "Lionheart Helm", "crafter-backed Blacksmithing recipe ranked #1")
     assertTrue(adminFrame.profSpotlightCard.playerText:GetText():find("Forgeking", 1, true) ~= nil, "BS spotlight shows Forgeking")
 
     adminFrame.professionButtons["Alchemy"]:Click()
     assertEqual(NS.UIState.selectedProfession, "Alchemy", "selected Alchemy")
+    assertEqual(#adminFrame.lastQueryResult.recipes, 196, "filtered to all 196 WoW: Forever Alchemy recipes")
+    assertEqual(adminFrame.lastQueryResult.recipes[1].name, "Flask of the Titans", "crafter-backed Alchemy recipe ranked #1")
     assertTrue(adminFrame.profSpotlightCard.playerText:GetText():find("Kael", 1, true) ~= nil, "Alchemy spotlight switches to Kael")
 
     adminFrame.professionButtons["Cooking"]:Click()
@@ -1070,7 +1075,7 @@ runTest("8. Wireframe 3-Column UI: Unified Search (Recipe/Material/Player), 7-Pr
     -- Clicking Professions header resets filter to All
     adminFrame.professionsHeaderBtn:Click()
     assertEqual(NS.UIState.selectedProfession, nil, "Professions header resets to All")
-    assertEqual(#adminFrame.lastQueryResult.recipes, 3, "all 3 recipes visible")
+    assertEqual(#adminFrame.lastQueryResult.recipes, 2376, "all 2376 WoW: Forever catalog recipes visible")
 
     -- Right column: New Recipes card click selects recipe; Main Spotlights #1-#3 populated; Sync button works
     assertTrue(adminFrame.newRecipeButtons[1]:IsShown(), "New Recipes card populated")
@@ -1232,17 +1237,24 @@ runTest("10. Search Scope Dropdown Menu (All, Recipes, Players, Crafting Materia
     assertEqual(frame.searchScopeMenu:IsShown(), false, "dropdown menu closes after selection")
 
     -- Test QueryDirectory(query, opts) signature AND strict filtering across all 4 scopes:
-    -- 1. Term "Arcanite" appears in recipe name ("Arcanite Reaper") AND material ("Arcanite Bar" in both Lionheart Helm & Arcanite Reaper)
-    assertEqual(#NS.QueryDirectory("Arcanite", { scope = "all" }).recipes, 2, "Arcanite matches 2 under all")
-    assertEqual(#NS.QueryDirectory("Arcanite", { scope = "materials" }).recipes, 2, "Arcanite matches 2 under materials")
+    -- 1. Term "Arcanite" appears in recipe name ("Arcanite Reaper") AND material ("Arcanite Bar" in both Lionheart Helm & Arcanite Reaper + catalog)
+    local allArc = NS.QueryDirectory("Arcanite", { scope = "all" }).recipes
+    assertTrue(#allArc >= 2, "Arcanite matches >= 2 under all")
+    local matArc = NS.QueryDirectory("Arcanite", { scope = "materials" }).recipes
+    assertTrue(#matArc >= 2, "Arcanite matches >= 2 under materials")
     local recOnlyArc = NS.QueryDirectory("Arcanite", { scope = "recipes" }).recipes
-    assertEqual(#recOnlyArc, 1, "Arcanite matches ONLY 1 recipe name under recipes scope")
-    assertEqual(recOnlyArc[1].name, "Arcanite Reaper", "Arcanite Reaper matched by recipe name")
+    assertTrue(#recOnlyArc >= 1, "Arcanite matches recipe names under recipes scope")
+    assertEqual(recOnlyArc[1].name, "Arcanite Reaper", "Arcanite Reaper ranked #1 by online crafter under recipes scope")
+    for i = 1, #recOnlyArc do
+        assertTrue(recOnlyArc[i].name ~= "Lionheart Helm", "Lionheart Helm not matched under recipes scope for Arcanite")
+    end
     assertEqual(#NS.QueryDirectory("Arcanite", { scope = "players" }).recipes, 0, "Arcanite matches 0 under players scope")
 
     -- 2. Material-only term ("Black Lotus"): matches under "all" & "materials", NOT under "recipes" or "players"
-    assertEqual(#NS.QueryDirectory("Black Lotus", { scope = "all" }).recipes, 1, "Black Lotus under all")
-    assertEqual(#NS.QueryDirectory("Black Lotus", { scope = "materials" }).recipes, 1, "Black Lotus under materials")
+    local blAll = NS.QueryDirectory("Black Lotus", { scope = "all" }).recipes
+    local blMat = NS.QueryDirectory("Black Lotus", { scope = "materials" }).recipes
+    assertTrue(#blAll >= 1 and blAll[1].name == "Flask of the Titans", "Black Lotus under all ranks Flask of the Titans #1")
+    assertTrue(#blMat >= 1 and blMat[1].name == "Flask of the Titans", "Black Lotus under materials ranks Flask of the Titans #1")
     assertEqual(#NS.QueryDirectory("Black Lotus", { scope = "recipes" }).recipes, 0, "Black Lotus NOT under recipes")
     assertEqual(#NS.QueryDirectory("Black Lotus", { scope = "players" }).recipes, 0, "Black Lotus NOT under players")
 
@@ -1348,18 +1360,21 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
         assertTrue(b.accentBar ~= nil, p .. " sidebar button has gold accent bar")
     end
 
-    -- 6. Verify ZERO broken Unicode glyphs in UI.lua & Config.lua source
-    local brokenGlyphs = { "\226\150\190", "\226\152\133", "\226\151\143", "\226\128\162", "\226\128\148", "\226\150\184", "\226\134\144" }
-    local function verifyNoBrokenGlyphs(path)
-        local fh = assert(io.open(path, "r"))
+    -- 6. Verify ZERO non-ASCII bytes in UI.lua, Config.lua & RecipesCatalog.lua source
+    local function verifyPureAscii(path)
+        local fh = assert(io.open(path, "rb"))
         local src = fh:read("*a")
         fh:close()
-        for idx = 1, #brokenGlyphs do
-            assertEqual(src:find(brokenGlyphs[idx], 1, true), nil, path .. " must not contain broken Unicode glyph #" .. idx)
+        for idx = 1, #src do
+            local b = string.byte(src, idx)
+            if b >= 128 then
+                error(path .. " contains non-ASCII byte " .. tostring(b) .. " at offset " .. tostring(idx))
+            end
         end
     end
-    verifyNoBrokenGlyphs(baseDir .. "/UI.lua")
-    verifyNoBrokenGlyphs(baseDir .. "/Config.lua")
+    verifyPureAscii(baseDir .. "/UI.lua")
+    verifyPureAscii(baseDir .. "/Config.lua")
+    verifyPureAscii(baseDir .. "/RecipesCatalog.lua")
 
     -- 7. Verify Draggable Minimap Button creation, clicks, tooltip & angle persistence
     local mmBtn = NS.BuildMinimapButton(true)
@@ -1392,10 +1407,175 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
     _G.Minimap = savedMinimap
 end)
 
+runTest("12. Full WoW: Forever 2,376 Recipe Catalog, Material Search, Auto-Backfill, Virtual Scrolling & Right-Click Whisper", function()
+    resetAddonState()
+
+    -- 1. Verify exact total count (2,376) and exact per-profession counts across all 7 professions
+    assertEqual(NS.GetCatalogCount(), 2376, "NS.GetCatalogCount() == 2376")
+    local expectedCounts = {
+        Alchemy = 196,
+        Blacksmithing = 487,
+        Enchanting = 261,
+        Engineering = 276,
+        Leatherworking = 571,
+        Tailoring = 453,
+        Cooking = 132,
+    }
+    local sumProfs = 0
+    for prof, expectedCnt in pairs(expectedCounts) do
+        local qRes = NS.QueryDirectory("", { profession = prof, onlineOnly = false })
+        assertEqual(#qRes.recipes, expectedCnt, prof .. " exact WoW: Forever catalog count")
+        sumProfs = sumProfs + #qRes.recipes
+    end
+    assertEqual(sumProfs, 2376, "sum of all 7 professions == 2376")
+
+    -- 2. Verify searching "Mote of Magic" with scope = "materials" returns real WoW: Forever Enchanting recipes
+    local moteRes = NS.QueryDirectory("Mote of Magic", { scope = "materials" })
+    assertTrue(#moteRes.recipes >= 2, "Mote of Magic material search returns real Enchanting recipes")
+    local foundInfStam, foundCopperRod = false, false
+    for i = 1, #moteRes.recipes do
+        local r = moteRes.recipes[i]
+        assertEqual(r.profession, "Enchanting", "Mote of Magic recipe is Enchanting")
+        assertEqual(r.matchReasons.material, true, "matched via material scope")
+        if r.name == "Enchant Bracer - Inferior Stamina" then foundInfStam = true end
+        if r.name == "Runed Copper Rod" then foundCopperRod = true end
+    end
+    assertTrue(foundInfStam, "found Enchant Bracer - Inferior Stamina via Mote of Magic")
+    assertTrue(foundCopperRod, "found Runed Copper Rod via Mote of Magic")
+
+    -- 3. Verify NS.LinkRecipe("Lionheart Helm") with NO manual mats/prof automatically backfills WoW: Forever catalog data
+    local okLink, linkedEntry = NS.LinkRecipe("Lionheart Helm")
+    assertEqual(okLink, true, "NS.LinkRecipe('Lionheart Helm') succeeded without manual mats")
+    assertEqual(linkedEntry.profession, "Blacksmithing", "auto-backfilled profession Blacksmithing")
+    assertEqual(linkedEntry.spellID, 16729, "auto-backfilled spellID 16729")
+    assertEqual(linkedEntry.itemID, 12640, "auto-backfilled itemID 12640")
+    assertEqual(#linkedEntry.reagents, 5, "auto-backfilled all 5 WoW: Forever reagents")
+    local hasArcBar, hasBlueSapphire = false, false
+    for i = 1, #linkedEntry.reagents do
+        if linkedEntry.reagents[i].name == "Arcanite Bar" and linkedEntry.reagents[i].count == 12 then
+            hasArcBar = true
+        elseif linkedEntry.reagents[i].name == "Blue Sapphire" and linkedEntry.reagents[i].count == 10 then
+            hasBlueSapphire = true
+        end
+    end
+    assertTrue(hasArcBar, "backfilled Arcanite Bar x12")
+    assertTrue(hasBlueSapphire, "backfilled Blue Sapphire x10")
+
+    -- Verify REC: ingest and passive Trade chat parsing also backfill from catalog when missing
+    local shard = NS.GetActiveShard()
+    NS.HandleAddonMessage("PROFDIR", "REC:Flask of the Titans", "GUILD", "Alchpeer-ForeverNormal")
+    assertEqual(shard.recipes["Flask of the Titans"].profession, "Alchemy", "REC: backfilled profession Alchemy")
+    assertTrue(#shard.recipes["Flask of the Titans"].reagents > 0, "REC: backfilled catalog reagents")
+    assertTrue(shard.recipes["Flask of the Titans"].spellID ~= nil, "REC: backfilled spellID")
+
+    assertEqual(NS.ParseTradeMessage("LFW making |Hitem:12784:0:0:0|h[Arcanite Reaper]|h your mats", "Tradebs-ForeverNormal", "Trade - City"), true, "Trade chat parsed")
+    assertEqual(shard.recipes["Arcanite Reaper"].profession, "Blacksmithing", "Trade chat backfilled profession Blacksmithing")
+    assertTrue(#shard.recipes["Arcanite Reaper"].reagents > 0, "Trade chat backfilled catalog reagents")
+
+    -- 4. Verify virtual scrolling across 487 Blacksmithing recipes caps rendered row frames (<= 10)
+    --    and NS.ScrollRecipes advances & clamps recipeScrollOffset cleanly
+    local f = NS.BuildUI(true)
+    NS.SetSearchScope("all")
+    f:Show()
+    f.professionButtons["Blacksmithing"]:Click()
+    assertEqual(#f.lastQueryResult.recipes, 487, "Blacksmithing loaded all 487 recipes")
+    local st0 = NS.GetRecipeScrollState()
+    assertEqual(st0.total, 487, "scroll state total == 487")
+    assertEqual(st0.offset, 0, "initial scroll offset == 0")
+    assertTrue(st0.poolSize <= 10 and st0.poolSize == NS.RECIPE_VISIBLE_ROWS, "rendered row pool capped at " .. tostring(st0.poolSize) .. " <= 10")
+    assertTrue(#f.recipeRows <= 10, "frame recipeRows pool strictly <= 10")
+    assertTrue(f.recipeHeaderLabel:GetText():find("Recipes (1-" .. tostring(NS.RECIPE_VISIBLE_ROWS) .. " of 487)", 1, true) ~= nil, "header shows Recipes (1-N of 487)")
+
+    local firstPageTop = f.recipeRows[1].recipeData.name
+    NS.ScrollRecipes(10)
+    local st1 = NS.GetRecipeScrollState()
+    assertEqual(st1.offset, 10, "NS.ScrollRecipes(10) advanced offset to 10")
+    assertTrue(f.recipeRows[1].recipeData.name ~= firstPageTop, "visible row 1 updated after scrolling")
+    assertTrue(f.recipeHeaderLabel:GetText():find("Recipes (11-" .. tostring(10 + NS.RECIPE_VISIBLE_ROWS) .. " of 487)", 1, true) ~= nil, "header updated to scrolled slice")
+
+    -- Clamp at bottom and top
+    NS.ScrollRecipes(9999)
+    local stMax = NS.GetRecipeScrollState()
+    assertEqual(stMax.offset, 487 - NS.RECIPE_VISIBLE_ROWS, "NS.ScrollRecipes clamps at maxOffset")
+    assertTrue(#f.recipeRows <= 10, "frame pool still capped <= 10 after scrolling to bottom")
+
+    NS.ScrollRecipes(-9999)
+    assertEqual(NS.GetRecipeScrollState().offset, 0, "NS.ScrollRecipes clamps at 0")
+
+    -- 5. Verify Crafter Row dot colors & Right-Click Whisper behavior (Online vs Offline)
+    shard.crafters["onlinebs-forevernormal"] = {
+        source = "addon",
+        profession = "Blacksmithing",
+        zoneID = 1454,
+        x = 0.50,
+        y = 0.50,
+        lastSeen = mockState.now,
+        online = true,
+        recipes = { ["Lionheart Helm"] = true },
+    }
+    shard.crafters["offlinebs-forevernormal"] = {
+        source = "addon",
+        profession = "Blacksmithing",
+        zoneID = 1456,
+        x = 0.25,
+        y = 0.25,
+        lastSeen = mockState.now - 9000,
+        online = false,
+        recipes = { ["Lionheart Helm"] = true },
+    }
+
+    NS.SetOnlineOnly(false)
+    NS.SelectRecipe("Lionheart Helm")
+
+    local onlineRowWidget, offlineRowWidget = nil, nil
+    for i = 1, #f.crafterRows do
+        local rw = f.crafterRows[i]
+        if rw:IsShown() and rw.entryData then
+            if rw.entryData.name == "onlinebs-forevernormal" then
+                onlineRowWidget = rw
+            elseif rw.entryData.name == "offlinebs-forevernormal" then
+                offlineRowWidget = rw
+            end
+        end
+    end
+    assertTrue(onlineRowWidget ~= nil, "online crafter row widget rendered")
+    assertTrue(offlineRowWidget ~= nil, "offline crafter row widget rendered")
+
+    -- Online crafter dot must be vivid green (g > 0.7, r < 0.2)
+    local onCol = onlineRowWidget.statusDot._colorTexture or onlineRowWidget.statusDot._color
+    assertTrue(onCol ~= nil, "online dot color set")
+    assertTrue(onCol[2] > 0.7 and onCol[1] < 0.2, "online dot is vivid green")
+
+    -- Right-clicking online crafter row opens whisper via ChatFrame_OpenChat
+    resetMockEvents()
+    onlineRowWidget:Click("RightButton")
+    assertEqual(#mockState.openedChats, 1, "right-clicking online crafter opens whisper")
+    assertTrue(mockState.openedChats[1]:find("^/w onlinebs%-forevernormal Hey, saw you can craft Lionheart Helm") ~= nil, "whisper prefilled correctly for online crafter")
+
+    -- Offline crafter dot must be muted grey (r, g, b muted grey)
+    local offCol = offlineRowWidget.statusDot._colorTexture or offlineRowWidget.statusDot._color
+    assertTrue(offCol ~= nil, "offline dot color set")
+    assertTrue(offCol[1] >= 0.35 and offCol[1] <= 0.65 and offCol[2] >= 0.35 and offCol[2] <= 0.65 and offCol[3] >= 0.35 and offCol[3] <= 0.65, "offline dot is muted grey")
+    assertTrue(offlineRowWidget.entryData.formattedText:find("|cff777777", 1, true) ~= nil, "offline text grayed out with |cff777777")
+
+    -- Right-clicking offline crafter row MUST NOT open whisper!
+    resetMockEvents()
+    offlineRowWidget:Click("RightButton")
+    assertEqual(#mockState.openedChats, 0, "right-clicking offline crafter does NOT open whisper")
+
+    -- Selecting a catalog recipe with 0 synced crafters shows clean empty message
+    NS.SelectProfession("Enchanting")
+    NS.SelectRecipe("Runed Copper Rod")
+    assertEqual(NS.UIState.selectedRecipe, "Runed Copper Rod", "selected Runed Copper Rod in Enchanting")
+    assertEqual(#f.lastCrafterRows, 0, "0 crafters for unsynced catalog recipe")
+    assertEqual(f.crafterEmptyText:IsShown(), true, "empty crafter message shown")
+    assertTrue(f.crafterEmptyText:GetText():find("No directory crafters synced for this recipe yet.", 1, true) ~= nil, "exact empty crafter copy displayed")
+end)
+
 -- ============================================================================
 -- Summary
 -- ============================================================================
-print(string.format("\nProfDir v0.3.1 Test Summary: %d passed, %d failed", passed, failed))
+print(string.format("\nProfDir v0.4.0 Test Summary: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
 end
