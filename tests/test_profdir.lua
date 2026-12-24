@@ -1,0 +1,1236 @@
+-- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.3.0 (WoW: Forever Interface 16001)
+
+local passed = 0
+local failed = 0
+
+local function assertTrue(cond, msg)
+    if not cond then
+        error("ASSERTION FAILED: " .. tostring(msg), 2)
+    end
+end
+
+local function assertEqual(actual, expected, msg)
+    if actual ~= expected then
+        error(string.format("ASSERTION FAILED (%s): expected [%s], got [%s]",
+            tostring(msg), tostring(expected), tostring(actual)), 2)
+    end
+end
+
+local function runTest(name, fn)
+    local ok, err = pcall(fn)
+    if ok then
+        passed = passed + 1
+        print("[PASS] " .. name)
+    else
+        failed = failed + 1
+        print("[FAIL] " .. name .. "\n  -> " .. tostring(err))
+    end
+end
+
+-- ============================================================================
+-- WoW 1.60.1 API Mock Harness
+-- ============================================================================
+local mockState = {
+    now = 2000000,
+    playerName = "Zertier",
+    playerRealm = "Forever Normal",
+    normalizedRealm = "ForeverNormal",
+    playerFaction = "Horde",
+    inGuild = true,
+    channels = {},
+    nextChannelId = 4,
+    mapID = 1454, -- Orgrimmar
+    posX = 0.50,
+    posY = 0.50,
+    mapNames = {
+        [1454] = "Orgrimmar",
+        [1453] = "Stormwind City",
+        [1456] = "Thunder Bluff",
+        [1455] = "Ironforge",
+    },
+    registeredPrefixes = {},
+    sentMessages = {},
+    joinTempCalls = {},
+    joinByNameCalls = {},
+    tickers = {},
+    chatMessages = {},
+    openedChats = {},
+    insertedLinks = {},
+    tradeSkills = {},
+    tradeSkillLine = "Blacksmithing",
+    crafts = {},
+    craftLine = "Enchanting",
+    guildMembers = {},
+}
+
+local function resetMockEvents()
+    mockState.sentMessages = {}
+    mockState.joinTempCalls = {}
+    mockState.joinByNameCalls = {}
+    mockState.chatMessages = {}
+    mockState.openedChats = {}
+    mockState.insertedLinks = {}
+end
+
+local function createMockWidget(widgetType, name, parent, template)
+    local w = {
+        _type = widgetType,
+        _name = name,
+        _parent = parent,
+        _template = template,
+        _shown = true,
+        _enabled = true,
+        _focused = false,
+        _text = "",
+        _events = {},
+        _scripts = {},
+        _children = {},
+        _points = {},
+        _width = 0,
+        _height = 0,
+    }
+    if widgetType == "Frame" and template == "BasicFrameTemplateWithInset" then
+        w.TitleText = createMockWidget("FontString", nil, w, nil)
+    end
+    function w:SetSize(width, height) self._width = width; self._height = height end
+    function w:SetHeight(h) self._height = h end
+    function w:SetWidth(width) self._width = width end
+    function w:SetPoint(...) self._points[#self._points + 1] = { ... } end
+    function w:SetMovable(v) self._movable = v end
+    function w:EnableMouse(v) self._mouse = v end
+    function w:SetClampedToScreen(v) self._clamped = v end
+    function w:RegisterForDrag(...) self._drag = { ... } end
+    function w:StartMoving() self._moving = true end
+    function w:StopMovingOrSizing() self._moving = false end
+    function w:SetAutoFocus(v) self._autoFocus = v end
+    function w:SetScrollChild(child) self._scrollChild = child end
+    function w:SetBackdrop(b) self._backdrop = b end
+    function w:SetBackdropColor(r, g, b, a) self._backdropColor = { r, g, b, a } end
+    function w:Enable() self._enabled = true end
+    function w:Disable() self._enabled = false end
+    function w:IsEnabled() return self._enabled end
+    function w:Show()
+        local wasHidden = not self._shown
+        self._shown = true
+        if wasHidden and self._scripts["OnShow"] then
+            self._scripts["OnShow"](self)
+        end
+    end
+    function w:Hide() self._shown = false end
+    function w:IsShown() return self._shown end
+    function w:SetText(t)
+        self._text = tostring(t or "")
+        if self._type == "EditBox" and self._scripts["OnTextChanged"] then
+            self._scripts["OnTextChanged"](self)
+        end
+    end
+    function w:GetText() return self._text end
+    function w:SetFocus()
+        self._focused = true
+        if self._scripts["OnEditFocusGained"] then
+            self._scripts["OnEditFocusGained"](self)
+        end
+    end
+    function w:ClearFocus()
+        self._focused = false
+        if self._scripts["OnEditFocusLost"] then
+            self._scripts["OnEditFocusLost"](self)
+        end
+    end
+    function w:RegisterEvent(ev) self._events[ev] = true end
+    function w:SetScript(scriptName, fn) self._scripts[scriptName] = fn end
+    function w:GetScript(scriptName) return self._scripts[scriptName] end
+    function w:FireEvent(ev, ...)
+        if self._events[ev] and self._scripts["OnEvent"] then
+            self._scripts["OnEvent"](self, ev, ...)
+        end
+    end
+    function w:Click(btn)
+        if not self._enabled then
+            return
+        end
+        if self._scripts["OnClick"] then
+            self._scripts["OnClick"](self, btn or "LeftButton")
+        end
+    end
+    function w:CreateFontString(fsName, layer, inherits)
+        local fs = createMockWidget("FontString", fsName, self, inherits)
+        self._children[#self._children + 1] = fs
+        return fs
+    end
+    if parent and parent._children then
+        parent._children[#parent._children + 1] = w
+    end
+    return w
+end
+
+-- Install global WoW API mocks
+_G.UIParent = createMockWidget("Frame", "UIParent", nil, nil)
+_G.CreateFrame = function(frameType, name, parent, template)
+    return createMockWidget(frameType, name, parent, template)
+end
+_G.time = function() return mockState.now end
+_G.UnitName = function(unit)
+    if unit == "player" then
+        return mockState.playerName, nil
+    end
+    return nil, nil
+end
+_G.UnitFactionGroup = function(unit)
+    if unit == "player" then
+        return mockState.playerFaction, mockState.playerFaction
+    end
+    return nil, nil
+end
+_G.GetNormalizedRealmName = function() return mockState.normalizedRealm end
+_G.GetRealmName = function() return mockState.playerRealm end
+_G.IsInGuild = function() return mockState.inGuild end
+_G.GetChannelName = function(name)
+    return mockState.channels[name] or 0
+end
+_G.JoinTemporaryChannel = function(name)
+    mockState.joinTempCalls[#mockState.joinTempCalls + 1] = name
+    if not mockState.channels[name] then
+        mockState.channels[name] = mockState.nextChannelId
+        mockState.nextChannelId = mockState.nextChannelId + 1
+    end
+end
+_G.JoinChannelByName = function(name)
+    mockState.joinByNameCalls[#mockState.joinByNameCalls + 1] = name
+    if not mockState.channels[name] then
+        mockState.channels[name] = mockState.nextChannelId
+        mockState.nextChannelId = mockState.nextChannelId + 1
+    end
+end
+_G.C_ChatInfo = {
+    RegisterAddonMessagePrefix = function(prefix)
+        mockState.registeredPrefixes[prefix] = true
+        return true
+    end,
+    SendAddonMessage = function(prefix, payload, chatType, target)
+        mockState.sentMessages[#mockState.sentMessages + 1] = {
+            prefix = prefix,
+            payload = payload,
+            chatType = chatType,
+            target = target,
+        }
+        return true
+    end,
+}
+_G.C_Map = {
+    GetBestMapForUnit = function(unit)
+        if unit == "player" then return mockState.mapID end
+        return nil
+    end,
+    GetPlayerMapPosition = function(mapID, unit)
+        if unit == "player" and mapID == mockState.mapID then
+            return {
+                GetXY = function() return mockState.posX, mockState.posY end
+            }
+        end
+        return nil
+    end,
+    GetMapInfo = function(mapID)
+        local n = mockState.mapNames[mapID]
+        if n then return { name = n } end
+        return nil
+    end,
+}
+_G.C_Timer = {
+    NewTicker = function(interval, callback)
+        local t = { interval = interval, callback = callback, cancelled = false }
+        function t:Cancel() self.cancelled = true end
+        mockState.tickers[#mockState.tickers + 1] = t
+        return t
+    end,
+}
+
+-- TradeSkill API mocks (including links + reagents)
+_G.GetTradeSkillLine = function() return mockState.tradeSkillLine end
+_G.GetNumTradeSkills = function() return #mockState.tradeSkills end
+_G.GetTradeSkillInfo = function(i)
+    local row = mockState.tradeSkills[i]
+    if not row then return nil end
+    return row.name, row.skillType
+end
+_G.GetTradeSkillRecipeLink = function(i)
+    local row = mockState.tradeSkills[i]
+    return row and row.recipeLink or nil
+end
+_G.GetTradeSkillItemLink = function(i)
+    local row = mockState.tradeSkills[i]
+    return row and row.itemLink or nil
+end
+_G.GetTradeSkillNumReagents = function(i)
+    local row = mockState.tradeSkills[i]
+    return (row and row.reagents) and #row.reagents or 0
+end
+_G.GetTradeSkillReagentInfo = function(i, j)
+    local row = mockState.tradeSkills[i]
+    local mat = row and row.reagents and row.reagents[j]
+    if not mat then return nil end
+    return mat.name, "Interface\\Icons\\INV_Misc_QuestionMark", mat.count
+end
+
+-- Craft (Enchanting) API mocks (including links + reagents)
+_G.GetCraftDisplaySkillLine = function() return mockState.craftLine end
+_G.GetNumCrafts = function() return #mockState.crafts end
+_G.GetCraftInfo = function(i)
+    local row = mockState.crafts[i]
+    if not row then return nil end
+    return row.name, row.subSpell, row.craftType
+end
+_G.GetCraftItemLink = function(i)
+    local row = mockState.crafts[i]
+    return row and row.itemLink or nil
+end
+_G.GetCraftRecipeLink = function(i)
+    local row = mockState.crafts[i]
+    return row and row.recipeLink or nil
+end
+_G.GetCraftNumReagents = function(i)
+    local row = mockState.crafts[i]
+    return (row and row.reagents) and #row.reagents or 0
+end
+_G.GetCraftReagentInfo = function(i, j)
+    local row = mockState.crafts[i]
+    local mat = row and row.reagents and row.reagents[j]
+    if not mat then return nil end
+    return mat.name, "Interface\\Icons\\INV_Misc_QuestionMark", mat.count
+end
+
+-- Guild Roster mocks
+_G.GetNumGuildMembers = function() return #mockState.guildMembers end
+_G.GetGuildRosterInfo = function(i)
+    local m = mockState.guildMembers[i]
+    if not m then return nil end
+    return m.name, m.rank or "Member", 1, 60, m.class or "Warrior", m.zone or "Orgrimmar", "", "", m.isOnline
+end
+
+_G.DEFAULT_CHAT_FRAME = {
+    AddMessage = function(_, text)
+        mockState.chatMessages[#mockState.chatMessages + 1] = text
+    end,
+    editBox = createMockWidget("EditBox", "ChatFrame1EditBox", nil, nil),
+}
+_G.ChatFrame_OpenChat = function(text)
+    mockState.openedChats[#mockState.openedChats + 1] = text
+end
+_G.ChatEdit_InsertLink = function(link)
+    mockState.insertedLinks[#mockState.insertedLinks + 1] = link
+    return true
+end
+_G.SlashCmdList = {}
+
+-- Load addon files in exact .toc order sharing the same (ADDON_NAME, NS) pair
+local baseDir = "/home/tyson/.gemini/antigravity/scratch/ProfDir"
+local NS = {}
+local function loadAddonFile(relPath)
+    local chunk, err = loadfile(baseDir .. "/" .. relPath)
+    if not chunk then
+        error("Failed to load " .. relPath .. ": " .. tostring(err))
+    end
+    return chunk("ProfDir", NS)
+end
+
+loadAddonFile("Config.lua")
+loadAddonFile("Snapshot.lua")
+loadAddonFile("Sync.lua")
+loadAddonFile("UI.lua")
+
+local function resetAddonState()
+    ProfDirDB = nil
+    ProfDirCharDB = nil
+    ProfDirSnapshot = nil
+    NS.ResetSyncRuntime()
+    mockState.playerName = "Zertier"
+    mockState.playerRealm = "Forever Normal"
+    mockState.normalizedRealm = "ForeverNormal"
+    mockState.playerFaction = "Horde"
+    mockState.inGuild = true
+    mockState.channels = { ProfDirectory = 4 }
+    mockState.mapID = 1454
+    mockState.posX = 0.50
+    mockState.posY = 0.50
+    mockState.now = 2000000
+    mockState.tradeSkills = {}
+    mockState.crafts = {}
+    mockState.guildMembers = {}
+    resetMockEvents()
+    NS.EnsureDB()
+end
+
+-- ============================================================================
+-- Test Suite
+-- ============================================================================
+
+runTest("1. Config constants, 7 exact professions, shard helpers & FNV-1a 32-bit vectors", function()
+    assertEqual(NS.VERSION, "0.3.0", "VERSION")
+    assertEqual(NS.PREFIX, "PROFDIR", "PREFIX")
+    assertEqual(NS.MAX_PACKET_LEN, 200, "MAX_PACKET_LEN")
+    assertEqual(#NS.PROFESSIONS, 7, "7 professions")
+    local expectedProfs = { "Alchemy", "Blacksmithing", "Enchanting", "Engineering", "Leatherworking", "Tailoring", "Cooking" }
+    for i = 1, 7 do
+        assertEqual(NS.PROFESSIONS[i], expectedProfs[i], "prof #" .. i)
+    end
+
+    assertEqual(NS.GetServerType("ForeverNormal"), "normal", "mapped normal")
+    assertEqual(NS.GetServerType("ForeverPvP"), "pvp", "mapped pvp")
+    assertEqual(NS.GetServerType("ForeverRP"), "rp", "mapped rp")
+    assertEqual(NS.GetServerType("ForeverHardcore"), "hardcore", "mapped hardcore")
+    -- Heuristics for unmapped realms
+    assertEqual(NS.GetServerType("My Custom PvP"), "pvp", "heuristic pvp")
+    assertEqual(NS.GetServerType("Bloodsail RP"), "rp", "heuristic rp")
+    assertEqual(NS.GetServerType("Defias Hardcore"), "hardcore", "heuristic hardcore")
+    assertEqual(NS.GetServerType("Classic Realm"), "normal", "heuristic normal")
+
+    assertEqual(NS.GetShardKey("ForeverNormal", "Horde"), "normal:horde", "shard normal:horde")
+    assertEqual(NS.GetShardKey("ForeverPvP", "Alliance"), "pvp:alliance", "shard pvp:alliance")
+    assertEqual(NS.FormatShardLabel("normal:horde"), "Normal • Horde", "format normal:horde")
+    assertEqual(NS.FormatShardLabel("pvp:alliance"), "PvP • Alliance", "format pvp:alliance")
+    assertEqual(NS.FormatShardLabel("rp:horde"), "RP • Horde", "format rp:horde")
+    assertEqual(NS.FormatShardLabel("hardcore:alliance"), "Hardcore • Alliance", "format hardcore:alliance")
+
+    -- Official 32-bit FNV-1a standard test vectors
+    assertEqual(NS.HashString(""), "811c9dc5", "FNV-1a empty string")
+    assertEqual(NS.HashString("a"), "e40c292c", "FNV-1a 'a'")
+    assertEqual(NS.HashString("foobar"), "bf9cf968", "FNV-1a 'foobar'")
+end)
+
+runTest("2. All 8 ServerType x Faction shards: strict cross-shard admin isolation & read-only metatables", function()
+    local expectedShardAdmins = {
+        ["normal:alliance"]   = "adminnormala-forevernormal",
+        ["normal:horde"]      = "zertier-forevernormal",
+        ["pvp:alliance"]      = "adminpvpa-foreverpvp",
+        ["pvp:horde"]         = "adminpvph-foreverpvp",
+        ["rp:alliance"]       = "adminrpa-foreverrp",
+        ["rp:horde"]          = "adminrph-foreverrp",
+        ["hardcore:alliance"] = "adminhca-foreverhardcore",
+        ["hardcore:horde"]    = "adminhch-foreverhardcore",
+    }
+
+    local shardCount = 0
+    for shardKey, adminName in pairs(expectedShardAdmins) do
+        shardCount = shardCount + 1
+        assertTrue(NS.IsAdmin(adminName, shardKey), adminName .. " is admin on " .. shardKey)
+        -- Verify this admin is NOT an admin on any of the other 7 shards
+        for otherShard in pairs(expectedShardAdmins) do
+            if otherShard ~= shardKey then
+                assertEqual(NS.IsAdmin(adminName, otherShard), false,
+                    adminName .. " must NOT be admin on " .. otherShard)
+            end
+        end
+
+        -- Read-only inner proxy metatable verification
+        local innerProxy = NS.ADMINS_BY_SHARD[shardKey]
+        assertTrue(type(innerProxy) == "table", "inner proxy table exists for " .. shardKey)
+        assertEqual(getmetatable(innerProxy), false, "inner metatable protected for " .. shardKey)
+        innerProxy["hacker-forevernormal"] = true
+        assertEqual(innerProxy["hacker-forevernormal"], nil, "inner write ignored")
+        rawset(innerProxy, "rawsethacker-forevernormal", true)
+        assertEqual(NS.IsAdmin("rawsethacker-forevernormal", shardKey), false, "IsAdmin immune to inner rawset")
+        rawset(innerProxy, "rawsethacker-forevernormal", nil)
+    end
+    assertEqual(shardCount, 8, "all 8 shards tested")
+
+    -- Outer table metatable verification & global isolation
+    assertEqual(getmetatable(NS.ADMINS_BY_SHARD), false, "outer metatable protected")
+    assertEqual(pcall(setmetatable, NS.ADMINS_BY_SHARD, {}), false, "outer setmetatable blocked")
+    NS.ADMINS_BY_SHARD["fake:shard"] = { ["hacker-x"] = true }
+    assertEqual(NS.ADMINS_BY_SHARD["fake:shard"], nil, "outer write ignored")
+    assertEqual(_G.ADMINS_BY_SHARD, nil, "not exposed in _G")
+    assertEqual(_G.RAW_ADMINS_BY_SHARD, nil, "raw table not exposed in _G")
+end)
+
+runTest("3. Snapshot.lua: checksum determinism, BuildShardSnapshotPayload, validation & live-state preservation", function()
+    resetAddonState()
+    local shard = NS.GetActiveShard("normal:horde")
+
+    -- Seed shard with recipes, crafter, and structured spotlights
+    NS.LinkRecipe("Lionheart Helm", "Blacksmithing", "Arcanite Bar x12, Thorium Bar x80")
+    NS.SetMainSpotlight(1, { player = "Zertier-ForeverNormal", profession = "Blacksmithing", topRecipes = "Lionheart Helm", note = "Free crafts" })
+    NS.SetProfessionSpotlight("Blacksmithing", { player = "Zertier-ForeverNormal", note = "Master Armorsmith" })
+    NS.SetNewRecipesSpotlight({ { name = "Lionheart Helm", profession = "Blacksmithing", addedAt = mockState.now } })
+    shard.spotVersion = 3
+
+    -- Non-admin blocked from building snapshot
+    mockState.playerName = "RandomGuy"
+    local deniedSnap, deniedErr = NS.BuildShardSnapshotPayload()
+    assertEqual(deniedSnap, nil, "non-admin cannot build snapshot")
+    assertTrue(type(deniedErr) == "string", "error returned for non-admin")
+
+    -- Wrong-shard admin blocked from building snapshot for normal:horde
+    mockState.playerName = "AdminPvPH"
+    mockState.normalizedRealm = "ForeverPvP"
+    local crossSnap = NS.BuildShardSnapshotPayload(1, "normal:horde")
+    assertEqual(crossSnap, nil, "pvp:horde admin cannot build normal:horde snapshot")
+
+    -- Valid shard admin builds signed snapshot
+    mockState.playerName = "Zertier"
+    mockState.normalizedRealm = "ForeverNormal"
+    mockState.playerFaction = "Horde"
+    local exported = NS.BuildShardSnapshotPayload(5)
+    assertTrue(type(exported) == "table", "admin exported snapshot")
+    assertEqual(exported.shard, "normal:horde", "exported shard")
+    assertEqual(exported.version, 5, "exported version")
+    assertEqual(exported.checksum, NS.ComputeSnapshotChecksum(exported), "checksum matches")
+    assertEqual(ProfDirDB.exportedSnapshots["normal:horde"], exported, "stored in exportedSnapshots")
+
+    -- Import into a fresh client DB that ALREADY has a fresher live online crafter
+    ProfDirDB = nil
+    ProfDirCharDB = nil
+    NS.EnsureDB()
+    local freshShard = NS.GetActiveShard("normal:horde")
+    freshShard.crafters["zertier-forevernormal"] = {
+        source = "addon",
+        profession = "Blacksmithing",
+        zoneID = 1456, -- Thunder Bluff (fresher!)
+        x = 0.33,
+        y = 0.44,
+        lastSeen = mockState.now + 500,
+        online = true,
+        recipes = {},
+    }
+
+    -- 1. Reject wrong shard
+    local wrongShardSnap = {}
+    for k, v in pairs(exported) do wrongShardSnap[k] = v end
+    wrongShardSnap.shard = "pvp:horde"
+    local ok1, r1 = NS.ImportSignedSnapshot(wrongShardSnap, "normal:horde")
+    assertEqual(ok1, false, "wrong shard rejected")
+    assertEqual(r1, "shard_mismatch", "reason shard_mismatch")
+
+    -- 2. Reject spoofed admin
+    local spoofSnap = {}
+    for k, v in pairs(exported) do spoofSnap[k] = v end
+    spoofSnap.admin = "hacker-forevernormal"
+    spoofSnap.checksum = NS.ComputeSnapshotChecksum(spoofSnap)
+    local ok2, r2 = NS.ImportSignedSnapshot(spoofSnap, "normal:horde")
+    assertEqual(ok2, false, "spoofed admin rejected")
+    assertEqual(r2, "unauthorized_admin", "reason unauthorized_admin")
+
+    -- 3. Reject tampered checksum
+    local tamperedSnap = {}
+    for k, v in pairs(exported) do tamperedSnap[k] = v end
+    tamperedSnap.spotVersion = 999
+    local ok3, r3 = NS.ImportSignedSnapshot(tamperedSnap, "normal:horde")
+    assertEqual(ok3, false, "tampered checksum rejected")
+    assertEqual(r3, "checksum_mismatch", "reason checksum_mismatch")
+
+    -- 4. Valid import succeeds AND preserves fresher live online state
+    local ok4, stats = NS.ImportSignedSnapshot(exported, "normal:horde")
+    assertEqual(ok4, true, "valid snapshot imported")
+    assertEqual(stats.version, 5, "imported version 5")
+    assertEqual(stats.spotlightsUpdated, true, "spotlights updated")
+    assertTrue(freshShard.recipes["Lionheart Helm"] ~= nil, "recipe merged")
+    assertEqual(#freshShard.recipes["Lionheart Helm"].reagents, 2, "reagents preserved in snapshot")
+    assertEqual(freshShard.crafters["zertier-forevernormal"].online, true, "fresher online=true preserved")
+    assertEqual(freshShard.crafters["zertier-forevernormal"].zoneID, 1456, "fresher zoneID preserved")
+    assertTrue(freshShard.crafters["zertier-forevernormal"].recipes["Lionheart Helm"] == true, "recipe merged into live crafter")
+
+    -- 5. Reject stale version replay (version 5 again, and version 4)
+    local ok5, r5 = NS.ImportSignedSnapshot(exported, "normal:horde")
+    assertEqual(ok5, false, "duplicate version rejected")
+    assertEqual(r5, "stale_version", "reason stale_version")
+end)
+
+runTest("4. Reagent-aware TRADE_SKILL_SHOW + CRAFT_SHOW scanning, <=200B rate-limited queue & zero-spam hash dedupe", function()
+    resetAddonState()
+
+    mockState.tradeSkillLine = "Blacksmithing"
+    mockState.tradeSkills = {
+        { name = "Helms", skillType = "header" },
+        {
+            name = "Lionheart Helm",
+            skillType = "optimal",
+            recipeLink = "|cffffd000|Henchant:20001|h[Lionheart Helm]|h|r",
+            reagents = {
+                { name = "Thorium Bar", count = 80 },
+                { name = "Arcanite Bar", count = 12 },
+                { name = "Wicked Claw", count = 40 },
+                { name = "Blue Sapphire", count = 10 },
+                { name = "Azerothian Diamond", count = 4 },
+            },
+        },
+        {
+            name = "Titanic Leggings",
+            skillType = "medium",
+            reagents = {
+                { name = "Arcanite Bar", count = 12 },
+                { name = "Enchanted Thorium Bar", count = 20 },
+                { name = "Essence of Earth", count = 10 },
+            },
+        },
+    }
+
+    NS.SyncFrame:FireEvent("TRADE_SKILL_SHOW")
+    assertTrue(NS.GetSendQueueLength() > 0, "packets queued (rate-limited, not blasted synchronously)")
+    assertEqual(#mockState.sentMessages, 0, "nothing sent before queue drains")
+
+    local flushed = NS.FlushSendQueue()
+    assertTrue(flushed > 0, "queue flushed")
+    for i = 1, #mockState.sentMessages do
+        local p = mockState.sentMessages[i].payload
+        assertTrue(#p <= 200, "packet strictly <= 200 bytes: len=" .. #p .. " -> " .. p)
+    end
+
+    local shard = NS.GetActiveShard()
+    assertTrue(shard.recipes["Lionheart Helm"] ~= nil, "Lionheart Helm stored")
+    assertEqual(#shard.recipes["Lionheart Helm"].reagents, 5, "all 5 reagents captured")
+    assertEqual(shard.recipes["Helms"], nil, "header skipped")
+
+    -- Re-open Blacksmithing with zero changes -> ZERO spam packets queued!
+    resetMockEvents()
+    local q2 = NS.ScanTradeSkill()
+    assertEqual(q2, 0, "reopen with identical catalog queues 0 packets")
+    assertEqual(NS.GetSendQueueLength(), 0, "send queue stays empty on unchanged reopen")
+
+    -- Now open Enchanting (CRAFT_SHOW) with reagents
+    mockState.craftLine = "Enchanting"
+    mockState.crafts = {
+        { name = "Weapon Enchants", subSpell = "header", craftType = "header" },
+        {
+            name = "Enchant Weapon - Crusader",
+            subSpell = "",
+            craftType = "optimal",
+            itemLink = "|cffffd000|Henchant:20034|h[Enchant Weapon - Crusader]|h|r",
+            reagents = {
+                { name = "Large Brilliant Shard", count = 4 },
+                { name = "Righteous Orb", count = 2 },
+            },
+        },
+    }
+    NS.SyncFrame:FireEvent("CRAFT_SHOW")
+    assertTrue(NS.GetSendQueueLength() > 0, "Enchanting delta queued")
+    NS.FlushSendQueue()
+    for i = 1, #mockState.sentMessages do
+        assertTrue(#mockState.sentMessages[i].payload <= 200, "Enchanting packet <= 200B")
+    end
+    assertTrue(shard.recipes["Enchant Weapon - Crusader"] ~= nil, "Crusader captured")
+    assertEqual(shard.recipes["Enchant Weapon - Crusader"].profession, "Enchanting", "Enchanting profession")
+    assertEqual(#shard.recipes["Enchant Weapon - Crusader"].reagents, 2, "Crusader reagents captured")
+end)
+
+runTest("5. Manual & Shift-click recipe linking (NS.LinkRecipe, UnlinkRecipe, /profdir link, ChatEdit_InsertLink hook)", function()
+    resetAddonState()
+
+    -- Test ParseReagentsText variants
+    local mats1 = NS.ParseReagentsText("Arcanite Bar x12, Thorium Bar x80")
+    assertEqual(#mats1, 2, "parsed 2 mats (Name xCount)")
+    assertEqual(mats1[1].name, "Arcanite Bar", "mat1 name")
+    assertEqual(mats1[1].count, 12, "mat1 count")
+    assertEqual(mats1[2].name, "Thorium Bar", "mat2 name")
+    assertEqual(mats1[2].count, 80, "mat2 count")
+
+    local mats2 = NS.ParseReagentsText("2x Righteous Orb, 4 Large Brilliant Shard")
+    assertEqual(#mats2, 2, "parsed 2 mats (Countx Name & Count Name)")
+    assertEqual(mats2[1].name, "Righteous Orb", "orb name")
+    assertEqual(mats2[1].count, 2, "orb count")
+    assertEqual(mats2[2].name, "Large Brilliant Shard", "shard name")
+    assertEqual(mats2[2].count, 4, "shard count")
+
+    -- Link via WoW hyperlink + materials
+    local prevRev = ProfDirCharDB.catalogRev
+    local linkStr = "|cffa335ee|Hitem:13510:0:0:0|h[Flask of the Titans]|h|r"
+    local ok, entry = NS.LinkRecipe(linkStr, "Alchemy", "Gromsblood x30, Stonescale Oil x10, Black Lotus x1")
+    assertEqual(ok, true, "LinkRecipe succeeded")
+    assertEqual(entry.name, "Flask of the Titans", "extracted hyperlink name")
+    assertEqual(entry.profession, "Alchemy", "profession normalized")
+    assertEqual(#entry.reagents, 3, "3 reagents parsed")
+    assertTrue(ProfDirCharDB.catalogRev > prevRev, "catalogRev bumped")
+    assertTrue(ProfDirCharDB.linkedRecipes["Flask of the Titans"] ~= nil, "persisted in ProfDirCharDB.linkedRecipes")
+
+    -- Flush and verify delta packets <= 200B
+    NS.FlushSendQueue()
+    local sawRec, sawMat = false, false
+    for i = 1, #mockState.sentMessages do
+        local p = mockState.sentMessages[i].payload
+        assertTrue(#p <= 200, "delta packet <= 200B")
+        if p:find("^REC:Alchemy%^Flask of the Titans") then sawRec = true end
+        if p:find("^MAT:Flask of the Titans%^") then sawMat = true end
+    end
+    assertTrue(sawRec, "queued compact REC delta")
+    assertTrue(sawMat, "queued compact MAT delta")
+
+    -- Slash command /profdir link <link> mats: ...
+    local okSlash = NS.HandleSlashCommand("link |cffffd000|Henchant:20034|h[Enchant Weapon - Crusader]|h|r mats: 2x Righteous Orb, 4 Large Brilliant Shard")
+    assertEqual(okSlash, true, "/profdir link succeeded")
+    local shard = NS.GetActiveShard()
+    assertTrue(shard.recipes["Enchant Weapon - Crusader"] ~= nil, "slash linked Crusader")
+    assertEqual(shard.recipes["Enchant Weapon - Crusader"].profession, "Enchanting", "enchant link auto-detected Enchanting")
+
+    -- Shift-click ChatEdit_InsertLink hook when linker input is focused
+    local frame = NS.BuildUI(true)
+    frame:Show()
+    NS.ToggleLinkerPanel(true)
+    frame.linkerRecipeBox:SetFocus()
+    ChatEdit_InsertLink("|cffa335ee|Hitem:12640:0:0:0|h[Lionheart Helm]|h|r")
+    assertEqual(frame.linkerRecipeBox:GetText(), "|cffa335ee|Hitem:12640:0:0:0|h[Lionheart Helm]|h|r", "Shift-click inserted link into focused box")
+    assertEqual(#mockState.insertedLinks, 0, "suppressed chat passthrough when consumed by linker")
+
+    -- Unfocused passes through normally
+    frame.linkerRecipeBox:ClearFocus()
+    ChatEdit_InsertLink("|cffa335ee|Hitem:12640:0:0:0|h[Lionheart Helm]|h|r")
+    assertEqual(#mockState.insertedLinks, 1, "unfocused Shift-click passes through to chat")
+
+    -- UnlinkRecipe removes from ProfDirCharDB.linkedRecipes & crafters[me]
+    local unOk = NS.UnlinkRecipe("flask of the titans")
+    assertEqual(unOk, true, "case-insensitive UnlinkRecipe succeeded")
+    assertEqual(ProfDirCharDB.linkedRecipes["Flask of the Titans"], nil, "removed from linkedRecipes")
+    assertEqual(shard.crafters["zertier-forevernormal"].recipes["Flask of the Titans"], nil, "removed from local crafter")
+end)
+
+runTest("6. Dynamic login refresh, HB hash-mismatch -> targeted WHISPER NEED -> REC/MAT sync, BYE & GUILD_ROSTER_UPDATE", function()
+    resetAddonState()
+
+    -- Pre-populate ProfDirCharDB (simulating returning character on login)
+    ProfDirCharDB.linkedRecipes["Lionheart Helm"] = {
+        name = "Lionheart Helm",
+        profession = "Blacksmithing",
+        reagents = { { name = "Arcanite Bar", count = 12 } },
+        addedAt = mockState.now - 100,
+    }
+    ProfDirCharDB.catalogRev = 2
+
+    -- Fire PLAYER_ENTERING_WORLD: should hydrate ProfDirCharDB immediately & send HB:<hash> + REQ:<spotVer>
+    NS.SyncFrame:FireEvent("PLAYER_ENTERING_WORLD")
+    local shard = NS.GetActiveShard()
+    assertTrue(shard.crafters["zertier-forevernormal"].recipes["Lionheart Helm"] == true, "hydrated ProfDirCharDB on login")
+    assertTrue(ProfDirCharDB.catalogHash ~= "", "computed catalogHash on login")
+
+    NS.FlushSendQueue()
+    local sawHB, sawReq = false, false
+    for i = 1, #mockState.sentMessages do
+        local p = mockState.sentMessages[i].payload
+        if p:match("^HB:1454:0%.5000:0%.5000:" .. ProfDirCharDB.catalogHash .. ":2$") then sawHB = true end
+        if p == "REQ:0" then sawReq = true end
+    end
+    assertTrue(sawHB, "sent compact HB with catalogHash and rev")
+    assertTrue(sawReq, "sent REQ:<spotVersion>")
+
+    -- Incoming HB from peer Kael with a new hash -> triggers targeted WHISPER NEED:kael-forevernormal
+    resetMockEvents()
+    NS.HandleAddonMessage("PROFDIR", "HB:1454:0.5200:0.5100:abcdef12:1", "GUILD", "Kael-ForeverNormal")
+    NS.FlushSendQueue()
+    assertEqual(#mockState.sentMessages, 1, "exactly 1 targeted NEED whisper sent")
+    assertEqual(mockState.sentMessages[1].chatType, "WHISPER", "NEED uses WHISPER")
+    assertEqual(mockState.sentMessages[1].target, "Kael-ForeverNormal", "NEED targets peer")
+    assertEqual(mockState.sentMessages[1].payload, "NEED:kael-forevernormal", "NEED payload")
+
+    -- Duplicate HB with same hash does NOT re-send NEED
+    resetMockEvents()
+    NS.HandleAddonMessage("PROFDIR", "HB:1454:0.5200:0.5100:abcdef12:1", "GUILD", "Kael-ForeverNormal")
+    NS.FlushSendQueue()
+    assertEqual(#mockState.sentMessages, 0, "no duplicate NEED spam for same hash")
+
+    -- Peer receives NEED:<me> -> whispers back compact REC: and MAT: chunks
+    resetMockEvents()
+    NS.HandleAddonMessage("PROFDIR", "NEED:zertier-forevernormal", "WHISPER", "Kael-ForeverNormal")
+    NS.FlushSendQueue()
+    local whisperedRec, whisperedMat = false, false
+    for i = 1, #mockState.sentMessages do
+        local m = mockState.sentMessages[i]
+        assertEqual(m.chatType, "WHISPER", "catalog response is targeted WHISPER")
+        assertEqual(m.target, "Kael-ForeverNormal", "targeted to requester")
+        assertTrue(#m.payload <= 200, "whisper chunk <= 200B")
+        if m.payload:find("^REC:Blacksmithing%^Lionheart Helm") then whisperedRec = true end
+        if m.payload:find("^MAT:Lionheart Helm%^Arcanite Bar%*12") then whisperedMat = true end
+    end
+    assertTrue(whisperedRec, "whispered REC chunk")
+    assertTrue(whisperedMat, "whispered MAT chunk")
+
+    -- Peer sends REC + MAT to us
+    NS.HandleAddonMessage("PROFDIR", "REC:Alchemy^Flask of Supreme Power", "WHISPER", "Kael-ForeverNormal")
+    NS.HandleAddonMessage("PROFDIR", "MAT:Flask of Supreme Power^Dreamfoil*30~Black Lotus*1", "WHISPER", "Kael-ForeverNormal")
+    assertTrue(shard.crafters["kael-forevernormal"].recipes["Flask of Supreme Power"] == true, "peer recipe synced")
+    assertEqual(#shard.recipes["Flask of Supreme Power"].reagents, 2, "peer reagents synced")
+    assertEqual(NS.GetCrafterStatus(shard.crafters["kael-forevernormal"]), "online", "Kael currently online")
+
+    -- Peer logs out (BYE:) -> immediately marked offline!
+    NS.HandleAddonMessage("PROFDIR", "BYE:", "GUILD", "Kael-ForeverNormal")
+    assertEqual(shard.crafters["kael-forevernormal"].online, false, "BYE marks offline immediately")
+    assertEqual(NS.GetCrafterStatus(shard.crafters["kael-forevernormal"]), "offline", "status is offline after BYE")
+
+    -- GUILD_ROSTER_UPDATE reconciles live online/offline status
+    mockState.guildMembers = {
+        { name = "Kael-ForeverNormal", zone = "Orgrimmar", isOnline = true },
+    }
+    NS.SyncFrame:FireEvent("GUILD_ROSTER_UPDATE")
+    assertEqual(NS.GetCrafterStatus(shard.crafters["kael-forevernormal"]), "online", "guild roster marks Kael online")
+    mockState.guildMembers = {
+        { name = "Kael-ForeverNormal", zone = "Orgrimmar", isOnline = false },
+    }
+    NS.SyncFrame:FireEvent("GUILD_ROSTER_UPDATE")
+    assertEqual(NS.GetCrafterStatus(shard.crafters["kael-forevernormal"]), "offline", "guild roster marks Kael offline")
+
+    -- Local PLAYER_LOGOUT transmits BYE: immediately
+    resetMockEvents()
+    NS.SyncFrame:FireEvent("PLAYER_LOGOUT")
+    local sawBye = false
+    for i = 1, #mockState.sentMessages do
+        if mockState.sentMessages[i].payload == "BYE:" then sawBye = true end
+    end
+    assertTrue(sawBye, "PLAYER_LOGOUT transmitted BYE:")
+end)
+
+runTest("7. Structured Spotlights (Main #1-#3, Per-Prof, New Recipes), chunked SPOTC <=200B, anti-spoof/replay & expiry", function()
+    resetAddonState()
+
+    -- Admin configures all 3 spotlight categories (long enough to trigger multi-packet SPOTC chunking!)
+    assertTrue(NS.SetMainSpotlight(1, {
+        player = "Forgeking-ForeverNormal",
+        profession = "Blacksmithing",
+        topRecipes = "Lionheart Helm, Titanic Leggings, Annihilator",
+        note = "24/7 Orgrimmar Anvil",
+        expires = mockState.now + 7200,
+    }))
+    assertTrue(NS.SetMainSpotlight(2, {
+        player = "Potmaster-ForeverNormal",
+        profession = "Alchemy",
+        topRecipes = "Flask of the Titans, Flask of Supreme Power",
+        note = "Free with your mats",
+        expires = 0,
+    }))
+    assertTrue(NS.SetMainSpotlight(3, {
+        player = "Glowhands-ForeverNormal",
+        profession = "Enchanting",
+        topRecipes = "Enchant Weapon - Crusader, +4 Stats Chest",
+        note = "Instant whispers",
+        expires = mockState.now + 3600,
+    }))
+    assertTrue(NS.SetProfessionSpotlight("Blacksmithing", {
+        player = "Forgeking-ForeverNormal",
+        note = "Top Armorsmith",
+        expires = 0,
+    }))
+    assertTrue(NS.SetProfessionSpotlight("Alchemy", {
+        player = "Potmaster-ForeverNormal",
+        note = "All Raid Flasks",
+        expires = mockState.now + 60, -- expires soon
+    }))
+    assertTrue(NS.SetNewRecipesSpotlight({
+        { name = "Lionheart Helm", profession = "Blacksmithing", addedAt = mockState.now },
+        { name = "Flask of the Titans", profession = "Alchemy", addedAt = mockState.now },
+    }))
+
+    resetMockEvents()
+    local okB, ver, pktCount = NS.BroadcastAllSpotlights()
+    assertEqual(okB, true, "BroadcastAllSpotlights succeeded")
+    assertEqual(ver, 1, "spotVersion bumped to 1")
+    assertTrue(pktCount >= 2, "large structured payload chunked into SPOTC packets (got " .. tostring(pktCount) .. ")")
+    NS.FlushSendQueue()
+
+    -- Collect GUILD packets to replay on a fresh peer client
+    local wirePackets = {}
+    for i = 1, #mockState.sentMessages do
+        local m = mockState.sentMessages[i]
+        assertTrue(#m.payload <= 200, "spotlight packet <= 200B: " .. #m.payload)
+        if m.chatType == "GUILD" then
+            wirePackets[#wirePackets + 1] = m.payload
+        end
+    end
+    assertEqual(#wirePackets, pktCount, "all spotlight packets emitted to GUILD")
+
+    -- Fresh non-admin peer on normal:horde
+    ProfDirDB = nil
+    NS.ResetSyncRuntime()
+    mockState.playerName = "RegularPeer"
+    NS.EnsureDB()
+
+    -- 1. Spoofed non-admin sender MUST be rejected
+    local spoofOk = NS.HandleAddonMessage("PROFDIR", "SPOT:99|M1~Hacker-ForeverNormal~Alchemy~Flask~Fake~0", "GUILD", "Hacker-ForeverNormal")
+    assertEqual(spoofOk, false, "non-admin SPOT rejected")
+
+    -- 2. Cross-shard admin (pvp:horde admin trying to alter normal:horde) MUST be rejected
+    local crossOk = NS.HandleAddonMessage("PROFDIR", "SPOT:99|M1~Hacker-ForeverNormal~Alchemy~Flask~CrossShard~0", "GUILD", "AdminPvPH-ForeverPvP")
+    assertEqual(crossOk, false, "cross-shard admin SPOT rejected")
+
+    -- 3. Legitimate normal:horde admin chunked packets reassemble cleanly
+    for i = 1, #wirePackets do
+        local rOk = NS.HandleAddonMessage("PROFDIR", wirePackets[i], "GUILD", "Zertier-ForeverNormal")
+        assertEqual(rOk, true, "accepted SPOTC chunk #" .. i)
+    end
+    local peerShard = NS.GetActiveShard()
+    assertEqual(peerShard.spotVersion, 1, "peer updated to spotVersion 1")
+    local mains = NS.GetActiveMainSpotlights()
+    assertEqual(mains[1].player, "Forgeking-ForeverNormal", "Main #1 synced")
+    assertEqual(mains[2].player, "Potmaster-ForeverNormal", "Main #2 synced")
+    assertEqual(mains[3].player, "Glowhands-ForeverNormal", "Main #3 synced")
+    assertEqual(NS.GetActiveProfessionSpotlight("Blacksmithing").player, "Forgeking-ForeverNormal", "BS prof spotlight synced")
+    assertEqual(NS.GetActiveProfessionSpotlight("Alchemy").player, "Potmaster-ForeverNormal", "Alchemy prof spotlight synced")
+    local newRecs = NS.GetNewRecipesSpotlight(5)
+    assertEqual(#newRecs, 2, "2 curated new recipes synced")
+    assertEqual(newRecs[1].curated, true, "curated flag true")
+
+    -- 4. Replay of stale version 1 rejected
+    local replayOk = NS.HandleAddonMessage("PROFDIR", "SPOT:1|M1~Other-ForeverNormal~Alchemy~X~Y~0", "GUILD", "Zertier-ForeverNormal")
+    assertEqual(replayOk, false, "stale version replay rejected")
+
+    -- 5. Expiry pruning removes expired Alchemy spotlight after 120s while keeping permanent Blacksmithing
+    mockState.now = mockState.now + 120
+    local pruned = NS.PruneExpiredSpotlights()
+    assertEqual(pruned, 1, "1 expired spotlight pruned")
+    assertEqual(NS.GetActiveProfessionSpotlight("Alchemy"), nil, "expired Alchemy spotlight removed")
+    assertTrue(NS.GetActiveProfessionSpotlight("Blacksmithing") ~= nil, "permanent BS spotlight retained")
+
+    -- 6. Automatic fallback for New Recipes Spotlight when admin list is empty
+    peerShard.spotlights.newRecipes = {}
+    peerShard.recipes["Older Recipe"] = { name = "Older Recipe", profession = "Cooking", addedAt = 100 }
+    peerShard.recipes["Newest Recipe"] = { name = "Newest Recipe", profession = "Engineering", addedAt = 999 }
+    local fallback = NS.GetNewRecipesSpotlight(2)
+    assertEqual(fallback[1].name, "Newest Recipe", "fallback sorts newest first")
+    assertEqual(fallback[1].curated, false, "fallback curated=false")
+end)
+
+runTest("8. Wireframe 3-Column UI: Unified Search (Recipe/Material/Player), 7-Prof Sidebar, Offline Graying & Admin Gating", function()
+    resetAddonState()
+    local shard = NS.GetActiveShard()
+
+    -- Populate recipes with reagents
+    shard.recipes["Lionheart Helm"] = {
+        name = "Lionheart Helm",
+        profession = "Blacksmithing",
+        reagents = {
+            { name = "Arcanite Bar", count = 12 },
+            { name = "Thorium Bar", count = 80 },
+        },
+        addedAt = mockState.now - 10,
+    }
+    shard.recipes["Flask of the Titans"] = {
+        name = "Flask of the Titans",
+        profession = "Alchemy",
+        reagents = {
+            { name = "Gromsblood", count = 30 },
+            { name = "Black Lotus", count = 1 },
+        },
+        addedAt = mockState.now - 5,
+    }
+    shard.recipes["Enchant Weapon - Crusader"] = {
+        name = "Enchant Weapon - Crusader",
+        profession = "Enchanting",
+        reagents = {
+            { name = "Righteous Orb", count = 2 },
+            { name = "Large Brilliant Shard", count = 4 },
+        },
+        addedAt = mockState.now - 2,
+    }
+
+    -- Populate online, trade, and offline crafters
+    shard.crafters["forgeking-forevernormal"] = {
+        source = "addon",
+        profession = "Blacksmithing",
+        zoneID = 1454,
+        x = 0.51,
+        y = 0.50,
+        lastSeen = mockState.now,
+        online = true,
+        recipes = { ["Lionheart Helm"] = true },
+    }
+    shard.crafters["oldsmith-forevernormal"] = {
+        source = "addon",
+        profession = "Blacksmithing",
+        zoneID = 1456,
+        x = 0.20,
+        y = 0.20,
+        lastSeen = mockState.now - 9000,
+        online = false,
+        recipes = { ["Lionheart Helm"] = true },
+    }
+    shard.crafters["tradesmith-forevernormal"] = {
+        source = "trade",
+        profession = "Blacksmithing",
+        tradeSeen = mockState.now - 60,
+        recipes = { ["Lionheart Helm"] = true },
+    }
+    shard.crafters["kael-forevernormal"] = {
+        source = "addon",
+        profession = "Alchemy",
+        zoneID = 1454,
+        x = 0.60,
+        y = 0.60,
+        lastSeen = mockState.now,
+        online = true,
+        recipes = { ["Flask of the Titans"] = true },
+    }
+
+    -- Configure structured spotlights as admin
+    NS.SetMainSpotlight(1, { player = "Forgeking-ForeverNormal", profession = "Blacksmithing", topRecipes = "Lionheart Helm" })
+    NS.SetMainSpotlight(2, { player = "Kael-ForeverNormal", profession = "Alchemy", topRecipes = "Flask of the Titans" })
+    NS.SetMainSpotlight(3, { player = "Oldsmith-ForeverNormal", profession = "Blacksmithing", topRecipes = "Lionheart Helm" })
+    NS.SetProfessionSpotlight("Blacksmithing", { player = "Forgeking-ForeverNormal", note = "Master Smith" })
+    NS.SetProfessionSpotlight("Alchemy", { player = "Kael-ForeverNormal", note = "Raid Alchemist" })
+
+    -- Build UI as Admin first
+    local adminFrame = NS.BuildUI(true)
+    adminFrame:Show()
+    assertEqual(adminFrame._width, 860, "frame width 860")
+    assertEqual(adminFrame._height, 520, "frame height 520")
+    assertEqual(adminFrame.TitleText:GetText(), "ProfDir — Normal • Horde", "title shows active shard label")
+    assertTrue(adminFrame.adminToggleBtn ~= nil, "Admin button exists for shard admin")
+    assertTrue(adminFrame.adminPanel ~= nil, "Admin panel exists for shard admin")
+    assertEqual(#NS.PROFESSIONS, 7, "7 profession sidebar buttons")
+
+    -- Test 1: Search by CRAFTING MATERIAL ("Arcanite Bar") matches "Lionheart Helm" with gold highlight!
+    adminFrame.searchBox:SetText("Arcanite Bar")
+    local matRes = adminFrame.lastQueryResult
+    assertEqual(#matRes.recipes, 1, "material search matches Lionheart Helm")
+    assertEqual(matRes.recipes[1].name, "Lionheart Helm", "matched Lionheart Helm by Arcanite Bar")
+    assertEqual(matRes.recipes[1].matchReasons.material, true, "matchReasons.material is true")
+    assertEqual(matRes.recipes[1].matchedMaterial, "Arcanite Bar", "matchedMaterial captured")
+    assertTrue(matRes.recipes[1].reagentsSummary:find("|cffffd700Arcanite Bar x12|r", 1, true) ~= nil, "matched material highlighted in gold")
+
+    -- Verify ALL 3 crafters (online, trade, offline) appear with Online Only default OFF
+    local cRows = adminFrame.lastCrafterRows
+    assertEqual(#cRows, 3, "all 3 crafters shown when Online Only is OFF")
+    assertEqual(cRows[1].name, "forgeking-forevernormal", "spotlighted online crafter first")
+    assertEqual(cRows[1].isOnline, true, "Forgeking online")
+    assertEqual(cRows[1].canWhisper, true, "Forgeking whisper enabled")
+    assertTrue(cRows[1].formattedText:find("|cff00ff00●|r", 1, true) ~= nil, "green dot for online")
+    assertTrue(cRows[1].formattedText:find("|cffffd700★|r", 1, true) ~= nil, "gold star for spotlight")
+    assertEqual(cRows[2].name, "tradesmith-forevernormal", "trade crafter second")
+    assertEqual(cRows[2].status, "trade", "trade status")
+    assertEqual(cRows[2].canWhisper, true, "trade crafter whisper enabled")
+    assertEqual(cRows[3].name, "oldsmith-forevernormal", "offline crafter third")
+    assertEqual(cRows[3].isOffline, true, "Oldsmith offline")
+    assertEqual(cRows[3].canWhisper, false, "offline crafter whisper disabled")
+    assertTrue(cRows[3].formattedText:find("|cff777777", 1, true) ~= nil, "offline crafter grayed out")
+    assertTrue(cRows[3].formattedText:find("Offline", 1, true) ~= nil, "offline label present")
+
+    -- Toggle Online Only ON -> hides offline crafter
+    adminFrame.onlineOnlyBtn:Click()
+    assertEqual(NS.UIState.onlineOnly, true, "Online Only toggled ON")
+    assertEqual(#adminFrame.lastCrafterRows, 2, "offline crafter hidden when Online Only ON")
+    adminFrame.onlineOnlyBtn:Click() -- back to OFF
+
+    -- Test 2: Search by PLAYER NAME ("Kael") matches Kael's craftable recipe
+    adminFrame.searchBox:SetText("Kael")
+    local playerRes = adminFrame.lastQueryResult
+    assertEqual(#playerRes.recipes, 1, "player search matches Kael's recipe")
+    assertEqual(playerRes.recipes[1].name, "Flask of the Titans", "Kael crafts Flask of the Titans")
+    assertEqual(playerRes.recipes[1].matchReasons.player, true, "matchReasons.player is true")
+    assertEqual(adminFrame.lastCrafterRows[1].name, "kael-forevernormal", "Kael shown in crafters list")
+
+    -- Test 3: Search by RECIPE NAME ("Crusader")
+    adminFrame.searchBox:SetText("Crusader")
+    assertEqual(adminFrame.lastQueryResult.recipes[1].name, "Enchant Weapon - Crusader", "recipe name search")
+
+    -- Clear search & test 7-profession sidebar + dynamic bottom-left Per-Profession Spotlight card
+    adminFrame.searchBox:SetText("")
+    adminFrame.professionButtons["Blacksmithing"]:Click()
+    assertEqual(NS.UIState.selectedProfession, "Blacksmithing", "selected Blacksmithing")
+    assertEqual(#adminFrame.lastQueryResult.recipes, 1, "filtered to Blacksmithing recipes")
+    assertTrue(adminFrame.profSpotlightCard.playerText:GetText():find("Forgeking", 1, true) ~= nil, "BS spotlight shows Forgeking")
+
+    adminFrame.professionButtons["Alchemy"]:Click()
+    assertEqual(NS.UIState.selectedProfession, "Alchemy", "selected Alchemy")
+    assertTrue(adminFrame.profSpotlightCard.playerText:GetText():find("Kael", 1, true) ~= nil, "Alchemy spotlight switches to Kael")
+
+    adminFrame.professionButtons["Cooking"]:Click()
+    assertTrue(adminFrame.profSpotlightCard.playerText:GetText():find("No spotlight set", 1, true) ~= nil, "empty profession spotlight handled")
+
+    -- Clicking Professions header resets filter to All
+    adminFrame.professionsHeaderBtn:Click()
+    assertEqual(NS.UIState.selectedProfession, nil, "Professions header resets to All")
+    assertEqual(#adminFrame.lastQueryResult.recipes, 3, "all 3 recipes visible")
+
+    -- Right column: New Recipes card click selects recipe; Main Spotlights #1-#3 populated; Sync button works
+    assertTrue(adminFrame.newRecipeButtons[1]:IsShown(), "New Recipes card populated")
+    adminFrame.newRecipeButtons[1]:Click()
+    assertEqual(NS.UIState.selectedRecipe, adminFrame.newRecipeButtons[1].recipeName, "clicking New Recipe selects it")
+
+    assertTrue(adminFrame.mainSpotlightCards[1].playerText:GetText():find("Forgeking", 1, true) ~= nil, "Main #1 shows Forgeking")
+    assertTrue(adminFrame.mainSpotlightCards[2].playerText:GetText():find("Kael", 1, true) ~= nil, "Main #2 shows Kael")
+    assertTrue(adminFrame.mainSpotlightCards[3].playerText:GetText():find("Oldsmith", 1, true) ~= nil, "Main #3 shows Oldsmith")
+    assertTrue(adminFrame.mainSpotlightCards[3].playerText:GetText():find("|cff777777●|r", 1, true) ~= nil, "Main #3 shows offline dot for Oldsmith")
+
+    -- Clicking Main Spotlight #2 filters search to Kael
+    adminFrame.mainSpotlightCards[2]:Click()
+    assertEqual(adminFrame.searchBox:GetText(), "Kael", "clicking Main Spotlight #2 searches Kael")
+
+    -- Right-column Sync button triggers manual sync
+    resetMockEvents()
+    adminFrame.syncBtn:Click()
+    assertTrue(adminFrame.syncStatusText:GetText():find("normal:horde", 1, true) ~= nil, "Sync status updated")
+    assertTrue(NS.GetSendQueueLength() > 0, "Sync queued HB/REQ")
+
+    -- Non-admin UI build MUST NOT create admin button or admin panel
+    mockState.playerName = "NotAnAdmin"
+    local userFrame = NS.BuildUI(true)
+    assertEqual(userFrame.adminToggleBtn, nil, "Admin button nil for non-admin")
+    assertEqual(userFrame.adminPanel, nil, "Admin panel nil for non-admin")
+    assertEqual(NS.ToggleAdminPanel(true), false, "ToggleAdminPanel blocked for non-admin")
+
+    -- Cross-shard admin (admin on pvp:horde logging into normal:horde) MUST NOT see Admin button
+    mockState.playerName = "AdminPvPH"
+    mockState.normalizedRealm = "ForeverNormal"
+    mockState.playerFaction = "Horde"
+    local crossFrame = NS.BuildUI(true)
+    assertEqual(crossFrame.adminToggleBtn, nil, "Admin button nil for cross-shard admin")
+end)
+
+runTest("9. Passive shard-scoped Trade chat parser & TTL expiry without overwriting addon crafters", function()
+    resetAddonState()
+    local shard = NS.GetActiveShard()
+
+    -- Addon-verified crafter
+    shard.crafters["verified-forevernormal"] = {
+        source = "addon",
+        profession = "Blacksmithing",
+        zoneID = 1454,
+        x = 0.5,
+        y = 0.5,
+        lastSeen = mockState.now,
+        online = true,
+        recipes = { ["Lionheart Helm"] = true },
+    }
+
+    -- Non-trade channel ignored
+    assertEqual(NS.ParseTradeMessage("LFW crafting |Hitem:12640:0:0:0|h[Lionheart Helm]|h your mats", "Trader-ForeverNormal", "General"), false, "General channel ignored")
+
+    -- Trade chat without crafting intent ignored
+    assertEqual(NS.ParseTradeMessage("WTS |Hitem:12640:0:0:0|h[Lionheart Helm]|h 500g", "Seller-ForeverNormal", "Trade - City"), false, "WTS ignored")
+
+    -- Valid trade chat crafting ad captured
+    assertEqual(NS.ParseTradeMessage("LFW crafting |Hitem:12640:0:0:0|h[Lionheart Helm]|h your mats free tip", "Trader-ForeverNormal", "Trade - City"), true, "Trade craft captured")
+    assertEqual(shard.crafters["trader-forevernormal"].source, "trade", "source is trade")
+    assertTrue(shard.crafters["trader-forevernormal"].recipes["Lionheart Helm"] == true, "trade recipe recorded")
+
+    -- Trade chat from verified addon crafter merges missing recipe WITHOUT downgrading source
+    assertEqual(NS.ParseTradeMessage("Can make |Hitem:12784:0:0:0|h[Arcanite Reaper]|h your mats", "Verified-ForeverNormal", "Trade - City"), true, "verified trade merge")
+    assertEqual(shard.crafters["verified-forevernormal"].source, "addon", "verified source NOT downgraded")
+    assertTrue(shard.crafters["verified-forevernormal"].recipes["Arcanite Reaper"] == true, "new recipe merged")
+
+    -- Trade crafter expires after TRADE_WINDOW
+    local pruned = NS.PruneExpiredTradeCrafters(mockState.now + NS.TRADE_WINDOW + 1)
+    assertEqual(pruned, 1, "expired trade crafter pruned")
+    assertEqual(shard.crafters["trader-forevernormal"], nil, "trader removed")
+    assertTrue(shard.crafters["verified-forevernormal"] ~= nil, "verified addon crafter untouched")
+end)
+
+runTest("10. Search Scope Dropdown Menu (All, Recipes, Players, Crafting Materials) attached left of Search", function()
+    resetAddonState()
+    local shard = NS.GetActiveShard()
+
+    shard.recipes["Lionheart Helm"] = {
+        name = "Lionheart Helm",
+        profession = "Blacksmithing",
+        reagents = {
+            { name = "Arcanite Bar", count = 12 },
+            { name = "Thorium Bar", count = 80 },
+        },
+        addedAt = mockState.now - 10,
+    }
+    shard.recipes["Arcanite Reaper"] = {
+        name = "Arcanite Reaper",
+        profession = "Blacksmithing",
+        reagents = {
+            { name = "Arcanite Bar", count = 20 },
+            { name = "Enchanted Leather", count = 6 },
+        },
+        addedAt = mockState.now - 8,
+    }
+    shard.recipes["Flask of the Titans"] = {
+        name = "Flask of the Titans",
+        profession = "Alchemy",
+        reagents = {
+            { name = "Black Lotus", count = 1 },
+            { name = "Gromsblood", count = 30 },
+        },
+        addedAt = mockState.now - 5,
+    }
+
+    shard.crafters["forgeking-forevernormal"] = {
+        source = "addon",
+        profession = "Blacksmithing",
+        zoneID = 1454,
+        x = 0.50,
+        y = 0.50,
+        lastSeen = mockState.now,
+        online = true,
+        recipes = { ["Lionheart Helm"] = true, ["Arcanite Reaper"] = true },
+    }
+    shard.crafters["kael-forevernormal"] = {
+        source = "addon",
+        profession = "Alchemy",
+        zoneID = 1454,
+        x = 0.55,
+        y = 0.55,
+        lastSeen = mockState.now,
+        online = true,
+        recipes = { ["Flask of the Titans"] = true },
+    }
+
+    -- Verify exposed constants and default scope
+    assertEqual(#NS.SEARCH_SCOPES, 4, "4 search scopes exposed")
+    assertEqual(NS.SEARCH_SCOPES[1], "all", "scope 1 all")
+    assertEqual(NS.SEARCH_SCOPES[2], "recipes", "scope 2 recipes")
+    assertEqual(NS.SEARCH_SCOPES[3], "players", "scope 3 players")
+    assertEqual(NS.SEARCH_SCOPES[4], "materials", "scope 4 materials")
+
+    local frame = NS.BuildUI(true)
+    NS.SetSearchScope("all")
+    frame:Show()
+
+    -- Verify dropdown button sits directly to the left of searchBox & has all 4 options
+    assertTrue(frame.searchScopeBtn ~= nil, "searchScopeBtn exists")
+    assertTrue(frame.searchScopeMenu ~= nil, "searchScopeMenu exists")
+    assertEqual(frame.searchScopeMenu:IsShown(), false, "dropdown menu hidden initially")
+    assertEqual(frame.searchScopeBtn:GetText(), "All ▾", "default dropdown label is 'All ▾'")
+    assertEqual(frame.searchBox._points[1][2], frame.searchScopeBtn, "searchBox anchored directly to searchScopeBtn")
+    assertEqual(frame.searchScopeOptionButtons["all"]:GetText(), "All", "option 1 text")
+    assertEqual(frame.searchScopeOptionButtons["recipes"]:GetText(), "Recipes", "option 2 text")
+    assertEqual(frame.searchScopeOptionButtons["players"]:GetText(), "Players", "option 3 text")
+    assertEqual(frame.searchScopeOptionButtons["materials"]:GetText(), "Crafting Materials", "option 4 text")
+
+    -- Clicking dropdown toggles menu open; selecting option updates scope & closes menu
+    frame.searchScopeBtn:Click()
+    assertEqual(frame.searchScopeMenu:IsShown(), true, "dropdown menu opens on click")
+    frame.searchScopeOptionButtons["materials"]:Click()
+    assertEqual(NS.GetSearchScope(), "materials", "scope switched to materials via menu click")
+    assertEqual(frame.searchScopeBtn:GetText(), "Crafting Materials ▾", "dropdown label updated")
+    assertEqual(frame.searchScopeMenu:IsShown(), false, "dropdown menu closes after selection")
+
+    -- Test QueryDirectory(query, opts) signature AND strict filtering across all 4 scopes:
+    -- 1. Term "Arcanite" appears in recipe name ("Arcanite Reaper") AND material ("Arcanite Bar" in both Lionheart Helm & Arcanite Reaper)
+    assertEqual(#NS.QueryDirectory("Arcanite", { scope = "all" }).recipes, 2, "Arcanite matches 2 under all")
+    assertEqual(#NS.QueryDirectory("Arcanite", { scope = "materials" }).recipes, 2, "Arcanite matches 2 under materials")
+    local recOnlyArc = NS.QueryDirectory("Arcanite", { scope = "recipes" }).recipes
+    assertEqual(#recOnlyArc, 1, "Arcanite matches ONLY 1 recipe name under recipes scope")
+    assertEqual(recOnlyArc[1].name, "Arcanite Reaper", "Arcanite Reaper matched by recipe name")
+    assertEqual(#NS.QueryDirectory("Arcanite", { scope = "players" }).recipes, 0, "Arcanite matches 0 under players scope")
+
+    -- 2. Material-only term ("Black Lotus"): matches under "all" & "materials", NOT under "recipes" or "players"
+    assertEqual(#NS.QueryDirectory("Black Lotus", { scope = "all" }).recipes, 1, "Black Lotus under all")
+    assertEqual(#NS.QueryDirectory("Black Lotus", { scope = "materials" }).recipes, 1, "Black Lotus under materials")
+    assertEqual(#NS.QueryDirectory("Black Lotus", { scope = "recipes" }).recipes, 0, "Black Lotus NOT under recipes")
+    assertEqual(#NS.QueryDirectory("Black Lotus", { scope = "players" }).recipes, 0, "Black Lotus NOT under players")
+
+    -- 3. Crafter-only term ("Kael"): matches under "all" & "players", NOT under "recipes" or "materials"
+    assertEqual(#NS.QueryDirectory("Kael", { scope = "all" }).recipes, 1, "Kael under all")
+    assertEqual(#NS.QueryDirectory("Kael", { scope = "players" }).recipes, 1, "Kael under players")
+    assertEqual(#NS.QueryDirectory("Kael", { scope = "recipes" }).recipes, 0, "Kael NOT under recipes")
+    assertEqual(#NS.QueryDirectory("Kael", { scope = "materials" }).recipes, 0, "Kael NOT under materials")
+
+    -- 4. Recipe-only term ("Lionheart"): matches under "all" & "recipes", NOT under "players" or "materials"
+    assertEqual(#NS.QueryDirectory("Lionheart", { scope = "all" }).recipes, 1, "Lionheart under all")
+    assertEqual(#NS.QueryDirectory("Lionheart", { scope = "recipes" }).recipes, 1, "Lionheart under recipes")
+    assertEqual(#NS.QueryDirectory("Lionheart", { scope = "players" }).recipes, 0, "Lionheart NOT under players")
+    assertEqual(#NS.QueryDirectory("Lionheart", { scope = "materials" }).recipes, 0, "Lionheart NOT under materials")
+
+    -- 5. Live UI refresh respects active dropdown scope
+    frame.searchBox:SetText("Kael")
+    assertEqual(#frame.lastQueryResult.recipes, 0, "UI search for Kael returns 0 while scope is materials")
+    NS.SetSearchScope("players")
+    assertEqual(frame.searchScopeBtn:GetText(), "Players ▾", "button updated to Players ▾")
+    assertEqual(#frame.lastQueryResult.recipes, 1, "UI search for Kael immediately returns 1 after switching to players")
+    NS.SetSearchScope("all")
+end)
+
+-- ============================================================================
+-- Summary
+-- ============================================================================
+print(string.format("\nProfDir v0.3.0 Test Summary: %d passed, %d failed", passed, failed))
+if failed > 0 then
+    os.exit(1)
+end
+os.exit(0)

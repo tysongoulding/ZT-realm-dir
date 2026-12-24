@@ -1,0 +1,6 @@
+# Build & local artifacts
+*.zip
+.DS_Store
+Thumbs.db
+*~
+*.bak

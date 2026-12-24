@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: ProfDir
+## Notes: Wireframe 3-column professions directory with 8-shard admin isolation, reagent search, recipe linking, and signed snapshots.
+## Version: 0.3.0
+## SavedVariables: ProfDirDB, ProfDirSnapshot
+## SavedVariablesPerCharacter: ProfDirCharDB
+
+Config.lua
+Snapshot.lua
+Sync.lua
+UI.lua
