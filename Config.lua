@@ -4,7 +4,7 @@ if type(NS) ~= "table" then
 end
 
 NS.ADDON_NAME = ADDON_NAME or "ProfDir"
-NS.VERSION = "0.3.0"
+NS.VERSION = "0.3.1"
 NS.PREFIX = "PROFDIR"
 NS.HEARTBEAT_INTERVAL = 300
 NS.SEND_QUEUE_INTERVAL = 0.35
@@ -214,12 +214,12 @@ end
 function NS.FormatShardLabel(shardKey)
     local key = shardKey or NS.GetShardKey()
     if type(key) ~= "string" then
-        return "Normal • Horde"
+        return "Normal - Horde"
     end
     local st, fac = key:match("^([^:]+):([^:]+)$")
     local stLabel = SERVER_TYPE_LABELS[st or ""] or "Normal"
     local facLabel = FACTION_LABELS[fac or ""] or "Horde"
-    return stLabel .. " • " .. facLabel
+    return stLabel .. " - " .. facLabel
 end
 
 -- Strict local per-shard admin whitelist across all 8 ServerType x Faction shards.

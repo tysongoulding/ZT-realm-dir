@@ -25,11 +25,478 @@ end
 
 local function printMsg(text)
     if type(DEFAULT_CHAT_FRAME) == "table" and type(DEFAULT_CHAT_FRAME.AddMessage) == "function" then
-        DEFAULT_CHAT_FRAME:AddMessage("|cff33ccff[ProfDir]|r " .. tostring(text))
+        DEFAULT_CHAT_FRAME:AddMessage("|cffffd100[ProfDir]|r " .. tostring(text))
     elseif type(print) == "function" then
         print("[ProfDir] " .. tostring(text))
     end
 end
+
+-- ============================================================================
+-- Design System Constants (ElvUI / WoW Eternity Dark-Slate + Warm Gold/Amber)
+-- ============================================================================
+
+local WHITE8X8 = "Interface\\Buttons\\WHITE8X8"
+local ICON_DROPDOWN = "|TInterface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up:12:12:0:0|t"
+local ICON_STAR = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:12:12:0:0|t"
+
+local PROFESSION_ICONS = {
+    All            = "Interface\\Icons\\INV_Misc_Book_09",
+    Alchemy        = "Interface\\Icons\\Trade_Alchemy",
+    Blacksmithing  = "Interface\\Icons\\Trade_BlackSmithing",
+    Enchanting     = "Interface\\Icons\\Trade_Engraving",
+    Engineering    = "Interface\\Icons\\Trade_Engineering",
+    Leatherworking = "Interface\\Icons\\Trade_LeatherWorking",
+    Tailoring      = "Interface\\Icons\\Trade_Tailoring",
+    Cooking        = "Interface\\Icons\\INV_Misc_Food_15",
+}
+NS.PROFESSION_ICONS = PROFESSION_ICONS
+
+local THEME = {
+    -- Window & Surfaces
+    windowBg            = { 0.04, 0.05, 0.09, 0.96 },
+    windowBorder        = { 0.18, 0.23, 0.34, 1.00 },
+    headerBg            = { 0.06, 0.08, 0.13, 1.00 },
+    headerBorder        = { 0.15, 0.20, 0.30, 1.00 },
+    cardBg              = { 0.07, 0.09, 0.15, 0.96 },
+    cardBorder          = { 0.17, 0.22, 0.33, 1.00 },
+    cardHoverBg         = { 0.10, 0.14, 0.22, 0.98 },
+    cardMutedBg         = { 0.05, 0.07, 0.11, 0.85 },
+    cardMutedBorder     = { 0.13, 0.17, 0.26, 0.90 },
+    insetBg             = { 0.03, 0.04, 0.07, 0.98 },
+    insetBorder         = { 0.18, 0.24, 0.36, 1.00 },
+    searchBg            = { 0.02, 0.03, 0.05, 0.98 },
+    menuBg              = { 0.05, 0.07, 0.12, 0.98 },
+    divider             = { 0.16, 0.21, 0.32, 0.90 },
+
+    -- Warm Gold / Amber Accents
+    goldAccent          = { 0.95, 0.72, 0.12, 1.00 },
+    goldBar             = { 0.96, 0.76, 0.16, 1.00 },
+    goldBorder          = { 0.90, 0.72, 0.22, 0.90 },
+    goldFocusBorder     = { 0.95, 0.74, 0.16, 1.00 },
+
+    -- Button Styles
+    btnDefaultBg        = { 0.09, 0.12, 0.18, 0.95 },
+    btnDefaultBorder    = { 0.20, 0.26, 0.38, 1.00 },
+    btnDefaultHoverBg   = { 0.14, 0.18, 0.28, 1.00 },
+
+    btnPrimaryBg        = { 0.76, 0.54, 0.10, 0.95 },
+    btnPrimaryBorder    = { 0.98, 0.80, 0.26, 1.00 },
+    btnPrimaryHoverBg   = { 0.88, 0.65, 0.14, 1.00 },
+
+    btnNavBg            = { 0.06, 0.08, 0.13, 0.90 },
+    btnNavBorder        = { 0.10, 0.13, 0.20, 0.45 },
+    btnNavHoverBg       = { 0.11, 0.15, 0.23, 1.00 },
+    btnNavActiveBg      = { 0.12, 0.16, 0.25, 1.00 },
+    btnNavActiveBorder  = { 0.24, 0.30, 0.44, 0.90 },
+
+    btnPillBg           = { 0.08, 0.11, 0.17, 0.95 },
+    btnPillBorder       = { 0.18, 0.24, 0.35, 1.00 },
+    btnPillHoverBg      = { 0.13, 0.17, 0.26, 1.00 },
+    btnPillActiveBg     = { 0.08, 0.34, 0.22, 0.95 },
+    btnPillActiveBorder = { 0.18, 0.72, 0.45, 1.00 },
+    btnPillActiveHover  = { 0.11, 0.42, 0.28, 1.00 },
+    btnDisabledBg       = { 0.07, 0.09, 0.13, 0.60 },
+    btnDisabledBorder   = { 0.13, 0.17, 0.24, 0.60 },
+
+    btnGhostBg          = { 0.00, 0.00, 0.00, 0.00 },
+    btnGhostBorder      = { 0.00, 0.00, 0.00, 0.00 },
+    btnGhostHoverBg     = { 0.12, 0.16, 0.26, 0.85 },
+
+    btnCloseBg          = { 0.10, 0.13, 0.20, 0.95 },
+    btnCloseBorder      = { 0.20, 0.26, 0.38, 1.00 },
+    btnCloseHoverBg     = { 0.68, 0.16, 0.20, 1.00 },
+    btnCloseHoverBorder = { 0.92, 0.30, 0.34, 1.00 },
+
+    -- Rows & Status Dots
+    rowEvenBg           = { 0.05, 0.07, 0.12, 0.80 },
+    rowOddBg            = { 0.08, 0.10, 0.16, 0.80 },
+    rowHoverBg          = { 0.12, 0.16, 0.25, 0.95 },
+    rowSelectedBg       = { 0.13, 0.18, 0.29, 0.98 },
+
+    statusOnline        = { 0.13, 0.85, 0.45, 1.00 },
+    statusTrade         = { 0.98, 0.75, 0.14, 1.00 },
+    statusOffline       = { 0.39, 0.45, 0.55, 1.00 },
+}
+NS.Theme = THEME
+
+local function getBackdropTemplate()
+    if BackdropTemplateMixin then
+        return "BackdropTemplate"
+    end
+    return nil
+end
+
+local function setTextureColor(tex, color)
+    if not tex or type(color) ~= "table" then
+        return
+    end
+    local r, g, b, a = color[1] or 0, color[2] or 0, color[3] or 0, color[4]
+    if a == nil then
+        a = 1
+    end
+    if type(tex.SetColorTexture) == "function" then
+        tex:SetColorTexture(r, g, b, a)
+    elseif type(tex.SetTexture) == "function" then
+        tex:SetTexture(r, g, b, a)
+    end
+    tex._color = { r, g, b, a }
+end
+
+local function updateBackdropColors(frame, bg, border)
+    if not frame then
+        return
+    end
+    if bg then
+        frame._bgColor = bg
+    end
+    if border then
+        frame._borderColor = border
+    end
+    if type(frame.SetBackdrop) == "function" then
+        if bg and type(frame.SetBackdropColor) == "function" then
+            frame:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] == nil and 1 or bg[4])
+        end
+        if border and type(frame.SetBackdropBorderColor) == "function" then
+            frame:SetBackdropBorderColor(border[1], border[2], border[3], border[4] == nil and 1 or border[4])
+        end
+    elseif frame._fallbackBg and bg then
+        setTextureColor(frame._fallbackBg, bg)
+    end
+end
+
+local function applyBackdrop(frame, bg, border)
+    if not frame then
+        return frame
+    end
+    frame._bgColor = bg
+    frame._borderColor = border
+
+    if type(frame.SetBackdrop) == "function" then
+        if not frame._backdropApplied then
+            frame:SetBackdrop({
+                bgFile = WHITE8X8,
+                edgeFile = WHITE8X8,
+                tile = false,
+                edgeSize = 1,
+                insets = { left = 0, right = 0, top = 0, bottom = 0 },
+            })
+            frame._backdropApplied = true
+        end
+        updateBackdropColors(frame, bg, border)
+    elseif type(frame.CreateTexture) == "function" then
+        if not frame._fallbackBg then
+            local tex = frame:CreateTexture(nil, "BACKGROUND")
+            if tex then
+                if type(tex.SetAllPoints) == "function" then
+                    tex:SetAllPoints(frame)
+                end
+                frame._fallbackBg = tex
+            end
+        end
+        if frame._fallbackBg and bg then
+            setTextureColor(frame._fallbackBg, bg)
+        end
+    end
+    return frame
+end
+
+local function createColorBar(parent, layer, color)
+    if not parent or type(parent.CreateTexture) ~= "function" then
+        return nil
+    end
+    local tex = parent:CreateTexture(nil, layer or "ARTWORK")
+    if tex then
+        setTextureColor(tex, color)
+    end
+    return tex
+end
+
+local function applyFlatButtonVisuals(btn)
+    if not btn then
+        return
+    end
+    local style = btn._style or "default"
+    local hovered = btn._hovered == true
+    local enabled = btn._enabled ~= false
+    local active = btn._isActive == true
+
+    if not enabled then
+        updateBackdropColors(btn, THEME.btnDisabledBg, THEME.btnDisabledBorder)
+        if btn.accentBar and type(btn.accentBar.Hide) == "function" then
+            btn.accentBar:Hide()
+        end
+        return
+    end
+
+    if style == "primary" then
+        updateBackdropColors(
+            btn,
+            hovered and THEME.btnPrimaryHoverBg or THEME.btnPrimaryBg,
+            THEME.btnPrimaryBorder
+        )
+    elseif style == "nav" then
+        if active then
+            updateBackdropColors(btn, THEME.btnNavActiveBg, THEME.btnNavActiveBorder)
+            if btn.accentBar and type(btn.accentBar.Show) == "function" then
+                btn.accentBar:Show()
+            end
+        else
+            updateBackdropColors(
+                btn,
+                hovered and THEME.btnNavHoverBg or THEME.btnNavBg,
+                hovered and THEME.cardBorder or THEME.btnNavBorder
+            )
+            if btn.accentBar and type(btn.accentBar.Hide) == "function" then
+                btn.accentBar:Hide()
+            end
+        end
+    elseif style == "pill" then
+        if active then
+            updateBackdropColors(
+                btn,
+                hovered and THEME.btnPillActiveHover or THEME.btnPillActiveBg,
+                THEME.btnPillActiveBorder
+            )
+        else
+            updateBackdropColors(
+                btn,
+                hovered and THEME.btnPillHoverBg or THEME.btnPillBg,
+                hovered and THEME.goldBorder or THEME.btnPillBorder
+            )
+        end
+    elseif style == "close" then
+        updateBackdropColors(
+            btn,
+            hovered and THEME.btnCloseHoverBg or THEME.btnCloseBg,
+            hovered and THEME.btnCloseHoverBorder or THEME.btnCloseBorder
+        )
+    elseif style == "ghost" then
+        updateBackdropColors(
+            btn,
+            hovered and THEME.btnGhostHoverBg or (active and THEME.btnNavActiveBg or THEME.btnGhostBg),
+            THEME.btnGhostBorder
+        )
+    else
+        -- "default"
+        updateBackdropColors(
+            btn,
+            hovered and THEME.btnDefaultHoverBg or (active and THEME.btnNavActiveBg or THEME.btnDefaultBg),
+            (hovered or active) and THEME.goldBorder or THEME.btnDefaultBorder
+        )
+    end
+end
+
+local function createFlatButton(parent, w, h, style)
+    local btn = CreateFrame("Button", nil, parent, getBackdropTemplate())
+    btn:SetSize(w, h)
+    btn._style = style or "default"
+    btn._enabled = true
+    btn._hovered = false
+    btn._isActive = false
+    btn._labelText = ""
+
+    applyBackdrop(btn, THEME.btnDefaultBg, THEME.btnDefaultBorder)
+
+    local fontObj = (style == "primary") and "GameFontHighlight" or "GameFontHighlightSmall"
+    btn.label = btn:CreateFontString(nil, "OVERLAY", fontObj)
+    if style == "nav" then
+        btn.accentBar = createColorBar(btn, "OVERLAY", THEME.goldBar)
+        if btn.accentBar then
+            btn.accentBar:SetSize(3, h)
+            btn.accentBar:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
+            btn.accentBar:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 0, 0)
+            btn.accentBar:Hide()
+        end
+
+        if type(btn.CreateTexture) == "function" then
+            btn.icon = btn:CreateTexture(nil, "ARTWORK")
+            if btn.icon then
+                btn.icon:SetSize(16, 16)
+                btn.icon:SetPoint("LEFT", btn, "LEFT", 10, 0)
+                if type(btn.icon.SetTexCoord) == "function" then
+                    btn.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                end
+            end
+        end
+
+        btn.label:SetPoint("LEFT", btn, "LEFT", 32, 0)
+        btn.label:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
+        if type(btn.label.SetJustifyH) == "function" then
+            btn.label:SetJustifyH("LEFT")
+        end
+    else
+        btn.label:SetPoint("CENTER", btn, "CENTER", 0, 0)
+        if type(btn.label.SetJustifyH) == "function" then
+            btn.label:SetJustifyH("CENTER")
+        end
+    end
+
+    if type(btn.label.SetShadowOffset) == "function" then
+        btn.label:SetShadowOffset(1, -1)
+    end
+
+    function btn:SetText(text)
+        local s = tostring(text or "")
+        self._labelText = s
+        if self.label and type(self.label.SetText) == "function" then
+            self.label:SetText(s)
+        end
+    end
+
+    function btn:GetText()
+        if self._labelText ~= nil then
+            return self._labelText
+        end
+        if self.label and type(self.label.GetText) == "function" then
+            return self.label:GetText() or ""
+        end
+        return ""
+    end
+
+    function btn:SetIcon(texturePath)
+        if self.icon and type(self.icon.SetTexture) == "function" then
+            self.icon:SetTexture(texturePath)
+            if type(self.icon.SetTexCoord) == "function" then
+                self.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            end
+        end
+        self._iconTexture = texturePath
+    end
+
+    function btn:SetActive(active)
+        self._isActive = (active == true)
+        applyFlatButtonVisuals(self)
+    end
+
+    function btn:SetActiveStyle(active)
+        self:SetActive(active)
+    end
+
+    btn:SetScript("OnEnter", function(self)
+        self._hovered = true
+        applyFlatButtonVisuals(self)
+    end)
+    btn:SetScript("OnLeave", function(self)
+        self._hovered = false
+        applyFlatButtonVisuals(self)
+    end)
+
+    applyFlatButtonVisuals(btn)
+    return btn
+end
+
+local function createModernInput(parent, w, h, placeholder, opts)
+    opts = type(opts) == "table" and opts or {}
+    local eb = CreateFrame("EditBox", nil, parent, getBackdropTemplate())
+    eb:SetSize(w, h)
+    eb:SetAutoFocus(false)
+    if type(eb.SetFontObject) == "function" then
+        eb:SetFontObject("GameFontHighlightSmall")
+    end
+    if type(eb.SetTextInsets) == "function" then
+        eb:SetTextInsets(8, opts.rightInset or 8, 0, 0)
+    end
+
+    if not opts.borderless then
+        applyBackdrop(eb, THEME.insetBg, THEME.insetBorder)
+    end
+
+    if type(placeholder) == "string" and placeholder ~= "" then
+        eb.placeholder = eb:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        eb.placeholder:SetPoint("LEFT", eb, "LEFT", 8, 0)
+        eb.placeholder:SetPoint("RIGHT", eb, "RIGHT", -(opts.rightInset or 8), 0)
+        if type(eb.placeholder.SetJustifyH) == "function" then
+            eb.placeholder:SetJustifyH("LEFT")
+        end
+        eb.placeholder:SetText("|cff64748b" .. placeholder .. "|r")
+    end
+
+    function eb:UpdatePlaceholder()
+        if not self.placeholder then
+            return
+        end
+        local txt = self:GetText() or ""
+        if txt == "" then
+            self.placeholder:Show()
+        else
+            self.placeholder:Hide()
+        end
+    end
+
+    eb:SetScript("OnEditFocusGained", function(self)
+        if opts.focusFrame then
+            updateBackdropColors(opts.focusFrame, nil, THEME.goldFocusBorder)
+        elseif not opts.borderless then
+            updateBackdropColors(self, nil, THEME.goldFocusBorder)
+        end
+        if type(self._onFocusGained) == "function" then
+            self._onFocusGained(self)
+        end
+    end)
+
+    eb:SetScript("OnEditFocusLost", function(self)
+        if opts.focusFrame then
+            updateBackdropColors(opts.focusFrame, nil, THEME.insetBorder)
+        elseif not opts.borderless then
+            updateBackdropColors(self, nil, THEME.insetBorder)
+        end
+        if type(self._onFocusLost) == "function" then
+            self._onFocusLost(self)
+        end
+    end)
+
+    eb:SetScript("OnEscapePressed", function(self)
+        if type(self.ClearFocus) == "function" then
+            self:ClearFocus()
+        end
+    end)
+
+    eb:SetScript("OnEnterPressed", function(self)
+        if type(self.ClearFocus) == "function" then
+            self:ClearFocus()
+        end
+    end)
+
+    eb:SetScript("OnTextChanged", function(self, isUserInput)
+        self:UpdatePlaceholder()
+        if type(self._onTextChanged) == "function" then
+            self._onTextChanged(self, isUserInput)
+        end
+    end)
+
+    eb:UpdatePlaceholder()
+    return eb
+end
+
+local function createElevatedCard(parent, w, h, accentMode, frameType)
+    local card = CreateFrame(frameType or "Frame", nil, parent, getBackdropTemplate())
+    card:SetSize(w, h)
+    applyBackdrop(card, THEME.cardBg, THEME.cardBorder)
+    card._accentMode = accentMode
+
+    if accentMode == "top" then
+        card.accentBar = createColorBar(card, "OVERLAY", THEME.goldAccent)
+        if card.accentBar then
+            card.accentBar:SetHeight(2)
+            card.accentBar:SetPoint("TOPLEFT", card, "TOPLEFT", 1, -1)
+            card.accentBar:SetPoint("TOPRIGHT", card, "TOPRIGHT", -1, -1)
+        end
+    elseif accentMode == "left" then
+        card.accentBar = createColorBar(card, "OVERLAY", THEME.goldBar)
+        if card.accentBar then
+            card.accentBar:SetWidth(3)
+            card.accentBar:SetPoint("TOPLEFT", card, "TOPLEFT", 1, -1)
+            card.accentBar:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 1, 1)
+        end
+    end
+
+    return card
+end
+
+NS.ApplyBackdrop = applyBackdrop
+NS.CreateFlatButton = createFlatButton
+NS.CreateModernInput = createModernInput
+NS.CreateElevatedCard = createElevatedCard
 
 -- ============================================================================
 -- Whisper, Status, Location & Formatting Helpers
@@ -82,19 +549,19 @@ function NS.GetCrafterStatus(crafter, now)
 end
 
 function NS.FormatStatusIndicator(status, spotlight)
-    local dot
+    local tag
     if status == "online" then
-        dot = "|cff00ff00●|r"
+        tag = "|cff22c55e[Online]|r"
     elseif status == "trade" then
-        dot = "|cffffbf00●|r"
+        tag = "|cfff59e0b[Trade]|r"
     else
-        dot = "|cff777777●|r"
+        tag = "|cff64748b[Offline]|r"
     end
 
     if spotlight then
-        return "|cffffd700★|r " .. dot
+        return ICON_STAR .. " " .. tag
     end
-    return dot
+    return tag
 end
 
 function NS.GetCrafterLocationInfo(crafter, playerMapID, playerX, playerY)
@@ -162,16 +629,16 @@ function NS.FormatCrafterRow(entry)
     local indicator = NS.FormatStatusIndicator(entry.status, entry.isSpotlight)
     local displayName = entry.displayName or (NS.FormatDisplayName and NS.FormatDisplayName(entry.name)) or tostring(entry.name or "")
     if entry.isOffline or entry.status == "offline" then
-        return string.format("%s |cff777777%s  (Offline)|r", indicator, displayName)
+        return string.format("%s |cff64748b%s|r", indicator, displayName)
     elseif entry.status == "trade" then
-        return string.format("%s |cffffd27f%s|r  |cffffbf00Seen in Trade|r", indicator, displayName)
+        return string.format("%s |cffffd27f%s|r  |cfff59e0bSeen in Trade|r", indicator, displayName)
     else
         local loc = entry.locationText or "Online"
         local notePart = ""
         if entry.spotlight and type(entry.spotlight.note) == "string" and entry.spotlight.note ~= "" then
-            notePart = " |cffffd700(" .. entry.spotlight.note .. ")|r"
+            notePart = " |cffffd100(" .. entry.spotlight.note .. ")|r"
         end
-        return string.format("%s |cffffffff%s|r%s  |cffaaaaaa%s|r", indicator, displayName, notePart, loc)
+        return string.format("%s |cfff1f5f9%s|r%s  |cff94a3b8%s|r", indicator, displayName, notePart, loc)
     end
 end
 
@@ -182,25 +649,30 @@ end
 local SORT_MODES = { "online_first", "closest", "alpha" }
 local SORT_LABELS = {
     online_first = "Sort: Online First",
-    closest = "Sort: Closest",
-    alpha = "Sort: A-Z",
+    closest      = "Sort: Closest",
+    alpha        = "Sort: A-Z",
 }
 
 NS.SEARCH_SCOPES = { "all", "recipes", "players", "materials" }
 
 local SEARCH_SCOPE_LABELS = {
-    all = "All",
-    recipes = "Recipes",
-    players = "Players",
+    all       = "All",
+    recipes   = "Recipes",
+    players   = "Players",
     materials = "Crafting Materials",
 }
 
 local VALID_SEARCH_SCOPES = {
-    all = true,
-    recipes = true,
-    players = true,
+    all       = true,
+    recipes   = true,
+    players   = true,
     materials = true,
 }
+
+local function formatScopeButtonLabel(scope)
+    local lbl = SEARCH_SCOPE_LABELS[scope or "all"] or "All"
+    return lbl .. " " .. ICON_DROPDOWN
+end
 
 local function normalizeSearchScope(scope)
     if type(scope) ~= "string" then
@@ -303,7 +775,7 @@ function NS.GetRecipeCrafters(recipeName, opts)
                         distance = distance,
                         locationText = locationText,
                         canWhisper = not isOffline,
-                        colorPrefix = isOffline and "|cff777777" or "|cffffffff",
+                        colorPrefix = isOffline and "|cff64748b" or "|cfff1f5f9",
                     }
                     row.formattedText = NS.FormatCrafterRow(row)
                     rows[#rows + 1] = row
@@ -552,10 +1024,11 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
 end
 
 -- ============================================================================
--- Wireframe-Exact 3-Column WoW UI (860 x 520)
+-- Modern 3-Column WoW UI (900 x 540 Dark-Slate + Warm Gold/Amber)
 -- ============================================================================
 
 local mainFrame = nil
+local minimapButton = nil
 local recipeRows = {}
 local crafterRows = {}
 local linkHookInstalled = false
@@ -575,55 +1048,107 @@ local function setButtonEnabled(btn, enabled)
         end
         btn._enabled = false
     end
+    if btn._style then
+        applyFlatButtonVisuals(btn)
+    end
 end
 
-local function createCardFrame(parent, width, height)
-    local card = CreateFrame("Frame", nil, parent)
-    card:SetSize(width, height)
-    if type(card.SetBackdrop) == "function" then
-        card:SetBackdrop({
-            bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
-            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-            tile = true,
-            tileSize = 16,
-            edgeSize = 12,
-            insets = { left = 3, right = 3, top = 3, bottom = 3 },
-        })
-        if type(card.SetBackdropColor) == "function" then
-            card:SetBackdropColor(0.08, 0.08, 0.11, 0.85)
+local function updateRecipeRowVisual(row)
+    if not row then
+        return
+    end
+    local baseBg = ((row._rowIndex or 1) % 2 == 0) and THEME.rowEvenBg or THEME.rowOddBg
+    if row._isSelected then
+        updateBackdropColors(row, THEME.rowSelectedBg, THEME.goldBorder)
+        if row.accentBar and type(row.accentBar.Show) == "function" then
+            row.accentBar:Show()
+        end
+    elseif row._hovered then
+        updateBackdropColors(row, THEME.rowHoverBg, THEME.cardBorder)
+        if row.accentBar and type(row.accentBar.Hide) == "function" then
+            row.accentBar:Hide()
+        end
+    else
+        updateBackdropColors(row, baseBg, THEME.btnGhostBorder)
+        if row.accentBar and type(row.accentBar.Hide) == "function" then
+            row.accentBar:Hide()
         end
     end
-    return card
 end
 
 local function createRecipeRow(parent, index)
-    local row = CreateFrame("Button", nil, parent)
-    row:SetSize(420, 38)
+    local row = CreateFrame("Button", nil, parent, getBackdropTemplate())
+    row:SetSize(430, 38)
     row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -((index - 1) * 40))
+    row._rowIndex = index
+    row._hovered = false
+    row._isSelected = false
+
+    applyBackdrop(row, (index % 2 == 0) and THEME.rowEvenBg or THEME.rowOddBg, THEME.btnGhostBorder)
+
+    row.accentBar = createColorBar(row, "OVERLAY", THEME.goldBar)
+    if row.accentBar then
+        row.accentBar:SetSize(3, 38)
+        row.accentBar:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+        row.accentBar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
+        row.accentBar:Hide()
+    end
 
     row.titleText = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    row.titleText:SetPoint("TOPLEFT", row, "TOPLEFT", 4, -2)
+    row.titleText:SetPoint("TOPLEFT", row, "TOPLEFT", 9, -4)
+    row.titleText:SetPoint("RIGHT", row, "RIGHT", -68, 0)
+    if type(row.titleText.SetJustifyH) == "function" then
+        row.titleText:SetJustifyH("LEFT")
+    end
 
     row.countText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.countText:SetPoint("TOPRIGHT", row, "TOPRIGHT", -4, -2)
+    row.countText:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -5)
+    if type(row.countText.SetJustifyH) == "function" then
+        row.countText:SetJustifyH("RIGHT")
+    end
 
     row.subText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.subText:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 4, 3)
+    row.subText:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 9, 4)
+    row.subText:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+    if type(row.subText.SetJustifyH) == "function" then
+        row.subText:SetJustifyH("LEFT")
+    end
+
+    row:SetScript("OnEnter", function(self)
+        self._hovered = true
+        updateRecipeRowVisual(self)
+    end)
+    row:SetScript("OnLeave", function(self)
+        self._hovered = false
+        updateRecipeRowVisual(self)
+    end)
 
     return row
 end
 
 local function createCrafterRow(parent, index)
-    local row = CreateFrame("Frame", nil, parent)
-    row:SetSize(420, 26)
+    local row = CreateFrame("Frame", nil, parent, getBackdropTemplate())
+    row:SetSize(430, 26)
     row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -((index - 1) * 28))
+    row._rowIndex = index
+
+    applyBackdrop(row, (index % 2 == 0) and THEME.rowEvenBg or THEME.rowOddBg, THEME.btnGhostBorder)
+
+    row.statusDot = createColorBar(row, "OVERLAY", THEME.statusOffline)
+    if row.statusDot then
+        row.statusDot:SetSize(8, 8)
+        row.statusDot:SetPoint("LEFT", row, "LEFT", 8, 0)
+    end
 
     row.infoText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.infoText:SetPoint("LEFT", row, "LEFT", 4, 0)
+    row.infoText:SetPoint("LEFT", row, "LEFT", 22, 0)
+    row.infoText:SetPoint("RIGHT", row, "RIGHT", -86, 0)
+    if type(row.infoText.SetJustifyH) == "function" then
+        row.infoText:SetJustifyH("LEFT")
+    end
 
-    row.whisperBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    row.whisperBtn:SetSize(72, 20)
-    row.whisperBtn:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+    row.whisperBtn = createFlatButton(row, 76, 20, "pill")
+    row.whisperBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
     row.whisperBtn:SetText("Whisper")
 
     return row
@@ -665,12 +1190,16 @@ function NS.RefreshLeftColumn()
         return
     end
 
-    -- Highlight active profession button
+    -- Highlight active profession button with 3px gold accent bar & gold label
     if mainFrame.professionsHeaderBtn then
-        if uiState.selectedProfession == nil then
-            mainFrame.professionsHeaderBtn:SetText("|cffffd700[ Professions ]|r")
+        local isAll = (uiState.selectedProfession == nil)
+        if type(mainFrame.professionsHeaderBtn.SetActive) == "function" then
+            mainFrame.professionsHeaderBtn:SetActive(isAll)
+        end
+        if isAll then
+            mainFrame.professionsHeaderBtn:SetText("|cffffd100All Professions|r")
         else
-            mainFrame.professionsHeaderBtn:SetText("Professions")
+            mainFrame.professionsHeaderBtn:SetText("|cffcbd5e1All Professions|r")
         end
     end
 
@@ -678,10 +1207,14 @@ function NS.RefreshLeftColumn()
         local prof = NS.PROFESSIONS[i]
         local btn = mainFrame.professionButtons and mainFrame.professionButtons[prof]
         if btn then
-            if uiState.selectedProfession == prof then
-                btn:SetText("|cffffd700▸ " .. prof .. "|r")
+            local isActive = (uiState.selectedProfession == prof)
+            if type(btn.SetActive) == "function" then
+                btn:SetActive(isActive)
+            end
+            if isActive then
+                btn:SetText("|cffffd100" .. prof .. "|r")
             else
-                btn:SetText(prof)
+                btn:SetText("|cffcbd5e1" .. prof .. "|r")
             end
         end
     end
@@ -694,9 +1227,9 @@ function NS.RefreshLeftColumn()
 
     local activeProf = uiState.selectedProfession
     local spot = nil
-    local headerLabel = "Profession Spotlight"
+    local headerLabel = "PROFESSION SPOTLIGHT"
     if activeProf then
-        headerLabel = activeProf .. " Spotlight"
+        headerLabel = string.upper(activeProf) .. " SPOTLIGHT"
         spot = NS.GetActiveProfessionSpotlight and NS.GetActiveProfessionSpotlight(activeProf)
     else
         -- When viewing All Professions, show first available profession spotlight or Main #3 fallback
@@ -706,7 +1239,7 @@ function NS.RefreshLeftColumn()
                 local s = NS.GetActiveProfessionSpotlight and NS.GetActiveProfessionSpotlight(NS.PROFESSIONS[i])
                 if s then
                     spot = s
-                    headerLabel = NS.PROFESSIONS[i] .. " Spotlight"
+                    headerLabel = string.upper(NS.PROFESSIONS[i]) .. " SPOTLIGHT"
                     break
                 end
             end
@@ -714,13 +1247,13 @@ function NS.RefreshLeftColumn()
                 local mains = NS.GetActiveMainSpotlights()
                 spot = mains[3] or mains[1]
                 if spot then
-                    headerLabel = "Featured Crafter"
+                    headerLabel = "FEATURED CRAFTER"
                 end
             end
         end
     end
 
-    card.titleText:SetText("|cffffd700" .. headerLabel .. "|r")
+    card.titleText:SetText("|cffffd100" .. headerLabel .. "|r")
     card.spotlightData = spot
 
     if spot then
@@ -729,10 +1262,14 @@ function NS.RefreshLeftColumn()
         local status = NS.GetCrafterStatus(crafterRec)
         local indicator = NS.FormatStatusIndicator(status, true)
         local displayName = (NS.FormatDisplayName and NS.FormatDisplayName(spot.norm)) or spot.player
-        card.playerText:SetText(indicator .. " " .. displayName)
-        card.profText:SetText(spot.profession or activeProf or "")
-        card.noteText:SetText(spot.note or "")
+        card.playerText:SetText(indicator .. " |cfff1f5f9" .. displayName .. "|r")
+        card.profText:SetText("|cff7dd3fc" .. tostring(spot.profession or activeProf or "") .. "|r")
+        card.noteText:SetText("|cff94a3b8" .. tostring(spot.note or "") .. "|r")
+        if type(card.actionBtn.SetActiveStyle) == "function" then
+            card.actionBtn:SetActiveStyle(status ~= "offline")
+        end
         setButtonEnabled(card.actionBtn, true)
+        card.actionBtn:SetText(status ~= "offline" and "Whisper / Inspect" or "Inspect Crafter")
         card.actionBtn:SetScript("OnClick", function()
             if status ~= "offline" then
                 NS.PrefillWhisper(spot.norm, spot.profession)
@@ -746,9 +1283,13 @@ function NS.RefreshLeftColumn()
             end
         end)
     else
-        card.playerText:SetText("|cff777777No spotlight set|r")
-        card.profText:SetText(activeProf or "Select a profession")
+        card.playerText:SetText("|cff64748bNo spotlight set|r")
+        card.profText:SetText("|cff94a3b8" .. tostring(activeProf or "Select a profession") .. "|r")
         card.noteText:SetText("")
+        if type(card.actionBtn.SetActiveStyle) == "function" then
+            card.actionBtn:SetActiveStyle(false)
+        end
+        card.actionBtn:SetText("|cff64748bWhisper / Inspect|r")
         setButtonEnabled(card.actionBtn, false)
         card.actionBtn:SetScript("OnClick", nil)
     end
@@ -759,7 +1300,7 @@ function NS.RefreshRightColumn()
         return
     end
 
-    -- 1. Spot Light — New Recipes card
+    -- 1. SPOTLIGHT - NEW RECIPES card
     local newRecipes = NS.GetNewRecipesSpotlight and NS.GetNewRecipesSpotlight(4) or {}
     mainFrame.lastNewRecipes = newRecipes
     if mainFrame.newRecipeButtons then
@@ -768,8 +1309,8 @@ function NS.RefreshRightColumn()
             local item = newRecipes[i]
             if btn then
                 if item then
-                    local profTag = (item.profession and item.profession ~= "") and (" |cffaaaaaa(" .. item.profession .. ")|r") or ""
-                    btn:SetText("• " .. item.name .. profTag)
+                    local profTag = (item.profession and item.profession ~= "") and (" |cff94a3b8(" .. item.profession .. ")|r") or ""
+                    btn:SetText("|cffffd100+|r |cfff1f5f9" .. item.name .. "|r" .. profTag)
                     btn.recipeName = item.name
                     btn:SetScript("OnClick", function()
                         uiState.selectedProfession = nil
@@ -789,7 +1330,7 @@ function NS.RefreshRightColumn()
         end
     end
 
-    -- 2. Main Spot Light #1, #2, #3 cards
+    -- 2. MAIN SPOTLIGHT #1, #2, #3 cards
     local mains = NS.GetActiveMainSpotlights and NS.GetActiveMainSpotlights() or {}
     mainFrame.lastMainSpotlights = mains
     local shard = NS.GetActiveShard and NS.GetActiveShard()
@@ -811,9 +1352,15 @@ function NS.RefreshRightColumn()
                         topStr = spot.note
                     end
 
-                    card.playerText:SetText(indicator .. " " .. displayName)
-                    card.profText:SetText("|cff88ccff" .. tostring(spot.profession or "") .. "|r")
-                    card.topRecipesText:SetText(topStr ~= "" and ("Top: " .. topStr) or "")
+                    card._isPopulated = true
+                    updateBackdropColors(card, THEME.cardBg, THEME.cardBorder)
+                    if card.accentBar and type(card.accentBar.Show) == "function" then
+                        card.accentBar:Show()
+                    end
+                    card.titleText:SetText("|cffffd100MAIN SPOTLIGHT #" .. tostring(slot) .. "|r")
+                    card.playerText:SetText(indicator .. " |cfff1f5f9" .. displayName .. "|r")
+                    card.profText:SetText("|cff7dd3fc" .. tostring(spot.profession or "") .. "|r")
+                    card.topRecipesText:SetText(topStr ~= "" and ("|cff94a3b8Top: " .. topStr .. "|r") or "")
                     card:SetScript("OnClick", function(_, button)
                         if button == "RightButton" and status ~= "offline" then
                             NS.PrefillWhisper(spot.norm, spot.profession)
@@ -828,7 +1375,13 @@ function NS.RefreshRightColumn()
                         end
                     end)
                 else
-                    card.playerText:SetText("|cff777777Open Slot|r")
+                    card._isPopulated = false
+                    updateBackdropColors(card, THEME.cardMutedBg, THEME.cardMutedBorder)
+                    if card.accentBar and type(card.accentBar.Hide) == "function" then
+                        card.accentBar:Hide()
+                    end
+                    card.titleText:SetText("|cff64748bMAIN SPOTLIGHT #" .. tostring(slot) .. "|r")
+                    card.playerText:SetText("|cff64748bOpen Slot|r")
                     card.profText:SetText("")
                     card.topRecipesText:SetText("")
                     card:SetScript("OnClick", nil)
@@ -849,7 +1402,7 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
 
     if not selectedName or selectedName == "" then
         if mainFrame.selectedRecipeHeader then
-            mainFrame.selectedRecipeHeader:SetText("|cffaaaaaaSelect a recipe above to view all crafters|r")
+            mainFrame.selectedRecipeHeader:SetText("|cff94a3b8Select a recipe above to view all crafters|r")
         end
         if mainFrame.selectedMaterialsText then
             mainFrame.selectedMaterialsText:SetText("")
@@ -858,6 +1411,7 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
             crafterRows[i]:Hide()
         end
         uiState.lastCrafterRows = {}
+        mainFrame.lastCrafterRows = {}
         return {}
     end
 
@@ -866,11 +1420,14 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
     local matsSummary = NS.FormatReagentsSummary(reagents, uiState.query)
 
     if mainFrame.selectedRecipeHeader then
-        local profTag = (prof ~= "") and ("  |cff88ccff[" .. prof .. "]|r") or ""
-        mainFrame.selectedRecipeHeader:SetText("|cffffd700" .. selectedName .. "|r" .. profTag)
+        local profTag = (prof ~= "") and ("  |cff7dd3fc[" .. prof .. "]|r") or ""
+        mainFrame.selectedRecipeHeader:SetText("|cffffd100" .. selectedName .. "|r" .. profTag)
     end
     if mainFrame.selectedMaterialsText then
-        mainFrame.selectedMaterialsText:SetText(matsSummary ~= "" and ("Materials: " .. matsSummary) or "Materials: (not listed)")
+        mainFrame.selectedMaterialsText:SetText(
+            matsSummary ~= "" and ("|cff94a3b8Materials:|r |cffcbd5e1" .. matsSummary .. "|r")
+                or "|cff64748bMaterials: (not listed)|r"
+        )
     end
 
     local rows = (recipeEntry and recipeEntry.crafters) or NS.GetRecipeCrafters(selectedName, {
@@ -885,8 +1442,20 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
             row = createCrafterRow(mainFrame.crafterContent, i)
             crafterRows[i] = row
         end
+        if row.statusDot then
+            if entry.status == "online" then
+                setTextureColor(row.statusDot, THEME.statusOnline)
+            elseif entry.status == "trade" then
+                setTextureColor(row.statusDot, THEME.statusTrade)
+            else
+                setTextureColor(row.statusDot, THEME.statusOffline)
+            end
+        end
         row.infoText:SetText(entry.formattedText)
         row.entryData = entry
+        if type(row.whisperBtn.SetActiveStyle) == "function" then
+            row.whisperBtn:SetActiveStyle(entry.canWhisper == true)
+        end
         setButtonEnabled(row.whisperBtn, entry.canWhisper)
         if entry.canWhisper then
             local target = entry.name
@@ -896,7 +1465,7 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
                 NS.PrefillWhisper(target, rName)
             end)
         else
-            row.whisperBtn:SetText("|cff777777Offline|r")
+            row.whisperBtn:SetText("|cff64748bOffline|r")
             row.whisperBtn:SetScript("OnClick", nil)
         end
         row:Show()
@@ -920,27 +1489,55 @@ function NS.RefreshDirectory()
         return { recipes = {}, matchedPlayers = {}, totalRecipes = 0 }
     end
 
-    -- Keep shard title badge fresh
-    if mainFrame.TitleText and NS.FormatShardLabel then
-        mainFrame.TitleText:SetText("ProfDir — " .. NS.FormatShardLabel())
+    -- Keep header title & shard pill badge fresh
+    local shardLabel = (NS.FormatShardLabel and NS.FormatShardLabel()) or "Normal - Horde"
+    if mainFrame.TitleText then
+        mainFrame.TitleText:SetText("|cffffd100ProfDir|r")
+    end
+    if mainFrame.shardBadgeText then
+        mainFrame.shardBadgeText:SetText("|cffcbd5e1" .. shardLabel .. "|r")
     end
 
     -- Filter & Search Scope bar labels
     if mainFrame.searchScopeBtn then
-        local lbl = SEARCH_SCOPE_LABELS[uiState.searchScope or "all"] or "All"
-        mainFrame.searchScopeBtn:SetText(lbl .. " ▾")
+        mainFrame.searchScopeBtn:SetText(formatScopeButtonLabel(uiState.searchScope))
+    end
+    if mainFrame.searchScopeOptionButtons then
+        for i = 1, #NS.SEARCH_SCOPES do
+            local sk = NS.SEARCH_SCOPES[i]
+            local ob = mainFrame.searchScopeOptionButtons[sk]
+            if ob and type(ob.SetActive) == "function" then
+                ob:SetActive(sk == (uiState.searchScope or "all"))
+            end
+        end
     end
     if mainFrame.onlineOnlyBtn then
+        if type(mainFrame.onlineOnlyBtn.SetActiveStyle) == "function" then
+            mainFrame.onlineOnlyBtn:SetActiveStyle(uiState.onlineOnly == true)
+        end
         mainFrame.onlineOnlyBtn:SetText(uiState.onlineOnly and "Online Only: ON" or "Online Only: OFF")
     end
     if mainFrame.sortBtn then
         mainFrame.sortBtn:SetText(SORT_LABELS[uiState.sortMode] or "Sort: Online First")
+    end
+    if mainFrame.linkerToggleBtn and type(mainFrame.linkerToggleBtn.SetActive) == "function" then
+        mainFrame.linkerToggleBtn:SetActive(uiState.linkerOpen == true)
+    end
+    if mainFrame.adminToggleBtn and type(mainFrame.adminToggleBtn.SetActive) == "function" then
+        mainFrame.adminToggleBtn:SetActive(uiState.adminOpen == true)
     end
 
     local query = uiState.query or ""
     if mainFrame.searchBox and type(mainFrame.searchBox.GetText) == "function" then
         query = mainFrame.searchBox:GetText() or ""
         uiState.query = query
+    end
+    if mainFrame.searchClearBtn then
+        if query ~= "" then
+            mainFrame.searchClearBtn:Show()
+        else
+            mainFrame.searchClearBtn:Hide()
+        end
     end
 
     local result = NS.QueryDirectory({
@@ -952,6 +1549,10 @@ function NS.RefreshDirectory()
     })
     uiState.lastQueryResult = result
     mainFrame.lastQueryResult = result
+
+    if mainFrame.recipeCountLabel then
+        mainFrame.recipeCountLabel:SetText("|cff94a3b8" .. tostring(#result.recipes) .. " recipe(s)|r")
+    end
 
     local selectedEntry = nil
     if uiState.selectedRecipe then
@@ -979,15 +1580,18 @@ function NS.RefreshDirectory()
         end
 
         local isSelected = (selectedEntry and selectedEntry.name == item.name)
-        local prefix = isSelected and "|cffffd700▸ |r" or ""
-        local profTag = (item.profession ~= "") and (" |cff88ccff[" .. item.profession .. "]|r") or ""
-        row.titleText:SetText(prefix .. item.name .. profTag)
+        row._isSelected = (isSelected == true)
+        updateRecipeRowVisual(row)
 
-        local countColor = (item.onlineCount > 0) and "|cff00ff00" or "|cff777777"
-        row.countText:SetText(string.format("%s%d|r / %d", countColor, item.onlineCount, item.totalCount))
+        local nameColor = isSelected and "|cffffd100" or "|cfff1f5f9"
+        local profTag = (item.profession ~= "") and (" |cff7dd3fc[" .. item.profession .. "]|r") or ""
+        row.titleText:SetText(nameColor .. item.name .. "|r" .. profTag)
+
+        local countColor = (item.onlineCount > 0) and "|cff22c55e" or "|cff64748b"
+        row.countText:SetText(string.format("%s%d|r |cff64748b/ %d|r", countColor, item.onlineCount, item.totalCount))
 
         local sub = item.reagentsSummary ~= "" and item.reagentsSummary or "No materials recorded"
-        row.subText:SetText("|cffbbbbbb" .. sub .. "|r")
+        row.subText:SetText("|cff94a3b8" .. sub .. "|r")
 
         row.recipeData = item
         row:SetScript("OnClick", function()
@@ -1025,7 +1629,7 @@ function NS.SetSearchScope(scope)
         mainFrame.searchScopeMenu:Hide()
     end
     if mainFrame and mainFrame.searchScopeBtn then
-        mainFrame.searchScopeBtn:SetText((SEARCH_SCOPE_LABELS[norm] or "All") .. " ▾")
+        mainFrame.searchScopeBtn:SetText(formatScopeButtonLabel(norm))
     end
     NS.RefreshDirectory()
     return true, norm
@@ -1086,8 +1690,8 @@ function NS.ToggleLinkerPanel(forceState)
     else
         mainFrame.linkerPanel:Hide()
         mainFrame.centerDirPanel:Show()
-        NS.RefreshDirectory()
     end
+    NS.RefreshDirectory()
     return uiState.linkerOpen
 end
 
@@ -1108,14 +1712,187 @@ function NS.ToggleAdminPanel(forceState)
     else
         mainFrame.adminPanel:Hide()
         mainFrame.centerDirPanel:Show()
-        NS.RefreshDirectory()
     end
+    NS.RefreshDirectory()
     return uiState.adminOpen
 end
 
 -- ============================================================================
--- Frame Construction (860 x 520 Wireframe 3-Column Layout)
+-- Draggable Minimap Button (Pure Lua, Persists ProfDirDB.settings.minimapAngle)
 -- ============================================================================
+
+local function getSavedMinimapAngle()
+    if type(ProfDirDB) == "table" and type(ProfDirDB.settings) == "table"
+        and type(ProfDirDB.settings.minimapAngle) == "number"
+    then
+        return ProfDirDB.settings.minimapAngle
+    end
+    return 220
+end
+
+local function saveMinimapAngle(angle)
+    if NS.EnsureDB then
+        NS.EnsureDB()
+    end
+    if type(ProfDirDB) ~= "table" then
+        ProfDirDB = {}
+    end
+    if type(ProfDirDB.settings) ~= "table" then
+        ProfDirDB.settings = {}
+    end
+    ProfDirDB.settings.minimapAngle = angle
+end
+
+function NS.UpdateMinimapButtonPosition(angle)
+    if not minimapButton or type(Minimap) ~= "table" then
+        return false
+    end
+    local deg = tonumber(angle) or getSavedMinimapAngle()
+    local rad = math.rad(deg)
+    local radius = 80
+    local x = math.cos(rad) * radius
+    local y = math.sin(rad) * radius
+    if type(minimapButton.ClearAllPoints) == "function" then
+        minimapButton:ClearAllPoints()
+    end
+    minimapButton:SetPoint("CENTER", Minimap, "CENTER", x, y)
+    minimapButton._angle = deg
+    return true
+end
+
+function NS.BuildMinimapButton(forceRebuild)
+    if type(Minimap) ~= "table" then
+        return nil
+    end
+    if minimapButton and not forceRebuild then
+        NS.UpdateMinimapButtonPosition(getSavedMinimapAngle())
+        return minimapButton
+    end
+
+    local btn = CreateFrame("Button", "ProfDirMinimapButton", Minimap)
+    btn:SetSize(31, 31)
+    if type(btn.SetFrameStrata) == "function" then
+        btn:SetFrameStrata("MEDIUM")
+    end
+    if type(btn.SetFrameLevel) == "function" then
+        btn:SetFrameLevel(8)
+    end
+    btn:SetMovable(true)
+    btn:EnableMouse(true)
+    if type(btn.RegisterForClicks) == "function" then
+        btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    end
+    btn:RegisterForDrag("LeftButton")
+
+    if type(btn.SetHighlightTexture) == "function" then
+        btn:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+    end
+
+    if type(btn.CreateTexture) == "function" then
+        btn.bg = btn:CreateTexture(nil, "BACKGROUND")
+        if btn.bg then
+            btn.bg:SetSize(22, 22)
+            btn.bg:SetPoint("CENTER", btn, "CENTER", 0, 0)
+            setTextureColor(btn.bg, THEME.windowBg)
+        end
+
+        btn.icon = btn:CreateTexture(nil, "ARTWORK")
+        if btn.icon then
+            btn.icon:SetSize(20, 20)
+            btn.icon:SetPoint("CENTER", btn, "CENTER", 0, 1)
+            if type(btn.icon.SetTexture) == "function" then
+                btn.icon:SetTexture(PROFESSION_ICONS.All)
+            end
+            if type(btn.icon.SetTexCoord) == "function" then
+                btn.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            end
+        end
+
+        btn.border = btn:CreateTexture(nil, "OVERLAY")
+        if btn.border then
+            btn.border:SetSize(53, 53)
+            btn.border:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
+            if type(btn.border.SetTexture) == "function" then
+                btn.border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+            end
+        end
+    end
+
+    btn:SetScript("OnClick", function(_, mouseButton)
+        if mouseButton == "RightButton" then
+            local res = NS.TriggerManualSync and NS.TriggerManualSync()
+            if res then
+                printMsg("Synced shard " .. tostring(res.shardKey) .. " (" .. tostring(res.scannedPackets) .. " delta packet(s) queued).")
+            end
+        else
+            NS.ToggleUI()
+        end
+    end)
+
+    btn:SetScript("OnDragStart", function(self)
+        self._isDragging = true
+        self:SetScript("OnUpdate", function()
+            if type(GetCursorPosition) ~= "function" or type(Minimap.GetCenter) ~= "function" then
+                return
+            end
+            local cx, cy = GetCursorPosition()
+            local scale = (type(Minimap.GetEffectiveScale) == "function" and Minimap:GetEffectiveScale()) or 1
+            if scale == 0 then scale = 1 end
+            cx, cy = cx / scale, cy / scale
+            local mx, my = Minimap:GetCenter()
+            if mx and my then
+                local deg = math.deg(math.atan2(cy - my, cx - mx))
+                saveMinimapAngle(deg)
+                NS.UpdateMinimapButtonPosition(deg)
+            end
+        end)
+    end)
+
+    btn:SetScript("OnDragStop", function(self)
+        self._isDragging = false
+        self:SetScript("OnUpdate", nil)
+    end)
+
+    btn:SetScript("OnEnter", function(self)
+        if type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:AddLine("|cffffd100ProfDir|r")
+            GameTooltip:AddLine("Shard: " .. ((NS.FormatShardLabel and NS.FormatShardLabel()) or "Normal - Horde"), 0.80, 0.84, 0.90)
+            GameTooltip:AddLine("Left-Click: Toggle Directory", 0.95, 0.80, 0.25)
+            GameTooltip:AddLine("Right-Click: Sync Directory", 0.45, 0.85, 0.60)
+            GameTooltip:AddLine("Drag: Move Button", 0.60, 0.65, 0.72)
+            GameTooltip:Show()
+        end
+    end)
+
+    btn:SetScript("OnLeave", function()
+        if type(GameTooltip) == "table" and type(GameTooltip.Hide) == "function" then
+            GameTooltip:Hide()
+        end
+    end)
+
+    minimapButton = btn
+    NS.MinimapButton = btn
+    NS.UpdateMinimapButtonPosition(getSavedMinimapAngle())
+    return btn
+end
+
+-- ============================================================================
+-- Frame Construction (900 x 540 Modern 3-Column Layout)
+-- ============================================================================
+
+local function registerEscapeClose(frameName)
+    if type(UISpecialFrames) ~= "table" then
+        return false
+    end
+    for i = 1, #UISpecialFrames do
+        if UISpecialFrames[i] == frameName then
+            return true
+        end
+    end
+    table.insert(UISpecialFrames, frameName)
+    return true
+end
 
 function NS.BuildUI(forceRebuild)
     if mainFrame and not forceRebuild then
@@ -1128,13 +1905,19 @@ function NS.BuildUI(forceRebuild)
     uiState.adminOpen = false
     uiState.linkerRecipeFocused = false
 
-    local f = CreateFrame("Frame", "ProfDirFrame", UIParent, "BasicFrameTemplateWithInset")
-    f:SetSize(860, 520)
+    -- Custom frameless dark-slate BackdropTemplate window (zero BasicFrameTemplateWithInset!)
+    local f = CreateFrame("Frame", "ProfDirFrame", UIParent, getBackdropTemplate())
+    f:SetSize(900, 540)
     f:SetPoint("CENTER")
     f:SetMovable(true)
     f:EnableMouse(true)
     f:SetClampedToScreen(true)
     f:RegisterForDrag("LeftButton")
+    if type(f.SetFrameStrata) == "function" then
+        f:SetFrameStrata("HIGH")
+    end
+    applyBackdrop(f, THEME.windowBg, THEME.windowBorder)
+
     f:SetScript("OnDragStart", function(self)
         if type(self.StartMoving) == "function" then
             self:StartMoving()
@@ -1146,38 +1929,87 @@ function NS.BuildUI(forceRebuild)
         end
     end)
 
-    local shardTitle = "ProfDir — " .. ((NS.FormatShardLabel and NS.FormatShardLabel()) or "Normal • Horde")
-    if f.TitleText and type(f.TitleText.SetText) == "function" then
-        f.TitleText:SetText(shardTitle)
-    else
-        local title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-        title:SetPoint("TOP", f, "TOP", 0, -6)
-        title:SetText(shardTitle)
-        f.TitleText = title
+    registerEscapeClose("ProfDirFrame")
+
+    -- Crisp 2px warm gold top accent bar
+    f.topGoldBar = createColorBar(f, "OVERLAY", THEME.goldAccent)
+    if f.topGoldBar then
+        f.topGoldBar:SetHeight(2)
+        f.topGoldBar:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1)
+        f.topGoldBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -1)
     end
 
+    -- Header Bar (34px tall)
+    f.headerBar = CreateFrame("Frame", nil, f, getBackdropTemplate())
+    f.headerBar:SetHeight(34)
+    f.headerBar:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -3)
+    f.headerBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -3)
+    applyBackdrop(f.headerBar, THEME.headerBg, THEME.headerBorder)
+
+    f.TitleText = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    f.TitleText:SetPoint("LEFT", f.headerBar, "LEFT", 14, 0)
+    f.TitleText:SetText("|cffffd100ProfDir|r")
+
+    -- Dark pill badge for active shard (WoW-safe ASCII "Normal - Horde")
+    f.shardBadge = CreateFrame("Frame", nil, f.headerBar, getBackdropTemplate())
+    f.shardBadge:SetSize(134, 20)
+    f.shardBadge:SetPoint("LEFT", f.TitleText, "RIGHT", 12, 0)
+    applyBackdrop(f.shardBadge, THEME.insetBg, THEME.btnDefaultBorder)
+
+    local shardLabel = (NS.FormatShardLabel and NS.FormatShardLabel()) or "Normal - Horde"
+    f.shardBadgeText = f.shardBadge:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.shardBadgeText:SetPoint("CENTER", f.shardBadge, "CENTER", 0, 0)
+    f.shardBadgeText:SetText("|cffcbd5e1" .. shardLabel .. "|r")
+
+    f.versionText = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.versionText:SetPoint("LEFT", f.shardBadge, "RIGHT", 8, 0)
+    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.3.1") .. "|r")
+
+    -- Custom flat close button (X) in top-right header
+    f.closeBtn = createFlatButton(f.headerBar, 24, 22, "close")
+    f.closeBtn:SetPoint("RIGHT", f.headerBar, "RIGHT", -8, 0)
+    f.closeBtn:SetText("X")
+    f.closeBtn:SetScript("OnClick", function()
+        f:Hide()
+    end)
+
     -- ========================================================================
-    -- LEFT COLUMN (170px): Professions Header + 7 Buttons + Per-Prof Spotlight
+    -- LEFT COLUMN (180px): Professions Icon Sidebar Card + Profession Spotlight
     -- ========================================================================
     f.leftColumn = CreateFrame("Frame", nil, f)
-    f.leftColumn:SetSize(170, 476)
-    f.leftColumn:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -32)
+    f.leftColumn:SetSize(180, 482)
+    f.leftColumn:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -46)
 
-    f.professionsHeaderBtn = CreateFrame("Button", nil, f.leftColumn, "UIPanelButtonTemplate")
-    f.professionsHeaderBtn:SetSize(170, 26)
-    f.professionsHeaderBtn:SetPoint("TOPLEFT", f.leftColumn, "TOPLEFT", 0, 0)
-    f.professionsHeaderBtn:SetText("Professions")
+    f.sidebarCard = createElevatedCard(f.leftColumn, 180, 288, nil)
+    f.sidebarCard:SetPoint("TOPLEFT", f.leftColumn, "TOPLEFT", 0, 0)
+
+    local sideHdr = f.sidebarCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    sideHdr:SetPoint("TOPLEFT", f.sidebarCard, "TOPLEFT", 10, -8)
+    sideHdr:SetText("|cff94a3b8PROFESSIONS|r")
+
+    f.professionsHeaderBtn = createFlatButton(f.sidebarCard, 166, 28, "nav")
+    f.professionsHeaderBtn:SetPoint("TOPLEFT", f.sidebarCard, "TOPLEFT", 7, -24)
+    f.professionsHeaderBtn:SetIcon(PROFESSION_ICONS.All)
+    f.professionsHeaderBtn:SetText("|cffffd100All Professions|r")
+    f.professionsHeaderBtn:SetActive(true)
     f.professionsHeaderBtn:SetScript("OnClick", function()
         NS.SelectProfession(nil)
     end)
 
+    local sideDivider = createColorBar(f.sidebarCard, "ARTWORK", THEME.divider)
+    if sideDivider then
+        sideDivider:SetHeight(1)
+        sideDivider:SetPoint("TOPLEFT", f.sidebarCard, "TOPLEFT", 10, -56)
+        sideDivider:SetPoint("TOPRIGHT", f.sidebarCard, "TOPRIGHT", -10, -56)
+    end
+
     f.professionButtons = {}
     for i = 1, #NS.PROFESSIONS do
         local profName = NS.PROFESSIONS[i]
-        local btn = CreateFrame("Button", nil, f.leftColumn, "UIPanelButtonTemplate")
-        btn:SetSize(170, 26)
-        btn:SetPoint("TOPLEFT", f.leftColumn, "TOPLEFT", 0, -(i * 28))
-        btn:SetText(profName)
+        local btn = createFlatButton(f.sidebarCard, 166, 28, "nav")
+        btn:SetPoint("TOPLEFT", f.sidebarCard, "TOPLEFT", 7, -(62 + (i - 1) * 31))
+        btn:SetIcon(PROFESSION_ICONS[profName] or PROFESSION_ICONS.All)
+        btn:SetText("|cffcbd5e1" .. profName .. "|r")
         btn:SetScript("OnClick", function()
             NS.SelectProfession(profName)
         end)
@@ -1185,52 +2017,110 @@ function NS.BuildUI(forceRebuild)
         f.professionButtons[i] = btn
     end
 
-    -- Bottom-left Per-Profession Player Spotlight card
-    f.profSpotlightCard = createCardFrame(f.leftColumn, 170, 148)
+    -- Bottom-left Per-Profession Player Spotlight card (with 2px gold top bar)
+    f.profSpotlightCard = createElevatedCard(f.leftColumn, 180, 184, "top")
     f.profSpotlightCard:SetPoint("BOTTOMLEFT", f.leftColumn, "BOTTOMLEFT", 0, 0)
 
     f.profSpotlightCard.titleText = f.profSpotlightCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    f.profSpotlightCard.titleText:SetPoint("TOPLEFT", f.profSpotlightCard, "TOPLEFT", 8, -8)
+    f.profSpotlightCard.titleText:SetPoint("TOPLEFT", f.profSpotlightCard, "TOPLEFT", 10, -10)
+    f.profSpotlightCard.titleText:SetPoint("RIGHT", f.profSpotlightCard, "RIGHT", -10, 0)
+    if type(f.profSpotlightCard.titleText.SetJustifyH) == "function" then
+        f.profSpotlightCard.titleText:SetJustifyH("LEFT")
+    end
 
-    f.profSpotlightCard.playerText = f.profSpotlightCard:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    f.profSpotlightCard.playerText = f.profSpotlightCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.profSpotlightCard.playerText:SetPoint("TOPLEFT", f.profSpotlightCard.titleText, "BOTTOMLEFT", 0, -8)
+    f.profSpotlightCard.playerText:SetPoint("RIGHT", f.profSpotlightCard, "RIGHT", -10, 0)
+    if type(f.profSpotlightCard.playerText.SetJustifyH) == "function" then
+        f.profSpotlightCard.playerText:SetJustifyH("LEFT")
+    end
 
     f.profSpotlightCard.profText = f.profSpotlightCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    f.profSpotlightCard.profText:SetPoint("TOPLEFT", f.profSpotlightCard.playerText, "BOTTOMLEFT", 0, -4)
+    f.profSpotlightCard.profText:SetPoint("TOPLEFT", f.profSpotlightCard.playerText, "BOTTOMLEFT", 0, -5)
+    f.profSpotlightCard.profText:SetPoint("RIGHT", f.profSpotlightCard, "RIGHT", -10, 0)
+    if type(f.profSpotlightCard.profText.SetJustifyH) == "function" then
+        f.profSpotlightCard.profText:SetJustifyH("LEFT")
+    end
 
     f.profSpotlightCard.noteText = f.profSpotlightCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.profSpotlightCard.noteText:SetPoint("TOPLEFT", f.profSpotlightCard.profText, "BOTTOMLEFT", 0, -6)
+    f.profSpotlightCard.noteText:SetPoint("RIGHT", f.profSpotlightCard, "RIGHT", -10, 0)
+    if type(f.profSpotlightCard.noteText.SetJustifyH) == "function" then
+        f.profSpotlightCard.noteText:SetJustifyH("LEFT")
+    end
+    if type(f.profSpotlightCard.noteText.SetWordWrap) == "function" then
+        f.profSpotlightCard.noteText:SetWordWrap(true)
+    end
 
-    f.profSpotlightCard.actionBtn = CreateFrame("Button", nil, f.profSpotlightCard, "UIPanelButtonTemplate")
-    f.profSpotlightCard.actionBtn:SetSize(150, 22)
-    f.profSpotlightCard.actionBtn:SetPoint("BOTTOM", f.profSpotlightCard, "BOTTOM", 0, 8)
+    f.profSpotlightCard.actionBtn = createFlatButton(f.profSpotlightCard, 160, 24, "pill")
+    f.profSpotlightCard.actionBtn:SetPoint("BOTTOM", f.profSpotlightCard, "BOTTOM", 0, 10)
     f.profSpotlightCard.actionBtn:SetText("Whisper / Inspect")
 
     -- ========================================================================
-    -- CENTER COLUMN (450px): [Scope ▾][ Search ] + Filter Options + Main Content
+    -- CENTER COLUMN (468px): Unified Search + Filter Strip + Elevated Cards
     -- ========================================================================
     f.centerColumn = CreateFrame("Frame", nil, f)
-    f.centerColumn:SetSize(450, 476)
-    f.centerColumn:SetPoint("TOPLEFT", f.leftColumn, "TOPRIGHT", 10, 0)
+    f.centerColumn:SetSize(468, 482)
+    f.centerColumn:SetPoint("TOPLEFT", f.leftColumn, "TOPRIGHT", 8, 0)
 
-    -- Search Scope Dropdown Menu attached directly to the LEFT edge of Search box
-    f.searchScopeBtn = CreateFrame("Button", nil, f.centerColumn, "UIPanelButtonTemplate")
-    f.searchScopeBtn:SetSize(128, 24)
-    f.searchScopeBtn:SetPoint("TOPLEFT", f.centerColumn, "TOPLEFT", 0, -2)
-    f.searchScopeBtn:SetText((SEARCH_SCOPE_LABELS[uiState.searchScope or "all"] or "All") .. " ▾")
+    -- Unified Search Bar Container (#05070d, 1px border, gold focus highlight)
+    f.searchBarContainer = CreateFrame("Frame", nil, f.centerColumn, getBackdropTemplate())
+    f.searchBarContainer:SetSize(468, 30)
+    f.searchBarContainer:SetPoint("TOPLEFT", f.centerColumn, "TOPLEFT", 0, 0)
+    applyBackdrop(f.searchBarContainer, THEME.searchBg, THEME.insetBorder)
 
-    f.searchBox = CreateFrame("EditBox", nil, f.centerColumn, "InputBoxTemplate")
-    f.searchBox:SetSize(318, 24)
-    f.searchBox:SetPoint("LEFT", f.searchScopeBtn, "RIGHT", 4, 0)
-    f.searchBox:SetAutoFocus(false)
-    f.searchBox:SetScript("OnTextChanged", function()
+    -- Scope Dropdown Button attached directly to LEFT edge of Search input
+    f.searchScopeBtn = createFlatButton(f.searchBarContainer, 140, 28, "ghost")
+    f.searchScopeBtn:SetPoint("TOPLEFT", f.searchBarContainer, "TOPLEFT", 1, -1)
+    f.searchScopeBtn:SetText(formatScopeButtonLabel(uiState.searchScope))
+
+    -- Vertical 1px divider between Scope Dropdown and Search Input
+    f.searchDivider = createColorBar(f.searchBarContainer, "OVERLAY", THEME.divider)
+    if f.searchDivider then
+        f.searchDivider:SetSize(1, 20)
+        f.searchDivider:SetPoint("LEFT", f.searchScopeBtn, "RIGHT", 0, 0)
+    end
+
+    -- Flat Search Input anchored directly to searchScopeBtn
+    f.searchBox = createModernInput(
+        f.searchBarContainer,
+        300,
+        28,
+        "Search recipes, players, or materials...",
+        { borderless = true, focusFrame = f.searchBarContainer, rightInset = 24 }
+    )
+    f.searchBox:SetPoint("LEFT", f.searchScopeBtn, "RIGHT", 2, 0)
+    f.searchBox._onTextChanged = function()
         NS.RefreshDirectory()
-    end)
+    end
+    f.searchBox._onFocusGained = function()
+        if f.searchScopeMenu then
+            f.searchScopeMenu:Hide()
+        end
+    end
 
-    f.searchScopeMenu = createCardFrame(f.centerColumn, 148, 96)
-    f.searchScopeMenu:SetPoint("TOPLEFT", f.searchScopeBtn, "BOTTOMLEFT", 0, -2)
+    -- Quick Clear "X" button inside search bar
+    f.searchClearBtn = createFlatButton(f.searchBarContainer, 22, 22, "ghost")
+    f.searchClearBtn:SetPoint("RIGHT", f.searchBarContainer, "RIGHT", -4, 0)
+    f.searchClearBtn:SetText("|cff94a3b8X|r")
+    f.searchClearBtn:SetScript("OnClick", function()
+        f.searchBox:SetText("")
+        if type(f.searchBox.ClearFocus) == "function" then
+            f.searchBox:ClearFocus()
+        end
+    end)
+    f.searchClearBtn:Hide()
+
+    -- Floating Elevated Scope Dropdown Menu (DIALOG strata, Level 50, gold border)
+    f.searchScopeMenu = CreateFrame("Frame", nil, f.centerColumn, getBackdropTemplate())
+    f.searchScopeMenu:SetSize(160, 108)
+    f.searchScopeMenu:SetPoint("TOPLEFT", f.searchScopeBtn, "BOTTOMLEFT", -1, -3)
+    applyBackdrop(f.searchScopeMenu, THEME.menuBg, THEME.goldBorder)
     if type(f.searchScopeMenu.SetFrameStrata) == "function" then
         f.searchScopeMenu:SetFrameStrata("DIALOG")
+    end
+    if type(f.searchScopeMenu.SetFrameLevel) == "function" then
+        f.searchScopeMenu:SetFrameLevel(50)
     end
     f.searchScopeMenu:Hide()
 
@@ -1238,9 +2128,8 @@ function NS.BuildUI(forceRebuild)
     for i = 1, #NS.SEARCH_SCOPES do
         local scopeKey = NS.SEARCH_SCOPES[i]
         local scopeLabel = SEARCH_SCOPE_LABELS[scopeKey]
-        local optBtn = CreateFrame("Button", nil, f.searchScopeMenu, "UIPanelButtonTemplate")
-        optBtn:SetSize(136, 20)
-        optBtn:SetPoint("TOPLEFT", f.searchScopeMenu, "TOPLEFT", 6, -(6 + (i - 1) * 21))
+        local optBtn = createFlatButton(f.searchScopeMenu, 148, 22, "ghost")
+        optBtn:SetPoint("TOPLEFT", f.searchScopeMenu, "TOPLEFT", 6, -(6 + (i - 1) * 24))
         optBtn:SetText(scopeLabel)
         optBtn.scopeKey = scopeKey
         optBtn:SetScript("OnClick", function()
@@ -1258,115 +2147,156 @@ function NS.BuildUI(forceRebuild)
         end
     end)
 
-    -- Filter Options bar directly below Search
+    -- Filter Options Toolbar Strip directly below Search
     f.filterBar = CreateFrame("Frame", nil, f.centerColumn)
-    f.filterBar:SetSize(450, 28)
-    f.filterBar:SetPoint("TOPLEFT", f.centerColumn, "TOPLEFT", 0, -32)
+    f.filterBar:SetSize(468, 28)
+    f.filterBar:SetPoint("TOPLEFT", f.centerColumn, "TOPLEFT", 0, -36)
 
-    f.onlineOnlyBtn = CreateFrame("Button", nil, f.filterBar, "UIPanelButtonTemplate")
-    f.onlineOnlyBtn:SetSize(112, 22)
+    f.onlineOnlyBtn = createFlatButton(f.filterBar, 116, 24, "pill")
     f.onlineOnlyBtn:SetPoint("LEFT", f.filterBar, "LEFT", 0, 0)
     f.onlineOnlyBtn:SetText("Online Only: OFF")
     f.onlineOnlyBtn:SetScript("OnClick", function()
         NS.SetOnlineOnly(not uiState.onlineOnly)
     end)
 
-    f.sortBtn = CreateFrame("Button", nil, f.filterBar, "UIPanelButtonTemplate")
-    f.sortBtn:SetSize(124, 22)
+    f.sortBtn = createFlatButton(f.filterBar, 132, 24, "pill")
     f.sortBtn:SetPoint("LEFT", f.onlineOnlyBtn, "RIGHT", 6, 0)
     f.sortBtn:SetText("Sort: Online First")
     f.sortBtn:SetScript("OnClick", function()
         NS.CycleSortMode()
     end)
 
-    f.linkerToggleBtn = CreateFrame("Button", nil, f.filterBar, "UIPanelButtonTemplate")
-    f.linkerToggleBtn:SetSize(102, 22)
+    f.linkerToggleBtn = createFlatButton(f.filterBar, 106, 24, "default")
     f.linkerToggleBtn:SetPoint("LEFT", f.sortBtn, "RIGHT", 6, 0)
     f.linkerToggleBtn:SetText("+ Link Recipe")
     f.linkerToggleBtn:SetScript("OnClick", function()
         NS.ToggleLinkerPanel()
     end)
 
-    -- Main Center Directory Panel (Recipes List + Selected Recipe Crafters)
+    -- Main Center Directory Panel (Recipes Card + Selected Recipe Crafters Card)
     f.centerDirPanel = CreateFrame("Frame", nil, f.centerColumn)
-    f.centerDirPanel:SetSize(450, 410)
-    f.centerDirPanel:SetPoint("TOPLEFT", f.filterBar, "BOTTOMLEFT", 0, -4)
+    f.centerDirPanel:SetSize(468, 412)
+    f.centerDirPanel:SetPoint("TOPLEFT", f.filterBar, "BOTTOMLEFT", 0, -6)
 
-    f.recipeScroll = CreateFrame("ScrollFrame", nil, f.centerDirPanel, "UIPanelScrollFrameTemplate")
-    f.recipeScroll:SetSize(424, 198)
-    f.recipeScroll:SetPoint("TOPLEFT", f.centerDirPanel, "TOPLEFT", 0, 0)
+    -- Elevated Recipe Results Card
+    f.recipeListCard = createElevatedCard(f.centerDirPanel, 468, 200, nil)
+    f.recipeListCard:SetPoint("TOPLEFT", f.centerDirPanel, "TOPLEFT", 0, 0)
+
+    local recHdr = f.recipeListCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    recHdr:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 10, -7)
+    recHdr:SetText("|cff94a3b8RECIPES|r")
+
+    f.recipeCountLabel = f.recipeListCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.recipeCountLabel:SetPoint("TOPRIGHT", f.recipeListCard, "TOPRIGHT", -10, -7)
+    f.recipeCountLabel:SetText("|cff94a3b80 recipe(s)|r")
+
+    local recDivider = createColorBar(f.recipeListCard, "ARTWORK", THEME.divider)
+    if recDivider then
+        recDivider:SetHeight(1)
+        recDivider:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 8, -22)
+        recDivider:SetPoint("TOPRIGHT", f.recipeListCard, "TOPRIGHT", -8, -22)
+    end
+
+    f.recipeScroll = CreateFrame("ScrollFrame", nil, f.recipeListCard, "UIPanelScrollFrameTemplate")
+    f.recipeScroll:SetSize(436, 170)
+    f.recipeScroll:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 6, -26)
 
     f.recipeContent = CreateFrame("Frame", nil, f.recipeScroll)
-    f.recipeContent:SetSize(420, 198)
+    f.recipeContent:SetSize(432, 170)
     if type(f.recipeScroll.SetScrollChild) == "function" then
         f.recipeScroll:SetScrollChild(f.recipeContent)
     end
 
-    f.crafterSection = createCardFrame(f.centerDirPanel, 450, 204)
+    -- Elevated Selected Recipe & Crafters Card (with 2px gold top bar)
+    f.crafterSection = createElevatedCard(f.centerDirPanel, 468, 204, "top")
     f.crafterSection:SetPoint("BOTTOMLEFT", f.centerDirPanel, "BOTTOMLEFT", 0, 0)
 
     f.selectedRecipeHeader = f.crafterSection:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    f.selectedRecipeHeader:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 8, -8)
+    f.selectedRecipeHeader:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 10, -10)
+    f.selectedRecipeHeader:SetPoint("RIGHT", f.crafterSection, "RIGHT", -10, 0)
+    if type(f.selectedRecipeHeader.SetJustifyH) == "function" then
+        f.selectedRecipeHeader:SetJustifyH("LEFT")
+    end
 
     f.selectedMaterialsText = f.crafterSection:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.selectedMaterialsText:SetPoint("TOPLEFT", f.selectedRecipeHeader, "BOTTOMLEFT", 0, -4)
+    f.selectedMaterialsText:SetPoint("RIGHT", f.crafterSection, "RIGHT", -10, 0)
+    if type(f.selectedMaterialsText.SetJustifyH) == "function" then
+        f.selectedMaterialsText:SetJustifyH("LEFT")
+    end
+
+    local crafterDivider = createColorBar(f.crafterSection, "ARTWORK", THEME.divider)
+    if crafterDivider then
+        crafterDivider:SetHeight(1)
+        crafterDivider:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 8, -46)
+        crafterDivider:SetPoint("TOPRIGHT", f.crafterSection, "TOPRIGHT", -8, -46)
+    end
 
     f.crafterScroll = CreateFrame("ScrollFrame", nil, f.crafterSection, "UIPanelScrollFrameTemplate")
-    f.crafterScroll:SetSize(416, 146)
-    f.crafterScroll:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 6, -46)
+    f.crafterScroll:SetSize(436, 148)
+    f.crafterScroll:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 6, -50)
 
     f.crafterContent = CreateFrame("Frame", nil, f.crafterScroll)
-    f.crafterContent:SetSize(412, 146)
+    f.crafterContent:SetSize(432, 148)
     if type(f.crafterScroll.SetScrollChild) == "function" then
         f.crafterScroll:SetScrollChild(f.crafterContent)
     end
 
-    -- Inline "+ Link Recipe" Panel (Shift-click aware)
-    f.linkerPanel = createCardFrame(f.centerColumn, 450, 410)
-    f.linkerPanel:SetPoint("TOPLEFT", f.filterBar, "BOTTOMLEFT", 0, -4)
+    -- ========================================================================
+    -- Inline "+ Link Recipe" Panel (Modern Elevated Card, Shift-click aware)
+    -- ========================================================================
+    f.linkerPanel = createElevatedCard(f.centerColumn, 468, 412, "top")
+    f.linkerPanel:SetPoint("TOPLEFT", f.filterBar, "BOTTOMLEFT", 0, -6)
     f.linkerPanel:Hide()
 
     local linkerHeader = f.linkerPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    linkerHeader:SetPoint("TOPLEFT", f.linkerPanel, "TOPLEFT", 10, -10)
-    linkerHeader:SetText("Link Recipe (Shift-click item/spell link or type name)")
+    linkerHeader:SetPoint("TOPLEFT", f.linkerPanel, "TOPLEFT", 12, -12)
+    linkerHeader:SetText("|cffffd100Link Recipe|r |cff94a3b8(Shift-click link or type name)|r")
+
+    f.linkerCloseBtn = createFlatButton(f.linkerPanel, 58, 22, "default")
+    f.linkerCloseBtn:SetPoint("TOPRIGHT", f.linkerPanel, "TOPRIGHT", -10, -10)
+    f.linkerCloseBtn:SetText("Close")
+    f.linkerCloseBtn:SetScript("OnClick", function()
+        NS.ToggleLinkerPanel(false)
+    end)
+
+    local linkerDivider = createColorBar(f.linkerPanel, "ARTWORK", THEME.divider)
+    if linkerDivider then
+        linkerDivider:SetHeight(1)
+        linkerDivider:SetPoint("TOPLEFT", f.linkerPanel, "TOPLEFT", 10, -38)
+        linkerDivider:SetPoint("TOPRIGHT", f.linkerPanel, "TOPRIGHT", -10, -38)
+    end
 
     local lRecLbl = f.linkerPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    lRecLbl:SetPoint("TOPLEFT", linkerHeader, "BOTTOMLEFT", 0, -12)
-    lRecLbl:SetText("Recipe Name or Shift-Click Link:")
+    lRecLbl:SetPoint("TOPLEFT", f.linkerPanel, "TOPLEFT", 12, -50)
+    lRecLbl:SetText("|cffcbd5e1Recipe Name or Shift-Click Link:|r")
 
-    f.linkerRecipeBox = CreateFrame("EditBox", nil, f.linkerPanel, "InputBoxTemplate")
-    f.linkerRecipeBox:SetSize(420, 22)
-    f.linkerRecipeBox:SetPoint("TOPLEFT", lRecLbl, "BOTTOMLEFT", 4, -4)
-    f.linkerRecipeBox:SetAutoFocus(false)
-    f.linkerRecipeBox:SetScript("OnEditFocusGained", function()
+    f.linkerRecipeBox = createModernInput(f.linkerPanel, 444, 26, "Shift-click item/spell link or type recipe name...")
+    f.linkerRecipeBox:SetPoint("TOPLEFT", lRecLbl, "BOTTOMLEFT", 0, -6)
+    f.linkerRecipeBox._onFocusGained = function()
         uiState.linkerRecipeFocused = true
-    end)
-    f.linkerRecipeBox:SetScript("OnEditFocusLost", function()
+    end
+    f.linkerRecipeBox._onFocusLost = function()
         uiState.linkerRecipeFocused = false
-    end)
+    end
 
     local lProfLbl = f.linkerPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    lProfLbl:SetPoint("TOPLEFT", f.linkerRecipeBox, "BOTTOMLEFT", -4, -10)
-    lProfLbl:SetText("Profession (Alchemy, Blacksmithing, Enchanting, ...):")
+    lProfLbl:SetPoint("TOPLEFT", f.linkerRecipeBox, "BOTTOMLEFT", 0, -14)
+    lProfLbl:SetText("|cffcbd5e1Profession (Alchemy, Blacksmithing, Enchanting, ...):|r")
 
-    f.linkerProfBox = CreateFrame("EditBox", nil, f.linkerPanel, "InputBoxTemplate")
-    f.linkerProfBox:SetSize(220, 22)
-    f.linkerProfBox:SetPoint("TOPLEFT", lProfLbl, "BOTTOMLEFT", 4, -4)
-    f.linkerProfBox:SetAutoFocus(false)
+    f.linkerProfBox = createModernInput(f.linkerPanel, 240, 26, "Blacksmithing")
+    f.linkerProfBox:SetPoint("TOPLEFT", lProfLbl, "BOTTOMLEFT", 0, -6)
     f.linkerProfBox:SetText("Blacksmithing")
 
     local lMatLbl = f.linkerPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    lMatLbl:SetPoint("TOPLEFT", f.linkerProfBox, "BOTTOMLEFT", -4, -10)
-    lMatLbl:SetText("Crafting Materials (e.g. Arcanite Bar x12, Thorium Bar x80):")
+    lMatLbl:SetPoint("TOPLEFT", f.linkerProfBox, "BOTTOMLEFT", 0, -14)
+    lMatLbl:SetText("|cffcbd5e1Crafting Materials (e.g. Arcanite Bar x12, Thorium Bar x80):|r")
 
-    f.linkerMatsBox = CreateFrame("EditBox", nil, f.linkerPanel, "InputBoxTemplate")
-    f.linkerMatsBox:SetSize(420, 22)
-    f.linkerMatsBox:SetPoint("TOPLEFT", lMatLbl, "BOTTOMLEFT", 4, -4)
-    f.linkerMatsBox:SetAutoFocus(false)
+    f.linkerMatsBox = createModernInput(f.linkerPanel, 444, 26, "Arcanite Bar x12, Thorium Bar x80")
+    f.linkerMatsBox:SetPoint("TOPLEFT", lMatLbl, "BOTTOMLEFT", 0, -6)
 
-    f.linkerAddBtn = CreateFrame("Button", nil, f.linkerPanel, "UIPanelButtonTemplate")
-    f.linkerAddBtn:SetSize(130, 24)
-    f.linkerAddBtn:SetPoint("TOPLEFT", f.linkerMatsBox, "BOTTOMLEFT", -4, -14)
+    f.linkerAddBtn = createFlatButton(f.linkerPanel, 138, 28, "primary")
+    f.linkerAddBtn:SetPoint("TOPLEFT", f.linkerMatsBox, "BOTTOMLEFT", 0, -18)
     f.linkerAddBtn:SetText("Add & Publish")
     f.linkerAddBtn:SetScript("OnClick", function()
         local recInput = f.linkerRecipeBox:GetText() or ""
@@ -1384,8 +2314,7 @@ function NS.BuildUI(forceRebuild)
         end
     end)
 
-    f.linkerScanBtn = CreateFrame("Button", nil, f.linkerPanel, "UIPanelButtonTemplate")
-    f.linkerScanBtn:SetSize(110, 24)
+    f.linkerScanBtn = createFlatButton(f.linkerPanel, 120, 28, "default")
     f.linkerScanBtn:SetPoint("LEFT", f.linkerAddBtn, "RIGHT", 10, 0)
     f.linkerScanBtn:SetText("Scan Open")
     f.linkerScanBtn:SetScript("OnClick", function()
@@ -1394,58 +2323,62 @@ function NS.BuildUI(forceRebuild)
         NS.ToggleLinkerPanel(false)
     end)
 
-    -- Inline Admin Spotlights & Snapshot Panel: CREATED ONLY WHEN NS.IsLocalAdmin() IS TRUE
+    -- ========================================================================
+    -- Inline Admin Spotlights & Snapshot Panel (CREATED ONLY FOR SHARD ADMINS)
+    -- ========================================================================
     if NS.IsLocalAdmin and NS.IsLocalAdmin() then
-        f.adminToggleBtn = CreateFrame("Button", nil, f.filterBar, "UIPanelButtonTemplate")
-        f.adminToggleBtn:SetSize(88, 22)
+        f.adminToggleBtn = createFlatButton(f.filterBar, 96, 24, "default")
         f.adminToggleBtn:SetPoint("LEFT", f.linkerToggleBtn, "RIGHT", 6, 0)
-        f.adminToggleBtn:SetText("Admin")
+        f.adminToggleBtn:SetText("|cffffd100Admin|r")
         f.adminToggleBtn:SetScript("OnClick", function()
             NS.ToggleAdminPanel()
         end)
 
-        f.adminPanel = createCardFrame(f.centerColumn, 450, 410)
-        f.adminPanel:SetPoint("TOPLEFT", f.filterBar, "BOTTOMLEFT", 0, -4)
+        f.adminPanel = createElevatedCard(f.centerColumn, 468, 412, "top")
+        f.adminPanel:SetPoint("TOPLEFT", f.filterBar, "BOTTOMLEFT", 0, -6)
         f.adminPanel:Hide()
 
         local adminHeader = f.adminPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        adminHeader:SetPoint("TOPLEFT", f.adminPanel, "TOPLEFT", 10, -10)
-        adminHeader:SetText("Admin Spotlights & Snapshot Hub (" .. ((NS.FormatShardLabel and NS.FormatShardLabel()) or "") .. ")")
+        adminHeader:SetPoint("TOPLEFT", f.adminPanel, "TOPLEFT", 12, -12)
+        adminHeader:SetText("|cffffd100Admin Hub|r |cff94a3b8(" .. shardLabel .. ")|r")
+
+        f.adminCloseBtn = createFlatButton(f.adminPanel, 58, 22, "default")
+        f.adminCloseBtn:SetPoint("TOPRIGHT", f.adminPanel, "TOPRIGHT", -10, -10)
+        f.adminCloseBtn:SetText("Close")
+        f.adminCloseBtn:SetScript("OnClick", function()
+            NS.ToggleAdminPanel(false)
+        end)
+
+        local adminDivider = createColorBar(f.adminPanel, "ARTWORK", THEME.divider)
+        if adminDivider then
+            adminDivider:SetHeight(1)
+            adminDivider:SetPoint("TOPLEFT", f.adminPanel, "TOPLEFT", 10, -38)
+            adminDivider:SetPoint("TOPRIGHT", f.adminPanel, "TOPRIGHT", -10, -38)
+        end
 
         -- Main Spotlight #1-#3 controls
         local mLbl = f.adminPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        mLbl:SetPoint("TOPLEFT", adminHeader, "BOTTOMLEFT", 0, -10)
-        mLbl:SetText("Main Spotlight (Slot 1-3 | Player | Profession | Top Recipes):")
+        mLbl:SetPoint("TOPLEFT", f.adminPanel, "TOPLEFT", 12, -48)
+        mLbl:SetText("|cffcbd5e1Main Spotlight (Slot 1-3 | Player | Profession | Top Recipes):|r")
 
-        f.adminMainSlotBox = CreateFrame("EditBox", nil, f.adminPanel, "InputBoxTemplate")
-        f.adminMainSlotBox:SetSize(32, 20)
-        f.adminMainSlotBox:SetPoint("TOPLEFT", mLbl, "BOTTOMLEFT", 4, -4)
-        f.adminMainSlotBox:SetAutoFocus(false)
+        f.adminMainSlotBox = createModernInput(f.adminPanel, 34, 24, "1")
+        f.adminMainSlotBox:SetPoint("TOPLEFT", mLbl, "BOTTOMLEFT", 0, -5)
         f.adminMainSlotBox:SetText("1")
 
-        f.adminMainPlayerBox = CreateFrame("EditBox", nil, f.adminPanel, "InputBoxTemplate")
-        f.adminMainPlayerBox:SetSize(110, 20)
-        f.adminMainPlayerBox:SetPoint("LEFT", f.adminMainSlotBox, "RIGHT", 8, 0)
-        f.adminMainPlayerBox:SetAutoFocus(false)
+        f.adminMainPlayerBox = createModernInput(f.adminPanel, 120, 24, "Player-Realm")
+        f.adminMainPlayerBox:SetPoint("LEFT", f.adminMainSlotBox, "RIGHT", 6, 0)
 
-        f.adminMainProfBox = CreateFrame("EditBox", nil, f.adminPanel, "InputBoxTemplate")
-        f.adminMainProfBox:SetSize(100, 20)
-        f.adminMainProfBox:SetPoint("LEFT", f.adminMainPlayerBox, "RIGHT", 8, 0)
-        f.adminMainProfBox:SetAutoFocus(false)
+        f.adminMainProfBox = createModernInput(f.adminPanel, 108, 24, "Profession")
+        f.adminMainProfBox:SetPoint("LEFT", f.adminMainPlayerBox, "RIGHT", 6, 0)
 
-        f.adminMainTopBox = CreateFrame("EditBox", nil, f.adminPanel, "InputBoxTemplate")
-        f.adminMainTopBox:SetSize(150, 20)
-        f.adminMainTopBox:SetPoint("LEFT", f.adminMainProfBox, "RIGHT", 8, 0)
-        f.adminMainTopBox:SetAutoFocus(false)
+        f.adminMainTopBox = createModernInput(f.adminPanel, 164, 24, "Top Recipes")
+        f.adminMainTopBox:SetPoint("LEFT", f.adminMainProfBox, "RIGHT", 6, 0)
 
-        f.adminMainNoteBox = CreateFrame("EditBox", nil, f.adminPanel, "InputBoxTemplate")
-        f.adminMainNoteBox:SetSize(290, 20)
+        f.adminMainNoteBox = createModernInput(f.adminPanel, 316, 24, "Spotlight note (optional)")
         f.adminMainNoteBox:SetPoint("TOPLEFT", f.adminMainSlotBox, "BOTTOMLEFT", 0, -6)
-        f.adminMainNoteBox:SetAutoFocus(false)
 
-        f.adminMainSaveBtn = CreateFrame("Button", nil, f.adminPanel, "UIPanelButtonTemplate")
-        f.adminMainSaveBtn:SetSize(116, 20)
-        f.adminMainSaveBtn:SetPoint("LEFT", f.adminMainNoteBox, "RIGHT", 8, 0)
+        f.adminMainSaveBtn = createFlatButton(f.adminPanel, 122, 24, "default")
+        f.adminMainSaveBtn:SetPoint("LEFT", f.adminMainNoteBox, "RIGHT", 6, 0)
         f.adminMainSaveBtn:SetText("Set Main Slot")
         f.adminMainSaveBtn:SetScript("OnClick", function()
             local slot = tonumber(f.adminMainSlotBox:GetText()) or 1
@@ -1467,28 +2400,21 @@ function NS.BuildUI(forceRebuild)
 
         -- Per-Profession Spotlight controls
         local pLbl = f.adminPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        pLbl:SetPoint("TOPLEFT", f.adminMainNoteBox, "BOTTOMLEFT", -4, -14)
-        pLbl:SetText("Per-Profession Spotlight (Profession | Player | Note):")
+        pLbl:SetPoint("TOPLEFT", f.adminMainNoteBox, "BOTTOMLEFT", 0, -16)
+        pLbl:SetText("|cffcbd5e1Per-Profession Spotlight (Profession | Player | Note):|r")
 
-        f.adminProfNameBox = CreateFrame("EditBox", nil, f.adminPanel, "InputBoxTemplate")
-        f.adminProfNameBox:SetSize(110, 20)
-        f.adminProfNameBox:SetPoint("TOPLEFT", pLbl, "BOTTOMLEFT", 4, -4)
-        f.adminProfNameBox:SetAutoFocus(false)
+        f.adminProfNameBox = createModernInput(f.adminPanel, 114, 24, "Blacksmithing")
+        f.adminProfNameBox:SetPoint("TOPLEFT", pLbl, "BOTTOMLEFT", 0, -5)
         f.adminProfNameBox:SetText("Blacksmithing")
 
-        f.adminProfPlayerBox = CreateFrame("EditBox", nil, f.adminPanel, "InputBoxTemplate")
-        f.adminProfPlayerBox:SetSize(110, 20)
-        f.adminProfPlayerBox:SetPoint("LEFT", f.adminProfNameBox, "RIGHT", 8, 0)
-        f.adminProfPlayerBox:SetAutoFocus(false)
+        f.adminProfPlayerBox = createModernInput(f.adminPanel, 124, 24, "Player-Realm")
+        f.adminProfPlayerBox:SetPoint("LEFT", f.adminProfNameBox, "RIGHT", 6, 0)
 
-        f.adminProfNoteBox = CreateFrame("EditBox", nil, f.adminPanel, "InputBoxTemplate")
-        f.adminProfNoteBox:SetSize(180, 20)
-        f.adminProfNoteBox:SetPoint("LEFT", f.adminProfPlayerBox, "RIGHT", 8, 0)
-        f.adminProfNoteBox:SetAutoFocus(false)
+        f.adminProfNoteBox = createModernInput(f.adminPanel, 194, 24, "Note")
+        f.adminProfNoteBox:SetPoint("LEFT", f.adminProfPlayerBox, "RIGHT", 6, 0)
 
-        f.adminProfSaveBtn = CreateFrame("Button", nil, f.adminPanel, "UIPanelButtonTemplate")
-        f.adminProfSaveBtn:SetSize(140, 20)
-        f.adminProfSaveBtn:SetPoint("TOPLEFT", f.adminProfNameBox, "BOTTOMLEFT", -4, -6)
+        f.adminProfSaveBtn = createFlatButton(f.adminPanel, 148, 24, "default")
+        f.adminProfSaveBtn:SetPoint("TOPLEFT", f.adminProfNameBox, "BOTTOMLEFT", 0, -6)
         f.adminProfSaveBtn:SetText("Set Prof Spotlight")
         f.adminProfSaveBtn:SetScript("OnClick", function()
             local prof = trim(f.adminProfNameBox:GetText() or "")
@@ -1508,17 +2434,14 @@ function NS.BuildUI(forceRebuild)
 
         -- New Recipes Spotlight controls
         local nLbl = f.adminPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        nLbl:SetPoint("TOPLEFT", f.adminProfSaveBtn, "BOTTOMLEFT", 0, -14)
-        nLbl:SetText("New Recipes Spotlight (comma-separated recipe names):")
+        nLbl:SetPoint("TOPLEFT", f.adminProfSaveBtn, "BOTTOMLEFT", 0, -16)
+        nLbl:SetText("|cffcbd5e1New Recipes Spotlight (comma-separated recipe names):|r")
 
-        f.adminNewRecipesBox = CreateFrame("EditBox", nil, f.adminPanel, "InputBoxTemplate")
-        f.adminNewRecipesBox:SetSize(290, 20)
-        f.adminNewRecipesBox:SetPoint("TOPLEFT", nLbl, "BOTTOMLEFT", 4, -4)
-        f.adminNewRecipesBox:SetAutoFocus(false)
+        f.adminNewRecipesBox = createModernInput(f.adminPanel, 316, 24, "Lionheart Helm, Flask of the Titans")
+        f.adminNewRecipesBox:SetPoint("TOPLEFT", nLbl, "BOTTOMLEFT", 0, -5)
 
-        f.adminNewRecipesSaveBtn = CreateFrame("Button", nil, f.adminPanel, "UIPanelButtonTemplate")
-        f.adminNewRecipesSaveBtn:SetSize(116, 20)
-        f.adminNewRecipesSaveBtn:SetPoint("LEFT", f.adminNewRecipesBox, "RIGHT", 8, 0)
+        f.adminNewRecipesSaveBtn = createFlatButton(f.adminPanel, 122, 24, "default")
+        f.adminNewRecipesSaveBtn:SetPoint("LEFT", f.adminNewRecipesBox, "RIGHT", 6, 0)
         f.adminNewRecipesSaveBtn:SetText("Set New Recipes")
         f.adminNewRecipesSaveBtn:SetScript("OnClick", function()
             local raw = f.adminNewRecipesBox:GetText() or ""
@@ -1539,9 +2462,8 @@ function NS.BuildUI(forceRebuild)
         end)
 
         -- Broadcast & Build Snapshot buttons
-        f.adminBroadcastBtn = CreateFrame("Button", nil, f.adminPanel, "UIPanelButtonTemplate")
-        f.adminBroadcastBtn:SetSize(160, 24)
-        f.adminBroadcastBtn:SetPoint("BOTTOMLEFT", f.adminPanel, "BOTTOMLEFT", 10, 12)
+        f.adminBroadcastBtn = createFlatButton(f.adminPanel, 166, 28, "primary")
+        f.adminBroadcastBtn:SetPoint("BOTTOMLEFT", f.adminPanel, "BOTTOMLEFT", 12, 14)
         f.adminBroadcastBtn:SetText("Save & Broadcast")
         f.adminBroadcastBtn:SetScript("OnClick", function()
             local ok, ver, pktCount = NS.BroadcastAllSpotlights()
@@ -1553,9 +2475,8 @@ function NS.BuildUI(forceRebuild)
             end
         end)
 
-        f.adminSnapshotBtn = CreateFrame("Button", nil, f.adminPanel, "UIPanelButtonTemplate")
-        f.adminSnapshotBtn:SetSize(150, 24)
-        f.adminSnapshotBtn:SetPoint("LEFT", f.adminBroadcastBtn, "RIGHT", 12, 0)
+        f.adminSnapshotBtn = createFlatButton(f.adminPanel, 150, 28, "default")
+        f.adminSnapshotBtn:SetPoint("LEFT", f.adminBroadcastBtn, "RIGHT", 10, 0)
         f.adminSnapshotBtn:SetText("Build Snapshot")
         f.adminSnapshotBtn:SetScript("OnClick", function()
             local payload, err = NS.BuildShardSnapshotPayload()
@@ -1568,64 +2489,103 @@ function NS.BuildUI(forceRebuild)
     end
 
     -- ========================================================================
-    -- RIGHT COLUMN (205px): Sync + Spot Light New Recipes + Main Spot Lights #1-#3
+    -- RIGHT COLUMN (212px): Sync + Spotlight New Recipes + Main Spotlights #1-#3
     -- ========================================================================
     f.rightColumn = CreateFrame("Frame", nil, f)
-    f.rightColumn:SetSize(205, 476)
-    f.rightColumn:SetPoint("TOPLEFT", f.centerColumn, "TOPRIGHT", 10, 0)
+    f.rightColumn:SetSize(212, 482)
+    f.rightColumn:SetPoint("TOPLEFT", f.centerColumn, "TOPRIGHT", 8, 0)
 
-    f.syncBtn = CreateFrame("Button", nil, f.rightColumn, "UIPanelButtonTemplate")
-    f.syncBtn:SetSize(205, 26)
+    f.syncBtn = createFlatButton(f.rightColumn, 212, 30, "primary")
     f.syncBtn:SetPoint("TOPLEFT", f.rightColumn, "TOPLEFT", 0, 0)
     f.syncBtn:SetText("Sync")
     f.syncBtn:SetScript("OnClick", function()
         local res = NS.TriggerManualSync()
         if f.syncStatusText then
-            f.syncStatusText:SetText("Synced (" .. tostring(res.shardKey) .. ")")
+            f.syncStatusText:SetText("|cff94a3b8Synced (" .. tostring(res.shardKey) .. ")|r")
         end
         NS.RefreshDirectory()
     end)
 
     f.syncStatusText = f.rightColumn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    f.syncStatusText:SetPoint("TOP", f.syncBtn, "BOTTOM", 0, -2)
-    f.syncStatusText:SetText("")
+    f.syncStatusText:SetPoint("TOP", f.syncBtn, "BOTTOM", 0, -4)
+    f.syncStatusText:SetText("|cff64748bReady|r")
 
-    -- Spot Light — New Recipes card
-    f.newRecipesCard = createCardFrame(f.rightColumn, 205, 118)
-    f.newRecipesCard:SetPoint("TOPLEFT", f.rightColumn, "TOPLEFT", 0, -34)
+    -- SPOTLIGHT - NEW RECIPES elevated card (2px gold top bar)
+    f.newRecipesCard = createElevatedCard(f.rightColumn, 212, 116, "top")
+    f.newRecipesCard:SetPoint("TOPLEFT", f.rightColumn, "TOPLEFT", 0, -48)
 
     f.newRecipesCard.titleText = f.newRecipesCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    f.newRecipesCard.titleText:SetPoint("TOPLEFT", f.newRecipesCard, "TOPLEFT", 8, -8)
-    f.newRecipesCard.titleText:SetText("|cffffd700Spot Light — New Recipes|r")
+    f.newRecipesCard.titleText:SetPoint("TOPLEFT", f.newRecipesCard, "TOPLEFT", 10, -9)
+    f.newRecipesCard.titleText:SetText("|cffffd100SPOTLIGHT - NEW RECIPES|r")
 
     f.newRecipeButtons = {}
     for i = 1, 4 do
-        local rb = CreateFrame("Button", nil, f.newRecipesCard)
-        rb:SetSize(189, 20)
-        rb:SetPoint("TOPLEFT", f.newRecipesCard, "TOPLEFT", 8, -(24 + (i - 1) * 22))
+        local rb = createFlatButton(f.newRecipesCard, 196, 20, "ghost")
+        rb:SetPoint("TOPLEFT", f.newRecipesCard, "TOPLEFT", 8, -(26 + (i - 1) * 21))
+        if rb.label then
+            if type(rb.label.ClearAllPoints) == "function" then
+                rb.label:ClearAllPoints()
+            end
+            rb.label:SetPoint("LEFT", rb, "LEFT", 4, 0)
+            rb.label:SetPoint("RIGHT", rb, "RIGHT", -4, 0)
+            if type(rb.label.SetJustifyH) == "function" then
+                rb.label:SetJustifyH("LEFT")
+            end
+        end
         rb:SetText("")
         f.newRecipeButtons[i] = rb
     end
 
-    -- Main Spot Light #1, #2, #3 cards
+    -- MAIN SPOTLIGHT #1, #2, #3 elevated cards (3px gold left accent bar when active)
     f.mainSpotlightCards = {}
     for slot = 1, 3 do
-        local card = CreateFrame("Button", nil, f.rightColumn)
-        card:SetSize(205, 98)
-        card:SetPoint("TOPLEFT", f.rightColumn, "TOPLEFT", 0, -(160 + (slot - 1) * 104))
+        local card = createElevatedCard(f.rightColumn, 212, 98, "left", "Button")
+        card:SetPoint("TOPLEFT", f.rightColumn, "TOPLEFT", 0, -(172 + (slot - 1) * 106))
+        if type(card.RegisterForClicks) == "function" then
+            card:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        end
 
         card.titleText = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        card.titleText:SetPoint("TOPLEFT", card, "TOPLEFT", 8, -8)
-        card.titleText:SetText("|cffffd700Main Spot Light #" .. tostring(slot) .. "|r")
+        card.titleText:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -9)
+        card.titleText:SetPoint("RIGHT", card, "RIGHT", -8, 0)
+        if type(card.titleText.SetJustifyH) == "function" then
+            card.titleText:SetJustifyH("LEFT")
+        end
+        card.titleText:SetText("|cffffd100MAIN SPOTLIGHT #" .. tostring(slot) .. "|r")
 
-        card.playerText = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        card.playerText = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         card.playerText:SetPoint("TOPLEFT", card.titleText, "BOTTOMLEFT", 0, -6)
+        card.playerText:SetPoint("RIGHT", card, "RIGHT", -8, 0)
+        if type(card.playerText.SetJustifyH) == "function" then
+            card.playerText:SetJustifyH("LEFT")
+        end
 
         card.profText = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         card.profText:SetPoint("TOPLEFT", card.playerText, "BOTTOMLEFT", 0, -4)
+        card.profText:SetPoint("RIGHT", card, "RIGHT", -8, 0)
+        if type(card.profText.SetJustifyH) == "function" then
+            card.profText:SetJustifyH("LEFT")
+        end
 
         card.topRecipesText = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         card.topRecipesText:SetPoint("TOPLEFT", card.profText, "BOTTOMLEFT", 0, -4)
+        card.topRecipesText:SetPoint("RIGHT", card, "RIGHT", -8, 0)
+        if type(card.topRecipesText.SetJustifyH) == "function" then
+            card.topRecipesText:SetJustifyH("LEFT")
+        end
+
+        card:SetScript("OnEnter", function(self)
+            if self._isPopulated then
+                updateBackdropColors(self, THEME.cardHoverBg, THEME.goldBorder)
+            end
+        end)
+        card:SetScript("OnLeave", function(self)
+            if self._isPopulated then
+                updateBackdropColors(self, THEME.cardBg, THEME.cardBorder)
+            else
+                updateBackdropColors(self, THEME.cardMutedBg, THEME.cardMutedBorder)
+            end
+        end)
 
         f.mainSpotlightCards[slot] = card
     end
@@ -1633,11 +2593,17 @@ function NS.BuildUI(forceRebuild)
     f:SetScript("OnShow", function()
         NS.RefreshDirectory()
     end)
+    f:SetScript("OnHide", function()
+        if f.searchScopeMenu then
+            f.searchScopeMenu:Hide()
+        end
+    end)
 
     f:Hide()
     mainFrame = f
     NS.MainFrame = f
     NS.InstallLinkHook()
+    NS.BuildMinimapButton(false)
     return f
 end
 
@@ -1658,7 +2624,7 @@ function NS.OnDataUpdated()
 end
 
 -- ============================================================================
--- Slash Commands (/profdir, link, scan, join, spot)
+-- Slash Commands (/profdir, /pd, link, scan, join, spot)
 -- ============================================================================
 
 local function parseLinkSlashArgs(rest)
@@ -1807,12 +2773,13 @@ function NS.HandleSlashCommand(msg)
             return false
         end
     else
-        printMsg("Commands: /profdir | /profdir link <link/name> [mats: ...] | /profdir scan | /profdir join | /profdir spot ...")
+        printMsg("Commands: /profdir (/pd) | /profdir link <link/name> [mats: ...] | /profdir scan | /profdir join | /profdir spot ...")
         return false
     end
 end
 
 SLASH_PROFDIR1 = "/profdir"
+SLASH_PROFDIR2 = "/pd"
 if type(SlashCmdList) ~= "table" then
     SlashCmdList = {}
 end
@@ -1820,11 +2787,12 @@ SlashCmdList["PROFDIR"] = function(msg)
     NS.HandleSlashCommand(msg)
 end
 
--- Initialize UI frame on PLAYER_LOGIN so UnitName/realm/faction are available for shard & admin gating
+-- Initialize UI frame & minimap button on PLAYER_LOGIN so UnitName/realm/faction are available
 local uiInitFrame = CreateFrame("Frame")
 uiInitFrame:RegisterEvent("PLAYER_LOGIN")
 uiInitFrame:SetScript("OnEvent", function()
     NS.BuildUI(false)
+    NS.BuildMinimapButton(false)
 end)
 NS.UIInitFrame = uiInitFrame
 

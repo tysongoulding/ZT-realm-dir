@@ -1,4 +1,4 @@
--- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.3.0 (WoW: Forever Interface 16001)
+-- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.3.1 (WoW: Forever Interface 16001)
 
 local passed = 0
 local failed = 0
@@ -96,16 +96,33 @@ local function createMockWidget(widgetType, name, parent, template)
     function w:SetHeight(h) self._height = h end
     function w:SetWidth(width) self._width = width end
     function w:SetPoint(...) self._points[#self._points + 1] = { ... } end
+    function w:ClearAllPoints() self._points = {} end
+    function w:SetAllPoints(target) self._allPoints = target or true end
     function w:SetMovable(v) self._movable = v end
     function w:EnableMouse(v) self._mouse = v end
     function w:SetClampedToScreen(v) self._clamped = v end
     function w:RegisterForDrag(...) self._drag = { ... } end
+    function w:RegisterForClicks(...) self._clicks = { ... } end
     function w:StartMoving() self._moving = true end
     function w:StopMovingOrSizing() self._moving = false end
     function w:SetAutoFocus(v) self._autoFocus = v end
+    function w:SetFontObject(f) self._fontObject = f end
+    function w:SetTextInsets(...) self._textInsets = { ... } end
+    function w:SetJustifyH(j) self._justifyH = j end
+    function w:SetWordWrap(v) self._wordWrap = v end
+    function w:SetShadowOffset(x, y) self._shadowOffset = { x, y } end
+    function w:SetFrameStrata(s) self._strata = s end
+    function w:SetFrameLevel(l) self._level = l end
     function w:SetScrollChild(child) self._scrollChild = child end
     function w:SetBackdrop(b) self._backdrop = b end
     function w:SetBackdropColor(r, g, b, a) self._backdropColor = { r, g, b, a } end
+    function w:SetBackdropBorderColor(r, g, b, a) self._backdropBorderColor = { r, g, b, a } end
+    function w:SetHighlightTexture(t) self._highlightTexture = t end
+    function w:SetTexture(...) self._texture = { ... } end
+    function w:SetColorTexture(r, g, b, a) self._colorTexture = { r, g, b, a } end
+    function w:SetTexCoord(...) self._texCoord = { ... } end
+    function w:GetCenter() return 500, 500 end
+    function w:GetEffectiveScale() return 1 end
     function w:Enable() self._enabled = true end
     function w:Disable() self._enabled = false end
     function w:IsEnabled() return self._enabled end
@@ -116,7 +133,13 @@ local function createMockWidget(widgetType, name, parent, template)
             self._scripts["OnShow"](self)
         end
     end
-    function w:Hide() self._shown = false end
+    function w:Hide()
+        local wasShown = self._shown
+        self._shown = false
+        if wasShown and self._scripts["OnHide"] then
+            self._scripts["OnHide"](self)
+        end
+    end
     function w:IsShown() return self._shown end
     function w:SetText(t)
         self._text = tostring(t or "")
@@ -158,6 +181,11 @@ local function createMockWidget(widgetType, name, parent, template)
         self._children[#self._children + 1] = fs
         return fs
     end
+    function w:CreateTexture(texName, layer, inherits)
+        local tex = createMockWidget("Texture", texName, self, inherits)
+        self._children[#self._children + 1] = tex
+        return tex
+    end
     if parent and parent._children then
         parent._children[#parent._children + 1] = w
     end
@@ -166,6 +194,16 @@ end
 
 -- Install global WoW API mocks
 _G.UIParent = createMockWidget("Frame", "UIParent", nil, nil)
+_G.Minimap = createMockWidget("Frame", "Minimap", _G.UIParent, nil)
+_G.BackdropTemplateMixin = {}
+_G.UISpecialFrames = {}
+_G.GameTooltip = {
+    lines = {},
+    SetOwner = function(self, owner, anchor) self.owner = owner; self.anchor = anchor; self.lines = {} end,
+    AddLine = function(self, text) self.lines[#self.lines + 1] = text end,
+    Show = function(self) self.shown = true end,
+    Hide = function(self) self.shown = false end,
+}
 _G.CreateFrame = function(frameType, name, parent, template)
     return createMockWidget(frameType, name, parent, template)
 end
@@ -365,7 +403,7 @@ end
 -- ============================================================================
 
 runTest("1. Config constants, 7 exact professions, shard helpers & FNV-1a 32-bit vectors", function()
-    assertEqual(NS.VERSION, "0.3.0", "VERSION")
+    assertEqual(NS.VERSION, "0.3.1", "VERSION")
     assertEqual(NS.PREFIX, "PROFDIR", "PREFIX")
     assertEqual(NS.MAX_PACKET_LEN, 200, "MAX_PACKET_LEN")
     assertEqual(#NS.PROFESSIONS, 7, "7 professions")
@@ -386,10 +424,10 @@ runTest("1. Config constants, 7 exact professions, shard helpers & FNV-1a 32-bit
 
     assertEqual(NS.GetShardKey("ForeverNormal", "Horde"), "normal:horde", "shard normal:horde")
     assertEqual(NS.GetShardKey("ForeverPvP", "Alliance"), "pvp:alliance", "shard pvp:alliance")
-    assertEqual(NS.FormatShardLabel("normal:horde"), "Normal • Horde", "format normal:horde")
-    assertEqual(NS.FormatShardLabel("pvp:alliance"), "PvP • Alliance", "format pvp:alliance")
-    assertEqual(NS.FormatShardLabel("rp:horde"), "RP • Horde", "format rp:horde")
-    assertEqual(NS.FormatShardLabel("hardcore:alliance"), "Hardcore • Alliance", "format hardcore:alliance")
+    assertEqual(NS.FormatShardLabel("normal:horde"), "Normal - Horde", "format normal:horde")
+    assertEqual(NS.FormatShardLabel("pvp:alliance"), "PvP - Alliance", "format pvp:alliance")
+    assertEqual(NS.FormatShardLabel("rp:horde"), "RP - Horde", "format rp:horde")
+    assertEqual(NS.FormatShardLabel("hardcore:alliance"), "Hardcore - Alliance", "format hardcore:alliance")
 
     -- Official 32-bit FNV-1a standard test vectors
     assertEqual(NS.HashString(""), "811c9dc5", "FNV-1a empty string")
@@ -963,9 +1001,10 @@ runTest("8. Wireframe 3-Column UI: Unified Search (Recipe/Material/Player), 7-Pr
     -- Build UI as Admin first
     local adminFrame = NS.BuildUI(true)
     adminFrame:Show()
-    assertEqual(adminFrame._width, 860, "frame width 860")
-    assertEqual(adminFrame._height, 520, "frame height 520")
-    assertEqual(adminFrame.TitleText:GetText(), "ProfDir — Normal • Horde", "title shows active shard label")
+    assertEqual(adminFrame._width, 900, "frame width 900")
+    assertEqual(adminFrame._height, 540, "frame height 540")
+    assertTrue(adminFrame.TitleText:GetText():find("ProfDir", 1, true) ~= nil, "title shows ProfDir")
+    assertTrue(adminFrame.shardBadgeText:GetText():find("Normal - Horde", 1, true) ~= nil, "shard badge shows active shard label")
     assertTrue(adminFrame.adminToggleBtn ~= nil, "Admin button exists for shard admin")
     assertTrue(adminFrame.adminPanel ~= nil, "Admin panel exists for shard admin")
     assertEqual(#NS.PROFESSIONS, 7, "7 profession sidebar buttons")
@@ -985,15 +1024,15 @@ runTest("8. Wireframe 3-Column UI: Unified Search (Recipe/Material/Player), 7-Pr
     assertEqual(cRows[1].name, "forgeking-forevernormal", "spotlighted online crafter first")
     assertEqual(cRows[1].isOnline, true, "Forgeking online")
     assertEqual(cRows[1].canWhisper, true, "Forgeking whisper enabled")
-    assertTrue(cRows[1].formattedText:find("|cff00ff00●|r", 1, true) ~= nil, "green dot for online")
-    assertTrue(cRows[1].formattedText:find("|cffffd700★|r", 1, true) ~= nil, "gold star for spotlight")
+    assertTrue(cRows[1].formattedText:find("[Online]", 1, true) ~= nil, "green [Online] tag for online")
+    assertTrue(cRows[1].formattedText:find("UI-RaidTargetingIcon_1", 1, true) ~= nil, "WoW gold star texture for spotlight")
     assertEqual(cRows[2].name, "tradesmith-forevernormal", "trade crafter second")
     assertEqual(cRows[2].status, "trade", "trade status")
     assertEqual(cRows[2].canWhisper, true, "trade crafter whisper enabled")
     assertEqual(cRows[3].name, "oldsmith-forevernormal", "offline crafter third")
     assertEqual(cRows[3].isOffline, true, "Oldsmith offline")
     assertEqual(cRows[3].canWhisper, false, "offline crafter whisper disabled")
-    assertTrue(cRows[3].formattedText:find("|cff777777", 1, true) ~= nil, "offline crafter grayed out")
+    assertTrue(cRows[3].formattedText:find("|cff64748b", 1, true) ~= nil, "offline crafter grayed out")
     assertTrue(cRows[3].formattedText:find("Offline", 1, true) ~= nil, "offline label present")
 
     -- Toggle Online Only ON -> hides offline crafter
@@ -1041,7 +1080,7 @@ runTest("8. Wireframe 3-Column UI: Unified Search (Recipe/Material/Player), 7-Pr
     assertTrue(adminFrame.mainSpotlightCards[1].playerText:GetText():find("Forgeking", 1, true) ~= nil, "Main #1 shows Forgeking")
     assertTrue(adminFrame.mainSpotlightCards[2].playerText:GetText():find("Kael", 1, true) ~= nil, "Main #2 shows Kael")
     assertTrue(adminFrame.mainSpotlightCards[3].playerText:GetText():find("Oldsmith", 1, true) ~= nil, "Main #3 shows Oldsmith")
-    assertTrue(adminFrame.mainSpotlightCards[3].playerText:GetText():find("|cff777777●|r", 1, true) ~= nil, "Main #3 shows offline dot for Oldsmith")
+    assertTrue(adminFrame.mainSpotlightCards[3].playerText:GetText():find("[Offline]", 1, true) ~= nil, "Main #3 shows offline indicator for Oldsmith")
 
     -- Clicking Main Spotlight #2 filters search to Kael
     adminFrame.mainSpotlightCards[2]:Click()
@@ -1175,7 +1214,9 @@ runTest("10. Search Scope Dropdown Menu (All, Recipes, Players, Crafting Materia
     assertTrue(frame.searchScopeBtn ~= nil, "searchScopeBtn exists")
     assertTrue(frame.searchScopeMenu ~= nil, "searchScopeMenu exists")
     assertEqual(frame.searchScopeMenu:IsShown(), false, "dropdown menu hidden initially")
-    assertEqual(frame.searchScopeBtn:GetText(), "All ▾", "default dropdown label is 'All ▾'")
+    assertTrue(frame.searchScopeBtn:GetText():find("^All ") ~= nil, "default dropdown label starts with 'All '")
+    assertTrue(frame.searchScopeBtn:GetText():find("UI-ChatIcon-ScrollDown-Up", 1, true) ~= nil, "dropdown uses WoW scroll-down texture")
+    assertEqual(frame.searchScopeBtn:GetText():find("\226\150\190", 1, true), nil, "dropdown has zero broken Unicode arrow glyph")
     assertEqual(frame.searchBox._points[1][2], frame.searchScopeBtn, "searchBox anchored directly to searchScopeBtn")
     assertEqual(frame.searchScopeOptionButtons["all"]:GetText(), "All", "option 1 text")
     assertEqual(frame.searchScopeOptionButtons["recipes"]:GetText(), "Recipes", "option 2 text")
@@ -1187,7 +1228,7 @@ runTest("10. Search Scope Dropdown Menu (All, Recipes, Players, Crafting Materia
     assertEqual(frame.searchScopeMenu:IsShown(), true, "dropdown menu opens on click")
     frame.searchScopeOptionButtons["materials"]:Click()
     assertEqual(NS.GetSearchScope(), "materials", "scope switched to materials via menu click")
-    assertEqual(frame.searchScopeBtn:GetText(), "Crafting Materials ▾", "dropdown label updated")
+    assertTrue(frame.searchScopeBtn:GetText():find("^Crafting Materials ") ~= nil, "dropdown label updated to Crafting Materials")
     assertEqual(frame.searchScopeMenu:IsShown(), false, "dropdown menu closes after selection")
 
     -- Test QueryDirectory(query, opts) signature AND strict filtering across all 4 scopes:
@@ -1221,15 +1262,140 @@ runTest("10. Search Scope Dropdown Menu (All, Recipes, Players, Crafting Materia
     frame.searchBox:SetText("Kael")
     assertEqual(#frame.lastQueryResult.recipes, 0, "UI search for Kael returns 0 while scope is materials")
     NS.SetSearchScope("players")
-    assertEqual(frame.searchScopeBtn:GetText(), "Players ▾", "button updated to Players ▾")
+    assertTrue(frame.searchScopeBtn:GetText():find("^Players ") ~= nil, "button updated to Players")
     assertEqual(#frame.lastQueryResult.recipes, 1, "UI search for Kael immediately returns 1 after switching to players")
     NS.SetSearchScope("all")
+end)
+
+runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unicode, UISpecialFrames, /pd & Minimap Button", function()
+    resetAddonState()
+
+    -- 1. Verify /pd short slash alias
+    assertEqual(_G.SLASH_PROFDIR1, "/profdir", "primary slash /profdir")
+    assertEqual(_G.SLASH_PROFDIR2, "/pd", "short slash alias /pd")
+
+    -- 2. Verify modern styling helpers & headless fallback without SetBackdrop
+    assertTrue(type(NS.ApplyBackdrop) == "function", "NS.ApplyBackdrop exposed")
+    assertTrue(type(NS.CreateFlatButton) == "function", "NS.CreateFlatButton exposed")
+    assertTrue(type(NS.CreateModernInput) == "function", "NS.CreateModernInput exposed")
+    assertTrue(type(NS.CreateElevatedCard) == "function", "NS.CreateElevatedCard exposed")
+
+    local noBackdropFrame = createMockWidget("Frame", nil, _G.UIParent, nil)
+    noBackdropFrame.SetBackdrop = nil
+    noBackdropFrame.SetBackdropColor = nil
+    noBackdropFrame.SetBackdropBorderColor = nil
+    NS.ApplyBackdrop(noBackdropFrame, { 0.04, 0.05, 0.09, 0.96 }, { 0.18, 0.23, 0.34, 1 })
+    assertTrue(noBackdropFrame._fallbackBg ~= nil, "ApplyBackdrop creates ColorTexture fallback when SetBackdrop absent")
+
+    local testInput = NS.CreateModernInput(_G.UIParent, 200, 24, "Search...")
+    assertEqual(testInput.placeholder:IsShown(), true, "placeholder shown when empty")
+    testInput:SetFocus()
+    assertEqual(testInput._borderColor[1], NS.Theme.goldFocusBorder[1], "input highlights gold border on focus")
+    testInput:SetText("Arcanite")
+    assertEqual(testInput.placeholder:IsShown(), false, "placeholder hides when non-empty")
+    testInput:ClearFocus()
+    assertEqual(testInput._borderColor[1], NS.Theme.insetBorder[1], "input resets border on focus lost")
+
+    -- 3. Build UI as Admin and walk full widget tree to verify ZERO legacy templates
+    _G.UISpecialFrames = {}
+    local f = NS.BuildUI(true)
+    f:Show()
+
+    assertEqual(f._template, "BackdropTemplate", "Main frame uses BackdropTemplate")
+    assertEqual(f._backdrop.bgFile, "Interface\\Buttons\\WHITE8X8", "Main frame uses WHITE8X8 backdrop")
+    assertEqual(f._backdrop.edgeSize, 1, "Main frame uses 1px border")
+    assertTrue(f.topGoldBar ~= nil, "2px top gold accent bar created")
+    assertTrue(f.closeBtn ~= nil, "Custom flat close button created")
+    assertTrue(f.searchClearBtn ~= nil, "Quick search clear button created")
+    assertEqual(f.searchScopeMenu._strata, "DIALOG", "Scope menu uses DIALOG strata")
+    assertEqual(f.searchScopeMenu._level, 50, "Scope menu uses level 50")
+
+    local forbiddenTemplates = {
+        BasicFrameTemplateWithInset = true,
+        UIPanelButtonTemplate = true,
+        InputBoxTemplate = true,
+    }
+    local function verifyNoLegacyTemplates(node)
+        if type(node) ~= "table" then return end
+        if node._template and forbiddenTemplates[node._template] then
+            error("Found forbidden legacy template: " .. tostring(node._template))
+        end
+        if type(node._children) == "table" then
+            for i = 1, #node._children do
+                verifyNoLegacyTemplates(node._children[i])
+            end
+        end
+    end
+    verifyNoLegacyTemplates(f)
+
+    -- 4. Verify UISpecialFrames Escape-to-close registration (deduplicated across rebuilds)
+    NS.BuildUI(true)
+    local specialCount = 0
+    for i = 1, #_G.UISpecialFrames do
+        if _G.UISpecialFrames[i] == "ProfDirFrame" then
+            specialCount = specialCount + 1
+        end
+    end
+    assertEqual(specialCount, 1, "ProfDirFrame registered exactly once in UISpecialFrames")
+
+    -- 5. Verify real cropped WoW profession icons on sidebar buttons
+    assertEqual(NS.MainFrame.professionsHeaderBtn._iconTexture, "Interface\\Icons\\INV_Misc_Book_09", "All Professions book icon")
+    for i = 1, #NS.PROFESSIONS do
+        local p = NS.PROFESSIONS[i]
+        local b = NS.MainFrame.professionButtons[p]
+        assertEqual(b._iconTexture, NS.PROFESSION_ICONS[p], p .. " sidebar icon set")
+        assertTrue(b.icon ~= nil and b.icon._texCoord ~= nil and b.icon._texCoord[1] == 0.08, p .. " icon cropped 0.08..0.92")
+        assertTrue(b.accentBar ~= nil, p .. " sidebar button has gold accent bar")
+    end
+
+    -- 6. Verify ZERO broken Unicode glyphs in UI.lua & Config.lua source
+    local brokenGlyphs = { "\226\150\190", "\226\152\133", "\226\151\143", "\226\128\162", "\226\128\148", "\226\150\184", "\226\134\144" }
+    local function verifyNoBrokenGlyphs(path)
+        local fh = assert(io.open(path, "r"))
+        local src = fh:read("*a")
+        fh:close()
+        for idx = 1, #brokenGlyphs do
+            assertEqual(src:find(brokenGlyphs[idx], 1, true), nil, path .. " must not contain broken Unicode glyph #" .. idx)
+        end
+    end
+    verifyNoBrokenGlyphs(baseDir .. "/UI.lua")
+    verifyNoBrokenGlyphs(baseDir .. "/Config.lua")
+
+    -- 7. Verify Draggable Minimap Button creation, clicks, tooltip & angle persistence
+    local mmBtn = NS.BuildMinimapButton(true)
+    assertTrue(mmBtn ~= nil, "ProfDirMinimapButton created when Minimap exists")
+    assertEqual(mmBtn._name, "ProfDirMinimapButton", "Minimap button name")
+    assertEqual(mmBtn.icon._texture[1], "Interface\\Icons\\INV_Misc_Book_09", "Minimap button uses book icon")
+    assertEqual(mmBtn.border._texture[1], "Interface\\Minimap\\MiniMap-TrackingBorder", "Minimap button uses MiniMap-TrackingBorder")
+
+    -- Left-click toggles UI
+    NS.MainFrame:Hide()
+    mmBtn:Click("LeftButton")
+    assertEqual(NS.MainFrame:IsShown(), true, "Minimap Left-Click opens ProfDirFrame")
+    mmBtn:Click("LeftButton")
+    assertEqual(NS.MainFrame:IsShown(), false, "Minimap Left-Click hides ProfDirFrame")
+
+    -- Right-click triggers manual sync
+    resetMockEvents()
+    NS.ClearSendQueue()
+    mmBtn:Click("RightButton")
+    assertTrue(NS.GetSendQueueLength() > 0, "Minimap Right-Click triggers manual sync")
+
+    -- Angle positioning & safe guard when Minimap is nil
+    ProfDirDB.settings.minimapAngle = 135
+    NS.BuildMinimapButton(true)
+    assertEqual(NS.MinimapButton._angle, 135, "Minimap button loads persisted minimapAngle")
+
+    local savedMinimap = _G.Minimap
+    _G.Minimap = nil
+    assertEqual(NS.BuildMinimapButton(true), nil, "BuildMinimapButton safely returns nil without Minimap")
+    _G.Minimap = savedMinimap
 end)
 
 -- ============================================================================
 -- Summary
 -- ============================================================================
-print(string.format("\nProfDir v0.3.0 Test Summary: %d passed, %d failed", passed, failed))
+print(string.format("\nProfDir v0.3.1 Test Summary: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
 end
