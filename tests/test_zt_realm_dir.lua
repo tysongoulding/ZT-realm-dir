@@ -4825,18 +4825,19 @@ runTest("24. v1.1.0: Character Search 5-Tier Stacked Progress Bar, Inverse #/# L
     assertTrue(t1:GetText():find("Blacksmithing", 1, true) ~= nil and t1:GetText():find("%", 1, true) ~= nil, "tab 1 shows Blacksmithing %")
     assertTrue(t2:GetText():find("Engineering", 1, true) ~= nil and t2:GetText():find("%", 1, true) ~= nil, "tab 2 shows Engineering %")
 
-    -- Verify all 5 stacked segments with inverse-color #/# labels
+    -- Verify all 5 stacked segments with inverse-color "#/# - #%" labels
     local totalSegW = 0
     for i = 1, 5 do
         local seg = f.charProgressCard.barSegments[i]
         assertEqual(seg:IsShown(), true, "tier segment " .. i .. " shown")
-        assertTrue(seg.shadowLabel:GetText():find("/", 1, true) ~= nil, "segment " .. i .. " shadowLabel contains #/#")
+        assertTrue(seg.shadowLabel:GetText():find("%d+/%d+ %- %d+%%") ~= nil, "segment " .. i .. " shadowLabel contains #/# - #%")
         assertTrue(seg.solidLabel:GetText():find("|cff05070d", 1, true) ~= nil, "segment " .. i .. " solidLabel uses inverse dark text")
+        assertTrue(seg.solidLabel:GetText():find("%d+/%d+ %- %d+%%") ~= nil, "segment " .. i .. " solidLabel contains #/# - #%")
         totalSegW = totalSegW + seg:GetWidth()
     end
     assertTrue(totalSegW <= 452, "all 5 stacked segments fit within 452px barTrack")
     assertEqual(f.charProgressCard.barSegments[5].fillClip:IsShown(), false, "Legendary 0/1 hides solid fillClip")
-    assertEqual(f.charProgressCard.barSegments[5]._labelText, "0/1", "Legendary label is 0/1")
+    assertEqual(f.charProgressCard.barSegments[5]._labelText, "0/1 - 0%", "Legendary label is 0/1 - 0%")
 
     -- Hovering a segment displays profession + rarity learned/missing breakdown in tooltip
     _G.GameTooltip.lines = {}

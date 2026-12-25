@@ -1078,7 +1078,7 @@ function NS.RefreshCharacterProgressCard(query, scope, res)
         end
     end
 
-    -- Render 5-tier proportional stacked bar with inverse-color #/# inside solid vs shadow
+    -- Render 5-tier proportional stacked bar with inverse-color "#/# - #%" inside solid vs shadow
     local barTrackW = 448
     local segGap = 3
     local activeTiers = {}
@@ -1086,14 +1086,16 @@ function NS.RefreshCharacterProgressCard(query, scope, res)
         if activeProf.tiers[i].total > 0 then activeTiers[#activeTiers + 1] = activeProf.tiers[i] end
     end
     local nSeg = #activeTiers
-    local usableW = math.max(40, barTrackW - math.max(0, nSeg - 1) * segGap)
-    local rawPcts, sumPct = {}, 0
+    local usableW = math.max(60, barTrackW - math.max(0, nSeg - 1) * segGap)
+    local labels, minWs, sumMinW = {}, {}, 0
     for i = 1, nSeg do
-        local p = (activeProf.total > 0) and ((activeTiers[i].total / activeProf.total) * 100) or (100 / math.max(1, nSeg))
-        if p < 10.5 then p = 10.5 end
-        rawPcts[i] = p
-        sumPct = sumPct + p
+        local td = activeTiers[i]
+        local pctInt = td.total > 0 and math.floor(((td.learned / td.total) * 100) + 0.5) or 0
+        labels[i] = string.format("%d/%d - %d%%", td.learned, td.total, pctInt)
+        minWs[i] = math.max(50, math.floor(#labels[i] * 5.4 + 8))
+        sumMinW = sumMinW + minWs[i]
     end
+    local extraW = math.max(0, usableW - sumMinW)
 
     local xCursor, assignedW = 2, 0
     for i = 1, #card.barSegments do
@@ -1101,7 +1103,15 @@ function NS.RefreshCharacterProgressCard(query, scope, res)
         if i <= nSeg then
             local td = activeTiers[i]
             local style = CHAR_PROGRESS_TIERS[td.quality] or CHAR_PROGRESS_TIERS[1]
-            local segW = (i == nSeg) and math.max(34, usableW - assignedW) or math.max(34, math.floor((usableW * (rawPcts[i] / sumPct)) + 0.5))
+            local share = (activeProf.total > 0) and (td.total / activeProf.total) or (1 / math.max(1, nSeg))
+            local segW
+            if i == nSeg then
+                segW = math.max(46, usableW - assignedW)
+            elseif sumMinW > usableW then
+                segW = math.max(46, math.floor((usableW * (minWs[i] / sumMinW)) + 0.5))
+            else
+                segW = minWs[i] + math.floor((extraW * share) + 0.5)
+            end
             assignedW = assignedW + segW
 
             seg._tierData = td
@@ -1113,7 +1123,7 @@ function NS.RefreshCharacterProgressCard(query, scope, res)
 
             local fillRatio = td.total > 0 and (td.learned / td.total) or 0
             local fillW = math.max(0, math.min(segW, math.floor((segW * fillRatio) + 0.5)))
-            local labelStr = string.format("%d/%d", td.learned, td.total)
+            local labelStr = labels[i]
 
             seg.shadowLabel:SetText("|cff" .. style.hex .. labelStr .. "|r")
             seg.solidLabel:SetText("|cff05070d" .. labelStr .. "|r")
@@ -1296,7 +1306,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.1.0")
+    local cur = tostring(NS.VERSION or "1.1.1")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end
