@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: ProfDir
 ## Notes: Modern 3-column professions directory with full WoW: Forever recipe catalog, 8-shard admin isolation, reagent search, recipe linking, and signed snapshots.
-## Version: 0.4.1
+## Version: 0.4.2
 ## SavedVariables: ProfDirDB, ProfDirSnapshot
 ## SavedVariablesPerCharacter: ProfDirCharDB
 

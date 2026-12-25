@@ -1,4 +1,4 @@
--- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.4.1 (WoW: Forever Interface 16001)
+-- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.4.2 (WoW: Forever Interface 16001)
 
 local passed = 0
 local failed = 0
@@ -53,6 +53,7 @@ local mockState = {
     joinTempCalls = {},
     joinByNameCalls = {},
     tickers = {},
+    afterTimers = {},
     chatMessages = {},
     openedChats = {},
     insertedLinks = {},
@@ -63,12 +64,27 @@ local mockState = {
     guildMembers = {},
     inCombat = false,
     skillLines = {},
+    expandCalls = 0,
+    collapseCalls = 0,
     professionsSlots = nil,
     professionInfos = {},
     spellTabs = {},
     spellBook = {},
     spellInfo = {},
     playerSpells = {},
+    modernSpellLines = {},
+    modernSpellBook = {},
+    modernSpellInfo = {},
+    modernSpellKnown = {},
+    modernItemNames = {},
+    modernTradeSkill = {
+        ready = false,
+        baseProfession = nil,
+        childProfession = nil,
+        recipeIDs = {},
+        recipes = {},
+        schematics = {},
+    },
 }
 
 local function resetMockEvents()
@@ -129,9 +145,11 @@ local function createMockWidget(widgetType, name, parent, template)
     function w:SetTextInsets(...) self._textInsets = { ... } end
     function w:SetJustifyH(j) self._justifyH = j end
     function w:SetWordWrap(v) self._wordWrap = v end
+    function w:SetMaxLines(n) self._maxLines = n end
     function w:SetShadowOffset(x, y) self._shadowOffset = { x, y } end
     function w:SetFrameStrata(s) self._strata = s end
     function w:SetFrameLevel(l) self._level = l end
+    function w:GetFrameLevel() return self._level or 1 end
     function w:SetScrollChild(child) self._scrollChild = child end
     function w:SetBackdrop(b) self._backdrop = b end
     function w:SetBackdropColor(r, g, b, a) self._backdropColor = { r, g, b, a } end
@@ -139,7 +157,27 @@ local function createMockWidget(widgetType, name, parent, template)
     function w:SetHighlightTexture(t) self._highlightTexture = t end
     function w:SetTexture(...) self._texture = { ... } end
     function w:SetColorTexture(r, g, b, a) self._colorTexture = { r, g, b, a } end
+    function w:SetVertexColor(r, g, b, a) self._vertexColor = { r, g, b, a } end
     function w:SetTexCoord(...) self._texCoord = { ... } end
+    function w:SetOrientation(o) self._orientation = o end
+    function w:SetValueStep(s) self._valueStep = s end
+    function w:SetObeyStepOnDrag(v) self._obeyStep = v end
+    function w:SetMinMaxValues(mn, mx) self._minVal = mn; self._maxVal = mx end
+    function w:GetMinMaxValues() return self._minVal or 0, self._maxVal or 0 end
+    function w:SetValue(v)
+        self._value = v
+        if self._scripts["OnValueChanged"] then
+            self._scripts["OnValueChanged"](self, v)
+        end
+    end
+    function w:GetValue() return self._value or 0 end
+    function w:SetThumbTexture(texPath)
+        local tex = createMockWidget("Texture", nil, self, nil)
+        tex:SetTexture(texPath)
+        self._thumbTexture = tex
+        return tex
+    end
+    function w:GetThumbTexture() return self._thumbTexture end
     function w:GetCenter() return 500, 500 end
     function w:GetEffectiveScale() return 1 end
     function w:Enable() self._enabled = true end
@@ -300,6 +338,11 @@ _G.C_Timer = {
         mockState.tickers[#mockState.tickers + 1] = t
         return t
     end,
+    After = function(delay, callback)
+        local t = { delay = delay, callback = callback, fired = false }
+        mockState.afterTimers[#mockState.afterTimers + 1] = t
+        return t
+    end,
 }
 
 -- TradeSkill API mocks (including links + reagents)
@@ -372,6 +415,89 @@ _G.GetSkillLineInfo = function(i)
     if not row then return nil end
     return row.name, row.isHeader, row.isExpanded, row.rank, row.numTempPoints, row.modifier, row.maxRank
 end
+_G.ExpandSkillHeader = function(i)
+    local row = mockState.skillLines[i]
+    if not row or not row.isHeader or row.isExpanded then
+        return
+    end
+    mockState.expandCalls = mockState.expandCalls + 1
+    row.isExpanded = true
+    if type(row._hiddenChildren) == "table" and #row._hiddenChildren > 0 then
+        for c = #row._hiddenChildren, 1, -1 do
+            table.insert(mockState.skillLines, i + 1, row._hiddenChildren[c])
+        end
+    end
+end
+_G.CollapseSkillHeader = function(i)
+    local row = mockState.skillLines[i]
+    if not row or not row.isHeader or not row.isExpanded then
+        return
+    end
+    mockState.collapseCalls = mockState.collapseCalls + 1
+    row.isExpanded = false
+    if type(row._hiddenChildren) == "table" and #row._hiddenChildren > 0 then
+        local count = #row._hiddenChildren
+        for _ = 1, count do
+            if mockState.skillLines[i + 1] and not mockState.skillLines[i + 1].isHeader then
+                table.remove(mockState.skillLines, i + 1)
+            end
+        end
+    end
+end
+_G.Enum = {
+    SpellBookSpellBank = {
+        Player = 0,
+    },
+}
+_G.C_SpellBook = {
+    GetNumSpellBookSkillLines = function()
+        return #mockState.modernSpellLines
+    end,
+    GetSpellBookSkillLineInfo = function(lineIdx)
+        return mockState.modernSpellLines[lineIdx]
+    end,
+    GetSpellBookItemName = function(slot, bank)
+        if bank ~= nil and bank ~= 0 then return nil end
+        return mockState.modernSpellBook[slot]
+    end,
+    IsSpellKnown = function(spellID)
+        return mockState.modernSpellKnown[spellID] == true
+    end,
+}
+_G.C_Spell = {
+    GetSpellInfo = function(query)
+        return mockState.modernSpellInfo[query]
+    end,
+}
+_G.C_Item = {
+    GetItemNameByID = function(itemID)
+        return mockState.modernItemNames[itemID]
+    end,
+}
+_G.C_TradeSkillUI = {
+    IsTradeSkillReady = function()
+        return mockState.modernTradeSkill.ready == true
+    end,
+    GetBaseProfessionInfo = function()
+        return mockState.modernTradeSkill.baseProfession
+    end,
+    GetChildProfessionInfo = function()
+        return mockState.modernTradeSkill.childProfession
+    end,
+    GetAllRecipeIDs = function()
+        return mockState.modernTradeSkill.recipeIDs
+    end,
+    GetRecipeInfo = function(recipeID)
+        return mockState.modernTradeSkill.recipes[recipeID]
+    end,
+    GetRecipeLink = function(recipeID)
+        local r = mockState.modernTradeSkill.recipes[recipeID]
+        return r and r.hyperlink or nil
+    end,
+    GetRecipeSchematic = function(recipeID, isRecraft)
+        return mockState.modernTradeSkill.schematics[recipeID]
+    end,
+}
 _G.GetProfessions = function()
     if type(mockState.professionsSlots) ~= "table" then
         return nil, nil, nil, nil, nil, nil
@@ -456,12 +582,28 @@ local function resetAddonState()
     mockState.guildMembers = {}
     mockState.inCombat = false
     mockState.skillLines = {}
+    mockState.expandCalls = 0
+    mockState.collapseCalls = 0
     mockState.professionsSlots = nil
     mockState.professionInfos = {}
     mockState.spellTabs = {}
     mockState.spellBook = {}
     mockState.spellInfo = {}
     mockState.playerSpells = {}
+    mockState.modernSpellLines = {}
+    mockState.modernSpellBook = {}
+    mockState.modernSpellInfo = {}
+    mockState.modernSpellKnown = {}
+    mockState.modernItemNames = {}
+    mockState.afterTimers = {}
+    mockState.modernTradeSkill = {
+        ready = false,
+        baseProfession = nil,
+        childProfession = nil,
+        recipeIDs = {},
+        recipes = {},
+        schematics = {},
+    }
     resetMockEvents()
     NS.EnsureDB()
 end
@@ -471,7 +613,7 @@ end
 -- ============================================================================
 
 runTest("1. Config constants, 7 exact professions, shard helpers & FNV-1a 32-bit vectors", function()
-    assertEqual(NS.VERSION, "0.4.1", "VERSION")
+    assertEqual(NS.VERSION, "0.4.2", "VERSION")
     assertEqual(NS.PREFIX, "PROFDIR", "PREFIX")
     assertEqual(NS.MAX_PACKET_LEN, 200, "MAX_PACKET_LEN")
     assertEqual(#NS.PROFESSIONS, 7, "7 professions")
@@ -1160,7 +1302,7 @@ runTest("8. Wireframe 3-Column UI: Unified Search (Recipe/Material/Player), 7-Pr
     -- Right-column Sync button triggers manual sync
     resetMockEvents()
     adminFrame.syncBtn:Click()
-    assertTrue(adminFrame.syncStatusText:GetText():find("normal:horde", 1, true) ~= nil, "Sync status updated")
+    assertTrue(adminFrame.syncStatusText:GetText():find("Synced", 1, true) ~= nil, "Sync status updated")
     assertTrue(NS.GetSendQueueLength() > 0, "Sync queued HB/REQ")
 
     -- Non-admin UI build MUST NOT create admin button or admin panel
@@ -1441,6 +1583,7 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
     verifyPureAscii(baseDir .. "/UI.lua")
     verifyPureAscii(baseDir .. "/Config.lua")
     verifyPureAscii(baseDir .. "/RecipesCatalog.lua")
+    verifyPureAscii(baseDir .. "/Sync.lua")
 
     -- 7. Verify Draggable Minimap Button creation, clicks, tooltip & angle persistence
     local mmBtn = NS.BuildMinimapButton(true)
@@ -1741,7 +1884,7 @@ runTest("13. Top-Header 'My Profs' Secure Quick-Launch Pills, Non-Gathering Filt
     for i = 1, 7 do
         local btn = f.myProfButtons[i]
         assertTrue(btn._template:find("SecureActionButtonTemplate", 1, true) ~= nil, "pill " .. i .. " uses SecureActionButtonTemplate")
-        assertTrue(btn._clicks ~= nil and btn._clicks[1] == "LeftButtonUp", "pill " .. i .. " registers LeftButtonUp")
+        assertTrue(btn._clicks ~= nil and btn._clicks[1] == "AnyUp", "pill " .. i .. " registers AnyUp")
         if i <= 3 then
             assertEqual(btn:IsShown(), true, "pill " .. i .. " visible")
             assertEqual(btn:GetAttribute("type"), "spell", "pill " .. i .. " type='spell'")
@@ -1839,10 +1982,270 @@ runTest("13. Top-Header 'My Profs' Secure Quick-Launch Pills, Non-Gathering Filt
     assertTrue(totalW + (3 * 6) <= 504, "4 long pills fit within header width budget without overlapping X close button (totalW=" .. tostring(totalW) .. ")")
 end)
 
+runTest("14. v0.4.2 Fixes: Non-Overlapping Rows, Sleek Yellow Auto-Hiding Scrollbars, ExpandSkillHeader/C_SpellBook & C_TradeSkillUI", function()
+    resetAddonState()
+    local shard = NS.GetActiveShard()
+
+    -- 1. Verify RECIPE_VISIBLE_ROWS == 5 & strict non-overlapping row anchors + single-line truncation
+    assertEqual(NS.RECIPE_VISIBLE_ROWS, 5, "RECIPE_VISIBLE_ROWS == 5")
+    assertTrue(type(NS.CreateSleekScrollbar) == "function", "NS.CreateSleekScrollbar exposed")
+
+    local f = NS.BuildUI(true)
+    f:Show()
+
+    -- Verify NO Up/Down buttons exist anywhere on the frame
+    assertEqual(f.recipePrevBtn, nil, "recipePrevBtn removed")
+    assertEqual(f.recipeNextBtn, nil, "recipeNextBtn removed")
+    assertEqual(f.recipeUpBtn, nil, "recipeUpBtn absent")
+    assertEqual(f.recipeDownBtn, nil, "recipeDownBtn absent")
+    assertEqual(f.crafterPrevBtn, nil, "crafterPrevBtn removed")
+    assertEqual(f.crafterNextBtn, nil, "crafterNextBtn removed")
+    assertEqual(f.crafterUpBtn, nil, "crafterUpBtn absent")
+    assertEqual(f.crafterDownBtn, nil, "crafterDownBtn absent")
+
+    -- Verify recipe row layout: 36px height, 38px vertical pitch, matching TOP/BOTTOM anchors, wordWrap=false, maxLines=1
+    f.professionButtons["Blacksmithing"]:Click()
+    assertEqual(#f.recipeRows, 5, "5 pooled recipe rows created")
+    local r1 = f.recipeRows[1]
+    local r2 = f.recipeRows[2]
+    assertEqual(r1:GetHeight(), 36, "recipe row height 36px")
+    assertEqual(r1._points[1][5], 0, "row 1 y offset 0")
+    assertEqual(r2._points[1][5], -38, "row 2 y offset -38 (38px pitch)")
+    assertEqual(f.recipeScroll:GetHeight(), 192, "recipeScroll height 192px")
+
+    -- titleText: TOPLEFT (10, -4) and TOPRIGHT (-66, -4), height 14, wordWrap=false, maxLines=1
+    assertEqual(r1.titleText._points[1][1], "TOPLEFT", "titleText anchor 1 TOPLEFT")
+    assertEqual(r1.titleText._points[2][1], "TOPRIGHT", "titleText anchor 2 TOPRIGHT (matches TOP edge)")
+    assertEqual(r1.titleText:GetHeight(), 14, "titleText height 14")
+    assertEqual(r1.titleText._wordWrap, false, "titleText SetWordWrap(false)")
+    assertEqual(r1.titleText._maxLines, 1, "titleText SetMaxLines(1)")
+
+    -- countText: TOPRIGHT (-8, -4), size 54x14, wordWrap=false, maxLines=1
+    assertEqual(r1.countText._points[1][1], "TOPRIGHT", "countText anchor TOPRIGHT")
+    assertEqual(r1.countText:GetWidth(), 54, "countText width 54")
+    assertEqual(r1.countText:GetHeight(), 14, "countText height 14")
+    assertEqual(r1.countText._wordWrap, false, "countText SetWordWrap(false)")
+    assertEqual(r1.countText._maxLines, 1, "countText SetMaxLines(1)")
+
+    -- subText: BOTTOMLEFT (10, 4) and BOTTOMRIGHT (-10, 4), height 13, wordWrap=false, maxLines=1
+    assertEqual(r1.subText._points[1][1], "BOTTOMLEFT", "subText anchor 1 BOTTOMLEFT")
+    assertEqual(r1.subText._points[2][1], "BOTTOMRIGHT", "subText anchor 2 BOTTOMRIGHT (matches BOTTOM edge)")
+    assertEqual(r1.subText:GetHeight(), 13, "subText height 13")
+    assertEqual(r1.subText._wordWrap, false, "subText SetWordWrap(false)")
+    assertEqual(r1.subText._maxLines, 1, "subText SetMaxLines(1)")
+
+    -- 2. Verify sleek yellow/gold right-aligned scrollbars & CRITICAL AUTO-HIDE RULE
+    assertTrue(f.recipeScrollbar ~= nil, "f.recipeScrollbar exposed")
+    assertTrue(f.crafterScrollbar ~= nil, "f.crafterScrollbar exposed")
+    assertEqual(f.recipeScrollbar._type, "Slider", "recipeScrollbar is Slider")
+    assertEqual(f.recipeScrollbar._orientation, "VERTICAL", "recipeScrollbar is VERTICAL")
+    assertEqual(f.recipeScrollbar:GetWidth(), 6, "recipeScrollbar width 6px")
+    assertEqual(f.recipeScrollbar._points[1][1], "TOPRIGHT", "recipeScrollbar anchored TOPRIGHT")
+    assertEqual(f.recipeScrollbar._points[2][1], "BOTTOMRIGHT", "recipeScrollbar anchored BOTTOMRIGHT")
+
+    -- Blacksmithing has 487 > 5 recipes -> recipeScrollbar MUST be SHOWN, rows inset to 440px, yellow/gold thumb
+    assertEqual(f.recipeScrollbar:IsShown(), true, "recipeScrollbar SHOWN when 487 > 5")
+    assertEqual(r1:GetWidth(), 440, "recipe row inset to 440px when scrollbar visible")
+    local thumbCol = f.recipeScrollbar._thumbColor or (f.recipeScrollbar.thumb and f.recipeScrollbar.thumb._vertexColor)
+    assertTrue(thumbCol ~= nil, "thumb color set")
+    assertTrue(thumbCol[1] > 0.85 and thumbCol[2] > 0.70 and thumbCol[3] < 0.35, "scrollbar thumb is warm yellow/gold")
+    assertTrue(f.recipeScrollbar.thumb:GetHeight() >= 22, "thumb height clamped >= 22px")
+
+    -- Hover brightens yellow/gold thumb
+    f.recipeScrollbar:GetScript("OnEnter")(f.recipeScrollbar)
+    assertTrue(f.recipeScrollbar._thumbColor[1] >= 0.99 and f.recipeScrollbar._thumbColor[2] >= 0.85, "thumb brightens on hover")
+    f.recipeScrollbar:GetScript("OnLeave")(f.recipeScrollbar)
+
+    -- Dragging recipeScrollbar via SetValue / OnValueChanged updates recipeScrollOffset cleanly
+    f.recipeScrollbar:SetValue(15)
+    assertEqual(NS.GetRecipeScrollState().offset, 15, "recipeScrollbar OnValueChanged updated offset to 15")
+    NS.ScrollRecipes(-15)
+    assertEqual(f.recipeScrollbar:GetValue(), 0, "NS.ScrollRecipes synced slider value back to 0")
+
+    -- Filter down to <= 5 recipes ("Lionheart Helm") -> recipeScrollbar MUST HIDE and row expands to 452px!
+    f.searchBox:SetText("Lionheart Helm")
+    assertEqual(#f.lastQueryResult.recipes, 1, "1 recipe matched for Lionheart Helm")
+    assertEqual(f.recipeScrollbar:IsShown(), false, "recipeScrollbar HIDDEN when total (1) <= visible (5)")
+    assertEqual(f.recipeRows[1]:GetWidth(), 452, "recipe row expands to full 452px when scrollbar hidden")
+
+    -- Crafter scrollbar auto-hide: <= 5 crafters -> HIDDEN + 452px rows; > 5 crafters -> SHOWN + 440px rows + slider scroll
+    for c = 1, 3 do
+        shard.crafters["smith" .. c .. "-forevernormal"] = {
+            source = "addon",
+            profession = "Blacksmithing",
+            zoneID = 1454,
+            x = 0.5,
+            y = 0.5,
+            lastSeen = mockState.now,
+            online = true,
+            recipes = { ["Lionheart Helm"] = true },
+        }
+    end
+    NS.SelectRecipe("Lionheart Helm")
+    assertEqual(#f.lastCrafterRows, 3, "3 crafters for Lionheart Helm")
+    assertEqual(f.crafterScrollbar:IsShown(), false, "crafterScrollbar HIDDEN when 3 <= 5")
+    assertEqual(f.crafterRows[1]:GetWidth(), 452, "crafter row 452px when scrollbar hidden")
+    assertEqual(f.crafterRows[1].infoText._wordWrap, false, "crafter infoText SetWordWrap(false)")
+    assertEqual(f.crafterRows[1].infoText._maxLines, 1, "crafter infoText SetMaxLines(1)")
+
+    -- Add 5 more crafters (total 8 > 5) -> crafterScrollbar MUST SHOW + rows inset to 440px
+    for c = 4, 8 do
+        shard.crafters["smith" .. c .. "-forevernormal"] = {
+            source = "addon",
+            profession = "Blacksmithing",
+            zoneID = 1454,
+            x = 0.5,
+            y = 0.5,
+            lastSeen = mockState.now,
+            online = true,
+            recipes = { ["Lionheart Helm"] = true },
+        }
+    end
+    NS.SelectRecipe("Lionheart Helm")
+    assertEqual(#f.lastCrafterRows, 8, "8 crafters for Lionheart Helm")
+    assertEqual(f.crafterScrollbar:IsShown(), true, "crafterScrollbar SHOWN when 8 > 5")
+    assertEqual(f.crafterRows[1]:GetWidth(), 440, "crafter row inset to 440px when scrollbar visible")
+    local cThumbCol = f.crafterScrollbar._thumbColor
+    assertTrue(cThumbCol[1] > 0.85 and cThumbCol[2] > 0.70 and cThumbCol[3] < 0.35, "crafterScrollbar thumb is yellow/gold")
+    f.crafterScrollbar:SetValue(3)
+    assertEqual(NS.GetCrafterScrollState().offset, 3, "crafterScrollbar OnValueChanged updated offset to 3")
+
+    -- 3. Verify ExpandSkillHeader + CollapseSkillHeader, C_SpellBook, C_Spell.GetSpellInfo & ProfDirCharDB cache in GetPlayerCraftingProfessions()
+    resetAddonState()
+    mockState.skillLines = {
+        {
+            name = "Professions",
+            isHeader = true,
+            isExpanded = false,
+            _hiddenChildren = {
+                { name = "Mining", isHeader = false, rank = 300, maxRank = 300 },
+                { name = "Blacksmithing", isHeader = false, rank = 300, maxRank = 300 },
+            },
+        },
+    }
+    mockState.modernSpellLines = {
+        { name = "General", itemIndexOffset = 0, numSpellBookItems = 3 },
+    }
+    mockState.modernSpellBook = {
+        [1] = "Herbalism",
+        [2] = "Alchemy",
+        [3] = "First Aid",
+    }
+    mockState.modernSpellInfo = {
+        ["Tailoring"] = { name = "Tailoring", spellID = 3908 },
+        ["Engineering"] = { name = "Engineering", spellID = 4036 },
+    }
+    mockState.modernSpellKnown = {
+        [3908] = true,
+        [4036] = false, -- unlearned must NOT appear
+    }
+    ProfDirCharDB.professions["Cooking"] = {
+        recipes = { ["Smoked Desert Dumplings"] = { name = "Smoked Desert Dumplings", profession = "Cooking" } },
+        scannedAt = mockState.now,
+    }
+
+    local detected = NS.GetPlayerCraftingProfessions()
+    assertEqual(mockState.expandCalls, 1, "collapsed skill header expanded once")
+    assertEqual(mockState.collapseCalls, 1, "collapsed skill header restored once afterwards")
+    assertEqual(mockState.skillLines[1].isExpanded, false, "header remains collapsed after restoration")
+    assertEqual(#detected, 4, "detected Alchemy (C_SpellBook), Blacksmithing (ExpandSkillHeader), Tailoring (C_Spell), Cooking (CharDB cache)")
+    assertEqual(detected[1].name, "Alchemy", "detected 1 Alchemy")
+    assertEqual(detected[2].name, "Blacksmithing", "detected 2 Blacksmithing")
+    assertEqual(detected[2].rank, 300, "Blacksmithing rank 300 read from expanded header")
+    assertEqual(detected[3].name, "Tailoring", "detected 3 Tailoring")
+    assertEqual(detected[4].name, "Cooking", "detected 4 Cooking")
+
+    -- Verify pill frame level sits cleanly above headerBar
+    f = NS.BuildUI(true)
+    f:Show()
+    assertTrue(f.myProfButtons[1]:IsShown(), "pill 1 shown")
+    assertTrue(f.myProfButtons[1]:GetWidth() >= 54, "pill 1 has non-zero width")
+    assertTrue(f.myProfButtons[1]:GetFrameLevel() > f.headerBar:GetFrameLevel(), "pill frameLevel > headerBar frameLevel")
+
+    -- 4. Verify C_TradeSkillUI modern profession scanning + TRADE_SKILL_UPDATE / CRAFT_UPDATE / 0.25s retry & TriggerManualSync status
+    resetAddonState()
+    local syncResEmpty = NS.TriggerManualSync()
+    assertEqual(syncResEmpty.cachedRecipeCount, 0, "0 cached recipes initially")
+    assertEqual(syncResEmpty.statusText, "Synced - open a prof to scan", "empty sync status message")
+
+    mockState.modernItemNames = {
+        [12360] = "Arcanite Bar",
+        [12359] = "Thorium Bar",
+    }
+    mockState.modernTradeSkill = {
+        ready = true,
+        baseProfession = { professionName = "Blacksmithing" },
+        recipeIDs = { 16729, 99999 },
+        recipes = {
+            [16729] = {
+                name = "Lionheart Helm",
+                learned = true,
+                hyperlink = "|cffffd000|Henchant:16729|h[Lionheart Helm]|h|r",
+                outputItemID = 12640,
+            },
+            [99999] = {
+                name = "Unlearned Pattern",
+                learned = false,
+            },
+        },
+        schematics = {
+            [16729] = {
+                outputItemID = 12640,
+                reagentSlotSchematics = {
+                    { quantityRequired = 12, reagents = { { itemID = 12360 } } },
+                    { quantityRequired = 80, reagents = { { itemID = 12359 } } },
+                },
+            },
+        },
+    }
+
+    -- Fire TRADE_SKILL_DATA_SOURCE_CHANGED -> scans via C_TradeSkillUI
+    resetMockEvents()
+    NS.SyncFrame:FireEvent("TRADE_SKILL_DATA_SOURCE_CHANGED")
+    local activeShard = NS.GetActiveShard()
+    assertTrue(activeShard.recipes["Lionheart Helm"] ~= nil, "C_TradeSkillUI scanned learned Lionheart Helm")
+    assertEqual(activeShard.recipes["Unlearned Pattern"], nil, "C_TradeSkillUI skipped unlearned recipe")
+    assertEqual(#activeShard.recipes["Lionheart Helm"].reagents, 2, "C_TradeSkillUI resolved 2 reagents via C_Item.GetItemNameByID")
+    assertEqual(NS.lastScanSummary, "Scanned Blacksmithing: 1 recipes", "lastScanSummary recorded")
+    assertEqual(#mockState.chatMessages, 1, "printed concise chat confirmation once on new scan")
+
+    -- Firing TRADE_SKILL_UPDATE with identical recipes MUST NOT spam chat or duplicate packets
+    resetMockEvents()
+    NS.ClearSendQueue()
+    NS.SyncFrame:FireEvent("TRADE_SKILL_UPDATE")
+    assertEqual(#mockState.chatMessages, 0, "duplicate TRADE_SKILL_UPDATE does not spam chat")
+    assertEqual(NS.GetSendQueueLength(), 0, "duplicate TRADE_SKILL_UPDATE queues 0 packets")
+
+    -- Fire CRAFT_SHOW schedules 0.25s retry, and CRAFT_UPDATE captures async Enchanting craft data
+    mockState.crafts = {}
+    mockState.afterTimers = {}
+    NS.SyncFrame:FireEvent("CRAFT_SHOW")
+    assertEqual(#mockState.afterTimers, 1, "CRAFT_SHOW scheduled 0.25s retry timer")
+    assertEqual(mockState.afterTimers[1].delay, 0.25, "retry delay is 0.25s")
+
+    -- Simulate async payload arriving just before CRAFT_UPDATE / timer callback
+    mockState.craftLine = "Enchanting"
+    mockState.crafts = {
+        {
+            name = "Enchant Weapon - Crusader",
+            subSpell = "",
+            craftType = "optimal",
+            reagents = { { name = "Righteous Orb", count = 2 } },
+        },
+    }
+    NS.SyncFrame:FireEvent("CRAFT_UPDATE")
+    assertTrue(activeShard.recipes["Enchant Weapon - Crusader"] ~= nil, "CRAFT_UPDATE captured Crusader")
+
+    -- TriggerManualSync now reports total cached recipe count (2 recipes)
+    local syncResFull = NS.TriggerManualSync()
+    assertEqual(syncResFull.cachedRecipeCount, 2, "2 total cached recipes across BS + Enchanting")
+    assertEqual(syncResFull.statusText, "Synced (2 recipes)", "statusText shows Synced (2 recipes)")
+end)
+
 -- ============================================================================
 -- Summary
 -- ============================================================================
-print(string.format("\nProfDir v0.4.1 Test Summary: %d passed, %d failed", passed, failed))
+print(string.format("\nProfDir v0.4.2 Test Summary: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
 end

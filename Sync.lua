@@ -43,6 +43,14 @@ local function notifyUpdated()
     end
 end
 
+local function printSyncMsg(text)
+    if type(DEFAULT_CHAT_FRAME) == "table" and type(DEFAULT_CHAT_FRAME.AddMessage) == "function" then
+        DEFAULT_CHAT_FRAME:AddMessage("|cffffd100[ProfDir]|r " .. tostring(text))
+    elseif type(print) == "function" then
+        print("[ProfDir] " .. tostring(text))
+    end
+end
+
 local function sanitizeWireText(str, forbidPattern)
     local cleaned = trim(tostring(str or ""))
     cleaned = cleaned:gsub("[\r\n]", " ")
@@ -327,6 +335,7 @@ function NS.ResetSyncRuntime()
     lastReqSentAt = 0
     requestedHashByPeer = {}
     spotChunkBuffers = {}
+    NS.lastScanSummary = nil
 end
 
 -- Legacy alias that routes through the rate-limited queue
@@ -427,71 +436,223 @@ function NS.GetPlayerCraftingProfessions()
         end
     end
 
+    local function isKnownSpellID(spellID)
+        if not spellID then
+            return true
+        end
+        local checked = false
+        local known = false
+        if type(C_SpellBook) == "table" and type(C_SpellBook.IsSpellKnown) == "function" then
+            local okK, resK = pcall(C_SpellBook.IsSpellKnown, spellID)
+            if okK then
+                checked = true
+                if resK == true then
+                    known = true
+                end
+            end
+        end
+        if type(IsPlayerSpell) == "function" then
+            local okK, resK = pcall(IsPlayerSpell, spellID)
+            if okK then
+                checked = true
+                if resK == true then
+                    known = true
+                end
+            end
+        end
+        if (not checked) and type(IsSpellKnown) == "function" then
+            local okK, resK = pcall(IsSpellKnown, spellID)
+            if okK then
+                checked = true
+                if resK == true then
+                    known = true
+                end
+            end
+        end
+        if checked then
+            return known
+        end
+        return true
+    end
+
     -- 1. GetProfessions() + GetProfessionInfo(idx) (if present)
-    if type(GetProfessions) == "function" and type(GetProfessionInfo) == "function" then
-        local p1, p2, arch, fish, cook, firstAid = GetProfessions()
-        local slots = { p1, p2, arch, fish, cook, firstAid }
-        for s = 1, 6 do
-            local idx = slots[s]
-            if idx then
-                local profName, _, skillRank, skillMaxRank = GetProfessionInfo(idx)
-                recordProfession(profName, skillRank, skillMaxRank)
-            end
-        end
-    end
-
-    -- 2. Classic / WoW: Forever standard GetNumSkillLines() + GetSkillLineInfo(i)
-    if type(GetNumSkillLines) == "function" and type(GetSkillLineInfo) == "function" then
-        local numSkills = tonumber(GetNumSkillLines()) or 0
-        for i = 1, numSkills do
-            local skillName, isHeader, _, skillRank, _, _, skillMaxRank = GetSkillLineInfo(i)
-            local headerFlag = (isHeader == true or isHeader == 1)
-            if skillName and not headerFlag then
-                recordProfession(skillName, skillRank, skillMaxRank)
-            end
-        end
-    end
-
-    -- 3a. Spellbook scan fallback across tabs (handles collapsed skill headers)
-    local bookType = BOOKTYPE_SPELL or "spell"
-    if type(GetNumSpellTabs) == "function" and type(GetSpellTabInfo) == "function" then
-        local getBookName = (type(GetSpellBookItemName) == "function" and GetSpellBookItemName)
-            or (type(GetSpellName) == "function" and GetSpellName)
-            or nil
-        if getBookName then
-            local numTabs = tonumber(GetNumSpellTabs()) or 0
-            for t = 1, numTabs do
-                local _, _, offset, numSlots = GetSpellTabInfo(t)
-                local startIdx = (tonumber(offset) or 0) + 1
-                local count = tonumber(numSlots) or 0
-                for slot = startIdx, startIdx + count - 1 do
-                    local spellName = getBookName(slot, bookType)
-                    if type(spellName) == "string" and spellName ~= "" then
-                        recordProfession(spellName, 0, 0)
+    pcall(function()
+        if type(GetProfessions) == "function" and type(GetProfessionInfo) == "function" then
+            local p1, p2, arch, fish, cook, firstAid = GetProfessions()
+            local slots = { p1, p2, arch, fish, cook, firstAid }
+            for s = 1, 6 do
+                local idx = slots[s]
+                if idx then
+                    local okI, profName, _, skillRank, skillMaxRank = pcall(GetProfessionInfo, idx)
+                    if okI then
+                        recordProfession(profName, skillRank, skillMaxRank)
                     end
                 end
             end
         end
-    end
+    end)
 
-    -- 3b. Direct spell lookup fallback (GetSpellInfo + IsPlayerSpell)
-    if type(GetSpellInfo) == "function" and type(NS.PROFESSIONS) == "table" then
+    -- 2. Classic / WoW: Forever GetNumSkillLines() + GetSkillLineInfo(i)
+    --    Temporarily expand any collapsed skill headers (then restore) so hidden professions are always read.
+    pcall(function()
+        if type(GetNumSkillLines) == "function" and type(GetSkillLineInfo) == "function" then
+            local expandedHeaders = {}
+            local expandedAny = false
+
+            if type(ExpandSkillHeader) == "function" then
+                local initialCount = tonumber(GetNumSkillLines()) or 0
+                for i = initialCount, 1, -1 do
+                    local okL, skillName, isHeader, isExpanded = pcall(GetSkillLineInfo, i)
+                    if okL then
+                        local headerFlag = (isHeader == true or isHeader == 1)
+                        local expandedFlag = (isExpanded == true or isExpanded == 1)
+                        if headerFlag and not expandedFlag then
+                            local okE = pcall(ExpandSkillHeader, i)
+                            if okE and type(skillName) == "string" and skillName ~= "" then
+                                expandedHeaders[skillName] = true
+                                expandedAny = true
+                            end
+                        end
+                    end
+                end
+            end
+
+            local numSkills = tonumber(GetNumSkillLines()) or 0
+            for i = 1, numSkills do
+                local okL, skillName, isHeader, _, skillRank, _, _, skillMaxRank = pcall(GetSkillLineInfo, i)
+                if okL then
+                    local headerFlag = (isHeader == true or isHeader == 1)
+                    if skillName and not headerFlag then
+                        recordProfession(skillName, skillRank, skillMaxRank)
+                    end
+                end
+            end
+
+            if expandedAny and type(CollapseSkillHeader) == "function" then
+                local currentCount = tonumber(GetNumSkillLines()) or 0
+                for i = currentCount, 1, -1 do
+                    local okL, skillName, isHeader, isExpanded = pcall(GetSkillLineInfo, i)
+                    if okL then
+                        local headerFlag = (isHeader == true or isHeader == 1)
+                        local expandedFlag = (isExpanded == true or isExpanded == 1)
+                        if headerFlag and expandedFlag and type(skillName) == "string" and expandedHeaders[skillName] then
+                            pcall(CollapseSkillHeader, i)
+                        end
+                    end
+                end
+            end
+        end
+    end)
+
+    -- 3a. Modern C_SpellBook API (Dragonflight / Classic 1.15+ / WoW: Forever 1.60.1)
+    pcall(function()
+        if type(C_SpellBook) == "table"
+            and type(C_SpellBook.GetNumSpellBookSkillLines) == "function"
+            and type(C_SpellBook.GetSpellBookSkillLineInfo) == "function"
+        then
+            local bank = (type(Enum) == "table"
+                and type(Enum.SpellBookSpellBank) == "table"
+                and Enum.SpellBookSpellBank.Player) or 0
+            local numLines = tonumber(C_SpellBook.GetNumSpellBookSkillLines()) or 0
+            for lineIdx = 1, numLines do
+                local okInfo, info = pcall(C_SpellBook.GetSpellBookSkillLineInfo, lineIdx)
+                if okInfo and type(info) == "table" then
+                    local offset = tonumber(info.itemIndexOffset or info.offset) or 0
+                    local count = tonumber(info.numSpellBookItems or info.numSlots) or 0
+                    for slot = offset + 1, offset + count do
+                        local spellName = nil
+                        if type(C_SpellBook.GetSpellBookItemName) == "function" then
+                            local okN, sName = pcall(C_SpellBook.GetSpellBookItemName, slot, bank)
+                            if okN and type(sName) == "string" and sName ~= "" then
+                                spellName = sName
+                            end
+                        end
+                        if (not spellName) and type(C_SpellBook.GetSpellBookItemInfo) == "function" then
+                            local okS, sInfo = pcall(C_SpellBook.GetSpellBookItemInfo, slot, bank)
+                            if okS and type(sInfo) == "table" and type(sInfo.name) == "string" and sInfo.name ~= "" then
+                                spellName = sInfo.name
+                            end
+                        end
+                        if spellName then
+                            recordProfession(spellName, 0, 0)
+                        end
+                    end
+                end
+            end
+        end
+    end)
+
+    -- 3b. Legacy Spellbook scan fallback across tabs
+    pcall(function()
+        local bookType = BOOKTYPE_SPELL or "spell"
+        if type(GetNumSpellTabs) == "function" and type(GetSpellTabInfo) == "function" then
+            local getBookName = (type(GetSpellBookItemName) == "function" and GetSpellBookItemName)
+                or (type(GetSpellName) == "function" and GetSpellName)
+                or nil
+            if getBookName then
+                local numTabs = tonumber(GetNumSpellTabs()) or 0
+                for t = 1, numTabs do
+                    local okT, _, _, offset, numSlots = pcall(GetSpellTabInfo, t)
+                    if okT then
+                        local startIdx = (tonumber(offset) or 0) + 1
+                        local count = tonumber(numSlots) or 0
+                        for slot = startIdx, startIdx + count - 1 do
+                            local okN, spellName = pcall(getBookName, slot, bookType)
+                            if okN and type(spellName) == "string" and spellName ~= "" then
+                                recordProfession(spellName, 0, 0)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+
+    -- 3c. Direct spell lookup fallback: modern C_Spell.GetSpellInfo + legacy GetSpellInfo
+    pcall(function()
+        if type(NS.PROFESSIONS) ~= "table" then
+            return
+        end
+        local hasModernSpell = (type(C_Spell) == "table" and type(C_Spell.GetSpellInfo) == "function")
+        local hasLegacySpell = (type(GetSpellInfo) == "function")
+        if not hasModernSpell and not hasLegacySpell then
+            return
+        end
         for i = 1, #NS.PROFESSIONS do
             local profName = NS.PROFESSIONS[i]
             if not byName[profName] then
-                local sName, _, _, _, _, _, sID = GetSpellInfo(profName)
-                if type(sName) == "string" and sName ~= "" then
-                    local known = true
-                    if sID and type(IsPlayerSpell) == "function" then
-                        known = (IsPlayerSpell(sID) == true)
+                local foundName, foundID = nil, nil
+                if hasModernSpell then
+                    local okM, info = pcall(C_Spell.GetSpellInfo, profName)
+                    if okM and type(info) == "table" and type(info.name) == "string" and info.name ~= "" then
+                        foundName = info.name
+                        foundID = info.spellID
                     end
-                    if known then
-                        recordProfession(profName, 0, 0)
+                end
+                if (not foundName) and hasLegacySpell then
+                    local okL, sName, _, _, _, _, _, sID = pcall(GetSpellInfo, profName)
+                    if okL and type(sName) == "string" and sName ~= "" then
+                        foundName = sName
+                        foundID = sID
                     end
+                end
+                if foundName and isKnownSpellID(foundID) then
+                    recordProfession(profName, 0, 0)
                 end
             end
         end
-    end
+    end)
+
+    -- 4. Cached non-gathering professions already scanned in ProfDirCharDB.professions
+    pcall(function()
+        if type(ProfDirCharDB) == "table" and type(ProfDirCharDB.professions) == "table" then
+            for profName, profData in pairs(ProfDirCharDB.professions) do
+                if type(profData) == "table" then
+                    recordProfession(profName, profData.rank or 0, profData.maxRank or 0)
+                end
+            end
+        end
+    end)
 
     -- Deduplicated array sorted in canonical NS.PROFESSIONS order
     local result = {}
@@ -1055,7 +1216,7 @@ function NS.SendSpotlightRequest(force)
 end
 
 -- ============================================================================
--- Reagent-Aware Profession Scanning (TRADE_SKILL_SHOW & CRAFT_SHOW)
+-- Reagent-Aware Profession Scanning (Classic TradeSkill, Craft & C_TradeSkillUI)
 -- ============================================================================
 
 local function commitScannedProfession(profName, scannedRecipes, forceBroadcast)
@@ -1070,11 +1231,18 @@ local function commitScannedProfession(profName, scannedRecipes, forceBroadcast)
     for i = 1, #scannedRecipes do
         local item = scannedRecipes[i]
         local prev = oldCatalog[item.name]
+        local mats = normalizeReagentsList(item.reagents)
+        local cat = getCatalogBackfill(item.name)
+        if #mats == 0 and cat and type(cat.reagents) == "table" and #cat.reagents > 0 then
+            mats = normalizeReagentsList(cat.reagents)
+        end
         profRecipesMap[item.name] = {
             name = item.name,
             profession = normProf,
             link = item.link or (prev and prev.link),
-            reagents = normalizeReagentsList(item.reagents),
+            reagents = mats,
+            spellID = item.spellID or (prev and prev.spellID) or (cat and cat.spellID) or nil,
+            itemID = item.itemID or (prev and prev.itemID) or (cat and cat.itemID) or nil,
             addedAt = (prev and prev.addedAt and prev.addedAt > 0) and prev.addedAt or now,
         }
     end
@@ -1085,7 +1253,7 @@ local function commitScannedProfession(profName, scannedRecipes, forceBroadcast)
     }
     charDB.lastFullScan = now
 
-    local newCatalog, newHash = NS.HydrateLocalCatalogToShard()
+    local _, newHash = NS.HydrateLocalCatalogToShard()
     local me = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey()
     if me then
         local rec = ensureCrafterRecord(me)
@@ -1093,10 +1261,16 @@ local function commitScannedProfession(profName, scannedRecipes, forceBroadcast)
         rec.professions[normProf] = true
     end
 
+    local scanSummary = string.format("Scanned %s: %d recipes", tostring(normProf), #scannedRecipes)
+    NS.lastScanSummary = scanSummary
+
     if not forceBroadcast and newHash == oldHash then
         -- Zero spam on repeated profession window opens!
+        if type(NS.RefreshMyProfessionButtons) == "function" then
+            NS.RefreshMyProfessionButtons()
+        end
         notifyUpdated()
-        return 0
+        return 0, #scannedRecipes, normProf
     end
 
     charDB.catalogRev = (charDB.catalogRev or 0) + 1
@@ -1129,24 +1303,29 @@ local function commitScannedProfession(profName, scannedRecipes, forceBroadcast)
     local mapID, x, y = NS.GetPlayerLocation()
     NS.EnqueuePacket(string.format("HB:%d:%.4f:%.4f:%s:%d", mapID, x, y, newHash, charDB.catalogRev), "BROADCAST", nil, "HB")
 
+    printSyncMsg(scanSummary)
+    if type(NS.RefreshMyProfessionButtons) == "function" then
+        NS.RefreshMyProfessionButtons()
+    end
     notifyUpdated()
-    return queued
+    return queued, #scannedRecipes, normProf
 end
 
 function NS.ScanTradeSkill(forceBroadcast)
     if type(GetNumTradeSkills) ~= "function" or type(GetTradeSkillInfo) ~= "function" then
-        return 0
+        return 0, 0
     end
 
-    local numSkills = GetNumTradeSkills() or 0
+    local okNum, rawNum = pcall(GetNumTradeSkills)
+    local numSkills = (okNum and tonumber(rawNum)) or 0
     if numSkills <= 0 then
-        return 0
+        return 0, 0
     end
 
     local profName = "TradeSkill"
     if type(GetTradeSkillLine) == "function" then
-        local lineName = GetTradeSkillLine()
-        if type(lineName) == "string" and lineName ~= "" and lineName ~= "UNKNOWN" then
+        local okLine, lineName = pcall(GetTradeSkillLine)
+        if okLine and type(lineName) == "string" and lineName ~= "" and lineName ~= "UNKNOWN" then
             profName = lineName
         end
     end
@@ -1154,25 +1333,28 @@ function NS.ScanTradeSkill(forceBroadcast)
     local recipes = {}
     local seen = {}
     for i = 1, numSkills do
-        local skillName, skillType = GetTradeSkillInfo(i)
-        if type(skillName) == "string" and skillName ~= "" and skillType ~= "header" and skillType ~= "subheader" then
+        local okInfo, skillName, skillType = pcall(GetTradeSkillInfo, i)
+        if okInfo and type(skillName) == "string" and skillName ~= "" and skillType ~= "header" and skillType ~= "subheader" then
             local clean = sanitizeRecipeName(skillName)
             if clean ~= "" and not seen[clean] then
                 seen[clean] = true
                 local link
                 if type(GetTradeSkillRecipeLink) == "function" then
-                    link = GetTradeSkillRecipeLink(i)
+                    local okRL, rl = pcall(GetTradeSkillRecipeLink, i)
+                    if okRL then link = rl end
                 end
                 if (not link or link == "") and type(GetTradeSkillItemLink) == "function" then
-                    link = GetTradeSkillItemLink(i)
+                    local okIL, il = pcall(GetTradeSkillItemLink, i)
+                    if okIL then link = il end
                 end
 
                 local reagents = {}
                 if type(GetTradeSkillNumReagents) == "function" and type(GetTradeSkillReagentInfo) == "function" then
-                    local numReagents = GetTradeSkillNumReagents(i) or 0
+                    local okNR, nr = pcall(GetTradeSkillNumReagents, i)
+                    local numReagents = (okNR and tonumber(nr)) or 0
                     for j = 1, numReagents do
-                        local rName, _, rCount = GetTradeSkillReagentInfo(i, j)
-                        if type(rName) == "string" and rName ~= "" then
+                        local okRI, rName, _, rCount = pcall(GetTradeSkillReagentInfo, i, j)
+                        if okRI and type(rName) == "string" and rName ~= "" then
                             reagents[#reagents + 1] = {
                                 name = sanitizeReagentName(rName),
                                 count = math.max(1, tonumber(rCount) or 1),
@@ -1191,25 +1373,160 @@ function NS.ScanTradeSkill(forceBroadcast)
     end
 
     if #recipes == 0 then
-        return 0
+        return 0, 0
+    end
+    return commitScannedProfession(profName, recipes, forceBroadcast)
+end
+
+local function resolveItemNameByID(itemID)
+    if not itemID then
+        return nil
+    end
+    if type(C_Item) == "table" and type(C_Item.GetItemNameByID) == "function" then
+        local okN, name = pcall(C_Item.GetItemNameByID, itemID)
+        if okN and type(name) == "string" and name ~= "" then
+            return name
+        end
+    end
+    if type(GetItemInfo) == "function" then
+        local okI, name = pcall(GetItemInfo, itemID)
+        if okI and type(name) == "string" and name ~= "" then
+            return name
+        end
+    end
+    return nil
+end
+
+function NS.ScanModernTradeSkill(forceBroadcast)
+    if type(C_TradeSkillUI) ~= "table" then
+        return 0, 0
+    end
+    if type(C_TradeSkillUI.IsTradeSkillReady) == "function" then
+        local okR, ready = pcall(C_TradeSkillUI.IsTradeSkillReady)
+        if not okR or not ready then
+            return 0, 0
+        end
+    end
+    if type(C_TradeSkillUI.GetAllRecipeIDs) ~= "function" or type(C_TradeSkillUI.GetRecipeInfo) ~= "function" then
+        return 0, 0
+    end
+
+    local okIDs, recipeIDs = pcall(C_TradeSkillUI.GetAllRecipeIDs)
+    if not okIDs or type(recipeIDs) ~= "table" or #recipeIDs == 0 then
+        return 0, 0
+    end
+
+    local profName = ""
+    if type(C_TradeSkillUI.GetBaseProfessionInfo) == "function" then
+        local okP, info = pcall(C_TradeSkillUI.GetBaseProfessionInfo)
+        if okP and type(info) == "table" then
+            local candidate = info.professionName or info.name or ""
+            if type(candidate) == "string" and candidate ~= "" and candidate ~= "UNKNOWN" then
+                profName = candidate
+            end
+        end
+    end
+    if profName == "" and type(C_TradeSkillUI.GetChildProfessionInfo) == "function" then
+        local okP, info = pcall(C_TradeSkillUI.GetChildProfessionInfo)
+        if okP and type(info) == "table" then
+            local candidate = info.parentProfessionName or info.professionName or info.name or ""
+            if type(candidate) == "string" and candidate ~= "" and candidate ~= "UNKNOWN" then
+                profName = candidate
+            end
+        end
+    end
+    if profName == "" and type(C_TradeSkillUI.GetTradeSkillLine) == "function" then
+        local okL, _, lineName = pcall(C_TradeSkillUI.GetTradeSkillLine)
+        if okL and type(lineName) == "string" and lineName ~= "" and lineName ~= "UNKNOWN" then
+            profName = lineName
+        end
+    end
+    if profName == "" then
+        profName = "TradeSkill"
+    end
+
+    local recipes = {}
+    local seen = {}
+    for i = 1, #recipeIDs do
+        local recipeID = recipeIDs[i]
+        local okInfo, info = pcall(C_TradeSkillUI.GetRecipeInfo, recipeID)
+        if okInfo and type(info) == "table" and info.learned == true and type(info.name) == "string" and info.name ~= "" then
+            local clean = sanitizeRecipeName(info.name)
+            if clean ~= "" and not seen[clean] then
+                seen[clean] = true
+                local link = info.hyperlink
+                if (not link or link == "") and type(C_TradeSkillUI.GetRecipeLink) == "function" then
+                    local okRL, rl = pcall(C_TradeSkillUI.GetRecipeLink, recipeID)
+                    if okRL and type(rl) == "string" and rl ~= "" then
+                        link = rl
+                    end
+                end
+
+                local reagents = {}
+                local outputItemID = info.outputItemID
+                if type(C_TradeSkillUI.GetRecipeSchematic) == "function" then
+                    local okS, schematic = pcall(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
+                    if okS and type(schematic) == "table" then
+                        if not outputItemID and schematic.outputItemID then
+                            outputItemID = schematic.outputItemID
+                        end
+                        if type(schematic.reagentSlotSchematics) == "table" then
+                            for s = 1, #schematic.reagentSlotSchematics do
+                                local slot = schematic.reagentSlotSchematics[s]
+                                if type(slot) == "table" and type(slot.reagents) == "table" and #slot.reagents > 0 then
+                                    local r0 = slot.reagents[1]
+                                    local rName = nil
+                                    if type(r0) == "table" then
+                                        if type(r0.name) == "string" and r0.name ~= "" then
+                                            rName = r0.name
+                                        elseif r0.itemID then
+                                            rName = resolveItemNameByID(r0.itemID)
+                                        end
+                                    end
+                                    if type(rName) == "string" and rName ~= "" then
+                                        reagents[#reagents + 1] = {
+                                            name = sanitizeReagentName(rName),
+                                            count = math.max(1, tonumber(slot.quantityRequired) or 1),
+                                        }
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+
+                recipes[#recipes + 1] = {
+                    name = clean,
+                    link = link,
+                    reagents = reagents,
+                    spellID = recipeID,
+                    itemID = outputItemID,
+                }
+            end
+        end
+    end
+
+    if #recipes == 0 then
+        return 0, 0
     end
     return commitScannedProfession(profName, recipes, forceBroadcast)
 end
 
 function NS.ScanCraft(forceBroadcast)
     if type(GetNumCrafts) ~= "function" or type(GetCraftInfo) ~= "function" then
-        return 0
+        return 0, 0
     end
 
-    local numCrafts = GetNumCrafts() or 0
+    local okNum, rawNum = pcall(GetNumCrafts)
+    local numCrafts = (okNum and tonumber(rawNum)) or 0
     if numCrafts <= 0 then
-        return 0
+        return 0, 0
     end
 
     local profName = "Enchanting"
     if type(GetCraftDisplaySkillLine) == "function" then
-        local lineName = GetCraftDisplaySkillLine()
-        if type(lineName) == "string" and lineName ~= "" and lineName ~= "UNKNOWN" then
+        local okLine, lineName = pcall(GetCraftDisplaySkillLine)
+        if okLine and type(lineName) == "string" and lineName ~= "" and lineName ~= "UNKNOWN" then
             profName = lineName
         end
     end
@@ -1217,8 +1534,8 @@ function NS.ScanCraft(forceBroadcast)
     local recipes = {}
     local seen = {}
     for i = 1, numCrafts do
-        local craftName, craftSubSpellName, craftType = GetCraftInfo(i)
-        if type(craftName) == "string" and craftName ~= ""
+        local okInfo, craftName, craftSubSpellName, craftType = pcall(GetCraftInfo, i)
+        if okInfo and type(craftName) == "string" and craftName ~= ""
             and craftType ~= "header"
             and craftType ~= "subheader"
             and craftSubSpellName ~= "header"
@@ -1228,18 +1545,21 @@ function NS.ScanCraft(forceBroadcast)
                 seen[clean] = true
                 local link
                 if type(GetCraftRecipeLink) == "function" then
-                    link = GetCraftRecipeLink(i)
+                    local okRL, rl = pcall(GetCraftRecipeLink, i)
+                    if okRL then link = rl end
                 end
                 if (not link or link == "") and type(GetCraftItemLink) == "function" then
-                    link = GetCraftItemLink(i)
+                    local okIL, il = pcall(GetCraftItemLink, i)
+                    if okIL then link = il end
                 end
 
                 local reagents = {}
                 if type(GetCraftNumReagents) == "function" and type(GetCraftReagentInfo) == "function" then
-                    local numReagents = GetCraftNumReagents(i) or 0
+                    local okNR, nr = pcall(GetCraftNumReagents, i)
+                    local numReagents = (okNR and tonumber(nr)) or 0
                     for j = 1, numReagents do
-                        local rName, _, rCount = GetCraftReagentInfo(i, j)
-                        if type(rName) == "string" and rName ~= "" then
+                        local okRI, rName, _, rCount = pcall(GetCraftReagentInfo, i, j)
+                        if okRI and type(rName) == "string" and rName ~= "" then
                             reagents[#reagents + 1] = {
                                 name = sanitizeReagentName(rName),
                                 count = math.max(1, tonumber(rCount) or 1),
@@ -1258,16 +1578,30 @@ function NS.ScanCraft(forceBroadcast)
     end
 
     if #recipes == 0 then
-        return 0
+        return 0, 0
     end
     return commitScannedProfession(profName, recipes, forceBroadcast)
 end
 
+local function scanActiveTradeSkill(forceBroadcast)
+    local q1, c1 = NS.ScanTradeSkill(forceBroadcast)
+    if (c1 or 0) > 0 then
+        return q1, c1
+    end
+    local q2, c2 = NS.ScanModernTradeSkill(forceBroadcast)
+    return q2, c2
+end
+
 function NS.ScanOpenProfession(forceBroadcast)
     local queued = 0
-    queued = queued + NS.ScanTradeSkill(forceBroadcast)
-    queued = queued + NS.ScanCraft(forceBroadcast)
-    return queued
+    local scanned = 0
+    local q1, c1 = scanActiveTradeSkill(forceBroadcast)
+    queued = queued + (q1 or 0)
+    scanned = scanned + (c1 or 0)
+    local q2, c2 = NS.ScanCraft(forceBroadcast)
+    queued = queued + (q2 or 0)
+    scanned = scanned + (c2 or 0)
+    return queued, scanned
 end
 
 -- ============================================================================
@@ -2328,17 +2662,35 @@ function NS.TriggerManualSync()
     end
 
     local scannedPackets = NS.ScanOpenProfession(false)
-    local _, catalogHash = NS.HydrateLocalCatalogToShard()
+    local catalog, catalogHash = NS.HydrateLocalCatalogToShard()
+    local cachedRecipeCount = 0
+    for _ in pairs(catalog or {}) do
+        cachedRecipeCount = cachedRecipeCount + 1
+    end
+
     NS.PruneExpiredTradeCrafters()
     NS.PruneExpiredSpotlights()
     NS.ReconcileGuildRoster()
     NS.SendHeartbeat()
     NS.SendSpotlightRequest(true)
+    if type(NS.RefreshMyProfessionButtons) == "function" then
+        NS.RefreshMyProfessionButtons()
+    end
     notifyUpdated()
+
+    local statusText
+    if cachedRecipeCount > 0 then
+        statusText = string.format("Synced (%d recipes)", cachedRecipeCount)
+    else
+        statusText = "Synced - open a prof to scan"
+    end
 
     return {
         shardKey = shardKey,
         scannedPackets = scannedPackets,
+        cachedRecipeCount = cachedRecipeCount,
+        lastScanSummary = NS.lastScanSummary,
+        statusText = statusText,
         catalogHash = catalogHash,
         queueLength = NS.GetSendQueueLength(),
     }
@@ -2358,15 +2710,24 @@ local function startHeartbeatTicker()
     end
 end
 
+local function safeRegisterEvent(frame, eventName)
+    if frame and type(frame.RegisterEvent) == "function" then
+        pcall(frame.RegisterEvent, frame, eventName)
+    end
+end
+
 local eventFrame = CreateFrame("Frame")
-eventFrame:RegisterEvent("ADDON_LOADED")
-eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-eventFrame:RegisterEvent("PLAYER_LOGOUT")
-eventFrame:RegisterEvent("GUILD_ROSTER_UPDATE")
-eventFrame:RegisterEvent("CHAT_MSG_ADDON")
-eventFrame:RegisterEvent("TRADE_SKILL_SHOW")
-eventFrame:RegisterEvent("CRAFT_SHOW")
-eventFrame:RegisterEvent("CHAT_MSG_CHANNEL")
+safeRegisterEvent(eventFrame, "ADDON_LOADED")
+safeRegisterEvent(eventFrame, "PLAYER_ENTERING_WORLD")
+safeRegisterEvent(eventFrame, "PLAYER_LOGOUT")
+safeRegisterEvent(eventFrame, "GUILD_ROSTER_UPDATE")
+safeRegisterEvent(eventFrame, "CHAT_MSG_ADDON")
+safeRegisterEvent(eventFrame, "TRADE_SKILL_SHOW")
+safeRegisterEvent(eventFrame, "TRADE_SKILL_UPDATE")
+safeRegisterEvent(eventFrame, "TRADE_SKILL_DATA_SOURCE_CHANGED")
+safeRegisterEvent(eventFrame, "CRAFT_SHOW")
+safeRegisterEvent(eventFrame, "CRAFT_UPDATE")
+safeRegisterEvent(eventFrame, "CHAT_MSG_CHANNEL")
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)
     if event == "ADDON_LOADED" then
@@ -2406,9 +2767,23 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         local prefix, message, channel, sender = ...
         NS.HandleAddonMessage(prefix, message, channel, sender)
     elseif event == "TRADE_SKILL_SHOW" then
-        NS.ScanTradeSkill()
+        scanActiveTradeSkill(false)
+        if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+            C_Timer.After(0.25, function()
+                scanActiveTradeSkill(false)
+            end)
+        end
+    elseif event == "TRADE_SKILL_UPDATE" or event == "TRADE_SKILL_DATA_SOURCE_CHANGED" then
+        scanActiveTradeSkill(false)
     elseif event == "CRAFT_SHOW" then
-        NS.ScanCraft()
+        NS.ScanCraft(false)
+        if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+            C_Timer.After(0.25, function()
+                NS.ScanCraft(false)
+            end)
+        end
+    elseif event == "CRAFT_UPDATE" then
+        NS.ScanCraft(false)
     elseif event == "CHAT_MSG_CHANNEL" then
         local msg, sender, _, channelName, _, _, _, _, channelBaseName = ...
         local targetChannel = channelBaseName

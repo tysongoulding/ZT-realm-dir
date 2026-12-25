@@ -116,6 +116,12 @@ local THEME = {
     statusOnline        = { 0.10, 0.85, 0.42, 1.00 },
     statusTrade         = { 0.95, 0.68, 0.14, 1.00 },
     statusOffline       = { 0.45, 0.50, 0.58, 1.00 },
+
+    -- Sleek Right-Aligned Scrollbar
+    scrollTrackBg       = { 0.08, 0.11, 0.18, 0.85 },
+    scrollTrackBorder   = { 0.14, 0.19, 0.30, 0.90 },
+    scrollThumb         = { 0.98, 0.80, 0.18, 0.95 },
+    scrollThumbHover    = { 1.00, 0.88, 0.34, 1.00 },
 }
 NS.Theme = THEME
 
@@ -493,10 +499,157 @@ local function createElevatedCard(parent, w, h, accentMode, frameType)
     return card
 end
 
+local function createSleekScrollbar(parent, onValueChanged)
+    local sb = CreateFrame("Slider", nil, parent, getBackdropTemplate())
+    sb:SetWidth(6)
+    sb:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -4, -4)
+    sb:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -4, 4)
+    if type(sb.SetOrientation) == "function" then
+        sb:SetOrientation("VERTICAL")
+    end
+    if type(sb.SetValueStep) == "function" then
+        sb:SetValueStep(1)
+    end
+    if type(sb.SetObeyStepOnDrag) == "function" then
+        sb:SetObeyStepOnDrag(true)
+    end
+    if type(sb.SetMinMaxValues) == "function" then
+        sb:SetMinMaxValues(0, 0)
+    end
+    if type(sb.SetValue) == "function" then
+        sb:SetValue(0)
+    end
+    if type(sb.EnableMouse) == "function" then
+        sb:EnableMouse(true)
+    end
+    if type(parent.GetFrameLevel) == "function" and type(sb.SetFrameLevel) == "function" then
+        sb:SetFrameLevel((tonumber(parent:GetFrameLevel()) or 1) + 4)
+    end
+
+    applyBackdrop(sb, THEME.scrollTrackBg, THEME.scrollTrackBorder)
+
+    local thumb = nil
+    if type(sb.SetThumbTexture) == "function" then
+        thumb = sb:SetThumbTexture(WHITE8X8)
+    end
+    if not thumb and type(sb.GetThumbTexture) == "function" then
+        thumb = sb:GetThumbTexture()
+    end
+    if not thumb and type(sb.CreateTexture) == "function" then
+        thumb = sb:CreateTexture(nil, "OVERLAY")
+        if thumb and type(thumb.SetTexture) == "function" then
+            thumb:SetTexture(WHITE8X8)
+        end
+    end
+    sb.thumb = thumb
+
+    local function applyThumbColor(color)
+        if not sb.thumb or type(color) ~= "table" then
+            return
+        end
+        local r = color[1] or 0.98
+        local g = color[2] or 0.80
+        local b = color[3] or 0.18
+        local a = color[4] == nil and 0.95 or color[4]
+        if type(sb.thumb.SetVertexColor) == "function" then
+            sb.thumb:SetVertexColor(r, g, b, a)
+        elseif type(sb.thumb.SetColorTexture) == "function" then
+            sb.thumb:SetColorTexture(r, g, b, a)
+        end
+        sb.thumb._color = { r, g, b, a }
+        sb._thumbColor = { r, g, b, a }
+    end
+
+    if sb.thumb and type(sb.thumb.SetSize) == "function" then
+        sb.thumb:SetSize(6, 28)
+    end
+    applyThumbColor(THEME.scrollThumb)
+
+    sb._updating = false
+    sb._hovered = false
+    sb._minVal = 0
+    sb._maxVal = 0
+
+    sb:SetScript("OnEnter", function(self)
+        self._hovered = true
+        applyThumbColor(THEME.scrollThumbHover)
+    end)
+    sb:SetScript("OnLeave", function(self)
+        self._hovered = false
+        applyThumbColor(THEME.scrollThumb)
+    end)
+    sb:SetScript("OnValueChanged", function(self, value)
+        if self._updating then
+            return
+        end
+        local stepped = math.floor((tonumber(value) or 0) + 0.5)
+        if stepped < self._minVal then
+            stepped = self._minVal
+        elseif stepped > self._maxVal then
+            stepped = self._maxVal
+        end
+        if type(onValueChanged) == "function" then
+            onValueChanged(stepped)
+        end
+    end)
+
+    function sb:UpdateState(totalItems, visibleRows, currentOffset)
+        local total = tonumber(totalItems) or 0
+        local visible = math.max(1, tonumber(visibleRows) or 1)
+        local maxOffset = math.max(0, total - visible)
+        local clamped = math.max(0, math.min(tonumber(currentOffset) or 0, maxOffset))
+        self._minVal = 0
+        self._maxVal = maxOffset
+
+        if total <= visible then
+            self._updating = true
+            if type(self.SetMinMaxValues) == "function" then
+                self:SetMinMaxValues(0, 0)
+            end
+            if type(self.SetValue) == "function" then
+                self:SetValue(0)
+            end
+            self._updating = false
+            self:Hide()
+            return false
+        end
+
+        local trackH = (type(self.GetHeight) == "function" and tonumber(self:GetHeight())) or 0
+        if trackH <= 0 then
+            local parentH = (parent and type(parent.GetHeight) == "function" and tonumber(parent:GetHeight())) or 160
+            trackH = math.max(24, parentH - 8)
+        end
+        local thumbH = math.max(22, math.min(trackH, math.floor((trackH * (visible / total)) + 0.5)))
+        if self.thumb then
+            if type(self.thumb.SetSize) == "function" then
+                self.thumb:SetSize(6, thumbH)
+            elseif type(self.thumb.SetHeight) == "function" then
+                self.thumb:SetHeight(thumbH)
+            end
+        end
+        applyThumbColor(self._hovered and THEME.scrollThumbHover or THEME.scrollThumb)
+
+        self._updating = true
+        if type(self.SetMinMaxValues) == "function" then
+            self:SetMinMaxValues(0, maxOffset)
+        end
+        if type(self.SetValue) == "function" then
+            self:SetValue(clamped)
+        end
+        self._updating = false
+        self:Show()
+        return true
+    end
+
+    sb:Hide()
+    return sb
+end
+
 NS.ApplyBackdrop = applyBackdrop
 NS.CreateFlatButton = createFlatButton
 NS.CreateModernInput = createModernInput
 NS.CreateElevatedCard = createElevatedCard
+NS.CreateSleekScrollbar = createSleekScrollbar
 
 -- ============================================================================
 -- Whisper, Status, Location & Formatting Helpers
@@ -692,7 +845,7 @@ local function normalizeSearchScope(scope)
     return nil
 end
 
-local RECIPE_VISIBLE_ROWS = 6
+local RECIPE_VISIBLE_ROWS = 5
 local CRAFTER_VISIBLE_ROWS = 5
 NS.RECIPE_VISIBLE_ROWS = RECIPE_VISIBLE_ROWS
 NS.CRAFTER_VISIBLE_ROWS = CRAFTER_VISIBLE_ROWS
@@ -1265,7 +1418,10 @@ local function getSecureBackdropTemplate()
 end
 
 local function createMyProfPillButton(parent, slotIndex)
-    local btn = CreateFrame("Button", nil, parent, getSecureBackdropTemplate())
+    local okCreate, btn = pcall(CreateFrame, "Button", nil, parent, getSecureBackdropTemplate())
+    if not okCreate or not btn then
+        btn = CreateFrame("Button", nil, parent, getBackdropTemplate())
+    end
     btn:SetSize(110, 22)
     btn._slotIndex = slotIndex
     btn._hovered = false
@@ -1274,10 +1430,14 @@ local function createMyProfPillButton(parent, slotIndex)
     btn._profRank = 0
     btn._profMaxRank = 0
 
+    if type(parent.GetFrameLevel) == "function" and type(btn.SetFrameLevel) == "function" then
+        btn:SetFrameLevel((tonumber(parent:GetFrameLevel()) or 1) + 4)
+    end
+
     NS.ApplyBackdrop(btn, THEME.btnPillBg, THEME.btnPillBorder)
 
     if type(btn.RegisterForClicks) == "function" then
-        btn:RegisterForClicks("LeftButtonUp")
+        btn:RegisterForClicks("AnyUp")
     end
 
     if type(btn.CreateTexture) == "function" then
@@ -1494,7 +1654,11 @@ function NS.RefreshMyProfessionButtons()
             if maxEach and width > maxEach then
                 width = maxEach
             end
+            width = math.max(54, width)
             btn:SetSize(width, 22)
+            if type(mainFrame.headerBar.GetFrameLevel) == "function" and type(btn.SetFrameLevel) == "function" then
+                btn:SetFrameLevel((tonumber(mainFrame.headerBar:GetFrameLevel()) or 1) + 4)
+            end
 
             if type(btn.ClearAllPoints) == "function" then
                 btn:ClearAllPoints()
@@ -1577,8 +1741,8 @@ end
 
 local function createRecipeRow(parent, index)
     local row = CreateFrame("Button", nil, parent, getBackdropTemplate())
-    row:SetSize(454, 30)
-    row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -((index - 1) * 32))
+    row:SetSize(452, 36)
+    row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -((index - 1) * 38))
     row._rowIndex = index
     row._hovered = false
     row._isSelected = false
@@ -1587,30 +1751,51 @@ local function createRecipeRow(parent, index)
 
     row.accentBar = createColorBar(row, "OVERLAY", THEME.goldBar)
     if row.accentBar then
-        row.accentBar:SetSize(3, 30)
+        row.accentBar:SetSize(3, 36)
         row.accentBar:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
         row.accentBar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
         row.accentBar:Hide()
     end
 
-    row.titleText = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    row.titleText:SetPoint("TOPLEFT", row, "TOPLEFT", 9, -3)
-    row.titleText:SetPoint("RIGHT", row, "RIGHT", -68, 0)
-    if type(row.titleText.SetJustifyH) == "function" then
-        row.titleText:SetJustifyH("LEFT")
-    end
-
     row.countText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.countText:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -3)
+    row.countText:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -4)
+    row.countText:SetSize(54, 14)
     if type(row.countText.SetJustifyH) == "function" then
         row.countText:SetJustifyH("RIGHT")
     end
+    if type(row.countText.SetWordWrap) == "function" then
+        row.countText:SetWordWrap(false)
+    end
+    if type(row.countText.SetMaxLines) == "function" then
+        row.countText:SetMaxLines(1)
+    end
+
+    row.titleText = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    row.titleText:SetPoint("TOPLEFT", row, "TOPLEFT", 10, -4)
+    row.titleText:SetPoint("TOPRIGHT", row, "TOPRIGHT", -66, -4)
+    row.titleText:SetHeight(14)
+    if type(row.titleText.SetJustifyH) == "function" then
+        row.titleText:SetJustifyH("LEFT")
+    end
+    if type(row.titleText.SetWordWrap) == "function" then
+        row.titleText:SetWordWrap(false)
+    end
+    if type(row.titleText.SetMaxLines) == "function" then
+        row.titleText:SetMaxLines(1)
+    end
 
     row.subText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.subText:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 9, 3)
-    row.subText:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+    row.subText:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 10, 4)
+    row.subText:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -10, 4)
+    row.subText:SetHeight(13)
     if type(row.subText.SetJustifyH) == "function" then
         row.subText:SetJustifyH("LEFT")
+    end
+    if type(row.subText.SetWordWrap) == "function" then
+        row.subText:SetWordWrap(false)
+    end
+    if type(row.subText.SetMaxLines) == "function" then
+        row.subText:SetMaxLines(1)
     end
 
     row:SetScript("OnEnter", function(self)
@@ -1627,7 +1812,7 @@ end
 
 local function createCrafterRow(parent, index)
     local row = CreateFrame("Button", nil, parent, getBackdropTemplate())
-    row:SetSize(454, 24)
+    row:SetSize(452, 24)
     row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -((index - 1) * 25))
     row._rowIndex = index
     row._hovered = false
@@ -1646,8 +1831,15 @@ local function createCrafterRow(parent, index)
     row.infoText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.infoText:SetPoint("LEFT", row, "LEFT", 22, 0)
     row.infoText:SetPoint("RIGHT", row, "RIGHT", -82, 0)
+    row.infoText:SetHeight(14)
     if type(row.infoText.SetJustifyH) == "function" then
         row.infoText:SetJustifyH("LEFT")
+    end
+    if type(row.infoText.SetWordWrap) == "function" then
+        row.infoText:SetWordWrap(false)
+    end
+    if type(row.infoText.SetMaxLines) == "function" then
+        row.infoText:SetMaxLines(1)
     end
 
     row.whisperBtn = createFlatButton(row, 72, 18, "pill")
@@ -1989,12 +2181,11 @@ function NS.RenderRecipeList()
         end
     end
 
-    if mainFrame.recipePrevBtn then
-        setButtonEnabled(mainFrame.recipePrevBtn, offset > 0)
+    local sbShown = false
+    if mainFrame.recipeScrollbar and type(mainFrame.recipeScrollbar.UpdateState) == "function" then
+        sbShown = mainFrame.recipeScrollbar:UpdateState(total, RECIPE_VISIBLE_ROWS, offset)
     end
-    if mainFrame.recipeNextBtn then
-        setButtonEnabled(mainFrame.recipeNextBtn, offset < maxOffset)
-    end
+    local rowWidth = sbShown and 440 or 452
 
     local selectedName = uiState.selectedRecipe
     local visibleCount = math.min(RECIPE_VISIBLE_ROWS, total - offset)
@@ -2011,6 +2202,7 @@ function NS.RenderRecipeList()
                 row = createRecipeRow(mainFrame.recipeContent, slot)
                 recipeRows[slot] = row
             end
+            row:SetWidth(rowWidth)
 
             local isSelected = (selectedName ~= nil and selectedName == item.name)
             row._isSelected = (isSelected == true)
@@ -2078,22 +2270,11 @@ function NS.RenderCrafterList()
     local offset = math.max(0, math.min(uiState.crafterScrollOffset or 0, maxOffset))
     uiState.crafterScrollOffset = offset
 
-    if mainFrame.crafterPrevBtn then
-        if total > CRAFTER_VISIBLE_ROWS then
-            mainFrame.crafterPrevBtn:Show()
-            setButtonEnabled(mainFrame.crafterPrevBtn, offset > 0)
-        else
-            mainFrame.crafterPrevBtn:Hide()
-        end
+    local sbShown = false
+    if mainFrame.crafterScrollbar and type(mainFrame.crafterScrollbar.UpdateState) == "function" then
+        sbShown = mainFrame.crafterScrollbar:UpdateState(total, CRAFTER_VISIBLE_ROWS, offset)
     end
-    if mainFrame.crafterNextBtn then
-        if total > CRAFTER_VISIBLE_ROWS then
-            mainFrame.crafterNextBtn:Show()
-            setButtonEnabled(mainFrame.crafterNextBtn, offset < maxOffset)
-        else
-            mainFrame.crafterNextBtn:Hide()
-        end
-    end
+    local rowWidth = sbShown and 440 or 452
 
     if total == 0 then
         for i = 1, #crafterRows do
@@ -2130,6 +2311,7 @@ function NS.RenderCrafterList()
                 row = createCrafterRow(mainFrame.crafterContent, slot)
                 crafterRows[slot] = row
             end
+            row:SetWidth(rowWidth)
             if row.statusDot then
                 if entry.status == "online" then
                     setTextureColor(row.statusDot, THEME.statusOnline)
@@ -2694,7 +2876,7 @@ function NS.BuildUI(forceRebuild)
 
     f.versionText = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.versionText:SetPoint("LEFT", f.shardBadge, "RIGHT", 8, 0)
-    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.4.1") .. "|r")
+    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.4.2") .. "|r")
 
     -- Top-header "My Professions" quick-launch secure pills (non-gathering crafting professions)
     f.myProfsLabel = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -2929,22 +3111,11 @@ function NS.BuildUI(forceRebuild)
     f.recipeHeaderLabel:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 10, -7)
     f.recipeHeaderLabel:SetText("|cff94a3b8Recipes (0)|r")
 
-    f.recipeNextBtn = createFlatButton(f.recipeListCard, 36, 16, "default")
-    f.recipeNextBtn:SetPoint("TOPRIGHT", f.recipeListCard, "TOPRIGHT", -8, -4)
-    f.recipeNextBtn:SetText("Down")
-    f.recipeNextBtn:SetScript("OnClick", function()
-        NS.ScrollRecipes(RECIPE_VISIBLE_ROWS)
-    end)
-
-    f.recipePrevBtn = createFlatButton(f.recipeListCard, 30, 16, "default")
-    f.recipePrevBtn:SetPoint("RIGHT", f.recipeNextBtn, "LEFT", -4, 0)
-    f.recipePrevBtn:SetText("Up")
-    f.recipePrevBtn:SetScript("OnClick", function()
-        NS.ScrollRecipes(-RECIPE_VISIBLE_ROWS)
-    end)
-
     f.recipeCountLabel = f.recipeListCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    f.recipeCountLabel:SetPoint("RIGHT", f.recipePrevBtn, "LEFT", -8, 0)
+    f.recipeCountLabel:SetPoint("TOPRIGHT", f.recipeListCard, "TOPRIGHT", -10, -7)
+    if type(f.recipeCountLabel.SetJustifyH) == "function" then
+        f.recipeCountLabel:SetJustifyH("RIGHT")
+    end
     f.recipeCountLabel:SetText("|cff94a3b80 recipe(s)|r")
 
     local recDivider = createColorBar(f.recipeListCard, "ARTWORK", THEME.divider)
@@ -2955,7 +3126,7 @@ function NS.BuildUI(forceRebuild)
     end
 
     f.recipeScroll = CreateFrame("Frame", nil, f.recipeListCard)
-    f.recipeScroll:SetSize(454, 194)
+    f.recipeScroll:SetSize(454, 192)
     f.recipeScroll:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 7, -27)
     if type(f.recipeScroll.EnableMouseWheel) == "function" then
         f.recipeScroll:EnableMouseWheel(true)
@@ -2965,8 +3136,15 @@ function NS.BuildUI(forceRebuild)
     end)
 
     f.recipeContent = CreateFrame("Frame", nil, f.recipeScroll)
-    f.recipeContent:SetSize(454, 194)
+    f.recipeContent:SetSize(454, 192)
     f.recipeContent:SetPoint("TOPLEFT", f.recipeScroll, "TOPLEFT", 0, 0)
+
+    f.recipeScrollbar = createSleekScrollbar(f.recipeScroll, function(newOffset)
+        local recipes = (uiState.lastQueryResult and uiState.lastQueryResult.recipes) or {}
+        local maxOffset = math.max(0, #recipes - RECIPE_VISIBLE_ROWS)
+        uiState.recipeScrollOffset = math.max(0, math.min(newOffset, maxOffset))
+        NS.RenderRecipeList()
+    end)
 
     -- Elevated Selected Recipe & Crafters Card (with 2px gold top bar)
     f.crafterSection = createElevatedCard(f.centerDirPanel, 468, 182, "top")
@@ -2974,32 +3152,30 @@ function NS.BuildUI(forceRebuild)
 
     f.selectedRecipeHeader = f.crafterSection:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     f.selectedRecipeHeader:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 10, -8)
-    f.selectedRecipeHeader:SetPoint("RIGHT", f.crafterSection, "RIGHT", -82, 0)
+    f.selectedRecipeHeader:SetPoint("TOPRIGHT", f.crafterSection, "TOPRIGHT", -10, -8)
+    f.selectedRecipeHeader:SetHeight(14)
     if type(f.selectedRecipeHeader.SetJustifyH) == "function" then
         f.selectedRecipeHeader:SetJustifyH("LEFT")
     end
-
-    f.crafterNextBtn = createFlatButton(f.crafterSection, 34, 16, "default")
-    f.crafterNextBtn:SetPoint("TOPRIGHT", f.crafterSection, "TOPRIGHT", -8, -6)
-    f.crafterNextBtn:SetText("Down")
-    f.crafterNextBtn:SetScript("OnClick", function()
-        NS.ScrollCrafters(CRAFTER_VISIBLE_ROWS)
-    end)
-    f.crafterNextBtn:Hide()
-
-    f.crafterPrevBtn = createFlatButton(f.crafterSection, 28, 16, "default")
-    f.crafterPrevBtn:SetPoint("RIGHT", f.crafterNextBtn, "LEFT", -4, 0)
-    f.crafterPrevBtn:SetText("Up")
-    f.crafterPrevBtn:SetScript("OnClick", function()
-        NS.ScrollCrafters(-CRAFTER_VISIBLE_ROWS)
-    end)
-    f.crafterPrevBtn:Hide()
+    if type(f.selectedRecipeHeader.SetWordWrap) == "function" then
+        f.selectedRecipeHeader:SetWordWrap(false)
+    end
+    if type(f.selectedRecipeHeader.SetMaxLines) == "function" then
+        f.selectedRecipeHeader:SetMaxLines(1)
+    end
 
     f.selectedMaterialsText = f.crafterSection:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    f.selectedMaterialsText:SetPoint("TOPLEFT", f.selectedRecipeHeader, "BOTTOMLEFT", 0, -4)
-    f.selectedMaterialsText:SetPoint("RIGHT", f.crafterSection, "RIGHT", -10, 0)
+    f.selectedMaterialsText:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 10, -24)
+    f.selectedMaterialsText:SetPoint("TOPRIGHT", f.crafterSection, "TOPRIGHT", -10, -24)
+    f.selectedMaterialsText:SetHeight(13)
     if type(f.selectedMaterialsText.SetJustifyH) == "function" then
         f.selectedMaterialsText:SetJustifyH("LEFT")
+    end
+    if type(f.selectedMaterialsText.SetWordWrap) == "function" then
+        f.selectedMaterialsText:SetWordWrap(false)
+    end
+    if type(f.selectedMaterialsText.SetMaxLines) == "function" then
+        f.selectedMaterialsText:SetMaxLines(1)
     end
 
     local crafterDivider = createColorBar(f.crafterSection, "ARTWORK", THEME.divider)
@@ -3022,6 +3198,13 @@ function NS.BuildUI(forceRebuild)
     f.crafterContent = CreateFrame("Frame", nil, f.crafterScroll)
     f.crafterContent:SetSize(454, 130)
     f.crafterContent:SetPoint("TOPLEFT", f.crafterScroll, "TOPLEFT", 0, 0)
+
+    f.crafterScrollbar = createSleekScrollbar(f.crafterScroll, function(newOffset)
+        local rows = uiState.lastCrafterRows or {}
+        local maxOffset = math.max(0, #rows - CRAFTER_VISIBLE_ROWS)
+        uiState.crafterScrollOffset = math.max(0, math.min(newOffset, maxOffset))
+        NS.RenderCrafterList()
+    end)
 
     f.crafterEmptyText = f.crafterContent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.crafterEmptyText:SetPoint("CENTER", f.crafterContent, "CENTER", 0, 0)
@@ -3286,8 +3469,9 @@ function NS.BuildUI(forceRebuild)
     f.syncBtn:SetText("Sync")
     f.syncBtn:SetScript("OnClick", function()
         local res = NS.TriggerManualSync()
-        if f.syncStatusText then
-            f.syncStatusText:SetText("|cff94a3b8Synced (" .. tostring(res.shardKey) .. ")|r")
+        if f.syncStatusText and res then
+            local msg = res.statusText or "Synced - open a prof to scan"
+            f.syncStatusText:SetText("|cff94a3b8" .. msg .. "|r")
         end
         NS.RefreshDirectory()
     end)
@@ -3462,7 +3646,11 @@ function NS.HandleSlashCommand(msg)
         return ok
     elseif cmd == "scan" then
         local res = NS.TriggerManualSync()
-        printMsg("Synced shard " .. tostring(res.shardKey) .. " (" .. tostring(res.scannedPackets) .. " delta packet(s) queued).")
+        local statusMsg = (res and res.statusText) or "Synced - open a prof to scan"
+        if mainFrame and mainFrame.syncStatusText then
+            mainFrame.syncStatusText:SetText("|cff94a3b8" .. statusMsg .. "|r")
+        end
+        printMsg(statusMsg .. " [" .. tostring(res.shardKey) .. ", " .. tostring(res.scannedPackets) .. " delta packet(s) queued].")
         return true
     elseif cmd == "link" then
         local recipePart, profPart, matsPart = parseLinkSlashArgs(rest)
