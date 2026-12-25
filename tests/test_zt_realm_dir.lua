@@ -4389,6 +4389,78 @@ runTest("21. v1.0.2: WoW Forever First-Name/Surname Canonicalization, SavedVaria
 end)
 
 -- ============================================================================
+-- Test 22: v1.0.3 Profession & Specialization Shorthand + Full-Name Mouseover Tooltips
+-- ============================================================================
+runTest("22. v1.0.3: Profession Shorthand ([BS][AS], [LW][TR], [ENG][GN]), DB2 Specs, Search & Full-Name Tooltips", function()
+    resetAddonState()
+    mockState.playerName = "Xerotier"
+    mockState.realmName = "ForeverNormal"
+    mockState.faction = "Horde"
+
+    -- 1. All 7 base profession shorthands & 10 specialization sub-tags
+    assertEqual(NS.FormatProfessionShortTag("Alchemy", nil, false), "[ALC]", "Alchemy -> [ALC]")
+    assertEqual(NS.FormatProfessionShortTag("Blacksmithing", nil, false), "[BS]", "Blacksmithing -> [BS]")
+    assertEqual(NS.FormatProfessionShortTag("Blacksmithing", "AS", false), "[BS][AS]", "Armorsmith -> [BS][AS]")
+    assertEqual(NS.FormatProfessionShortTag("Blacksmithing", "AXE", false), "[BS][AXE]", "Master Axesmith -> [BS][AXE]")
+    assertEqual(NS.FormatProfessionShortTag("Enchanting", nil, false), "[ENC]", "Enchanting -> [ENC]")
+    assertEqual(NS.FormatProfessionShortTag("Engineering", "GN", false), "[ENG][GN]", "Gnomish Engineering -> [ENG][GN]")
+    assertEqual(NS.FormatProfessionShortTag("Engineering", "GB", false), "[ENG][GB]", "Goblin Engineering -> [ENG][GB]")
+    assertEqual(NS.FormatProfessionShortTag("Leatherworking", "DS", false), "[LW][DS]", "Dragonscale -> [LW][DS]")
+    assertEqual(NS.FormatProfessionShortTag("Leatherworking", "EL", false), "[LW][EL]", "Elemental -> [LW][EL]")
+    assertEqual(NS.FormatProfessionShortTag("Leatherworking", "TR", false), "[LW][TR]", "Tribal -> [LW][TR]")
+    assertEqual(NS.FormatProfessionShortTag("Tailoring", nil, false), "[TAIL]", "Tailoring -> [TAIL]")
+    assertEqual(NS.FormatProfessionShortTag("Cooking", nil, false), "[COOK]", "Cooking -> [COOK]")
+    assertEqual(NS.FormatProfessionFullLabel("Blacksmithing", "AS"), "Blacksmithing - Armorsmith", "Full label with Armorsmith")
+    assertEqual(NS.FormatProfessionFullLabel("Leatherworking", "TR"), "Leatherworking - Tribal Leatherworking", "Full label with Tribal")
+
+    -- 2. Verify live WoW Forever DB2 + trainer specialization mappings in RecipesCatalog
+    assertEqual(NS.GetCatalogRecipeSpec("Lionheart Helm"), "AS", "Lionheart Helm -> AS")
+    assertEqual(NS.GetCatalogRecipeSpec("Phantom Blade"), "WS", "Phantom Blade -> WS")
+    assertEqual(NS.GetCatalogRecipeSpec("Arcanite Reaper"), "AXE", "Arcanite Reaper -> AXE")
+    assertEqual(NS.GetCatalogRecipeSpec("Hammer of the Titans"), "HAM", "Hammer of the Titans -> HAM")
+    assertEqual(NS.GetCatalogRecipeSpec("Sageblade"), "SWD", "Sageblade -> SWD")
+    assertEqual(NS.GetCatalogRecipeSpec("Black Dragonscale Breastplate"), "DS", "Black Dragonscale Breastplate -> DS")
+    assertEqual(NS.GetCatalogRecipeSpec("Helm of Fire"), "EL", "Helm of Fire -> EL")
+    assertEqual(NS.GetCatalogRecipeSpec("Hide of the Wild"), "TR", "Hide of the Wild -> TR")
+    assertEqual(NS.GetCatalogRecipeSpec("Gnomish Death Ray"), "GN", "Gnomish Death Ray -> GN")
+    assertEqual(NS.GetCatalogRecipeSpec("Goblin Sapper Charge"), "GB", "Goblin Sapper Charge -> GB")
+    assertEqual(NS.GetCatalogRecipeSpec("Martyr's Legplates"), nil, "Non-specialized recipe has nil spec")
+
+    -- 3. UI renders [BS][AS] on recipe rows, selected header, and New Recipes card
+    local f = NS.BuildUI(true)
+    f:Show()
+    f.searchBox:SetText("Lionheart Helm")
+    NS.RefreshDirectory()
+    local row1 = f.recipeRows[1]
+    assertTrue(row1 ~= nil and row1:IsShown(), "Lionheart Helm row visible")
+    assertTrue(row1.titleText:GetText():find("[BS]", 1, true) ~= nil, "Row title contains [BS]")
+    assertTrue(row1.titleText:GetText():find("[AS]", 1, true) ~= nil, "Row title contains [AS]")
+    assertTrue(f.selectedRecipeHeader:GetText():find("[BS]", 1, true) ~= nil, "Selected header contains [BS]")
+    assertTrue(f.selectedRecipeHeader:GetText():find("[AS]", 1, true) ~= nil, "Selected header contains [AS]")
+
+    -- 4. Hovering recipe row & selected header shows FULL profession + specialization name in GameTooltip
+    _G.GameTooltip.lines = {}
+    row1:GetScript("OnEnter")(row1)
+    local joinedTip = table.concat(_G.GameTooltip.lines, "\n")
+    assertTrue(joinedTip:find("Blacksmithing - Armorsmith", 1, true) ~= nil, "Row mouseover tooltip shows full 'Blacksmithing - Armorsmith'")
+    assertTrue(joinedTip:find("[BS]", 1, true) ~= nil and joinedTip:find("[AS]", 1, true) ~= nil, "Row mouseover tooltip includes [BS][AS] shorthand")
+
+    -- Also verify hover on Leatherworking (Tribal) recipe
+    f.searchBox:SetText("Hide of the Wild")
+    NS.RefreshDirectory()
+    _G.GameTooltip.lines = {}
+    f.selectedRecipeLinkBtn:GetScript("OnEnter")(f.selectedRecipeLinkBtn)
+    local lwTip = table.concat(_G.GameTooltip.lines, "\n")
+    assertTrue(lwTip:find("Leatherworking - Tribal Leatherworking", 1, true) ~= nil, "Selected header mouseover shows full 'Leatherworking - Tribal Leatherworking'")
+
+    -- 5. Search works by shorthand AND full specialization name
+    local asRes = NS.QueryDirectory({ query = "[as]" })
+    assertTrue(#asRes.recipes >= 20, "Searching '[as]' returns Armorsmith recipes")
+    local tribalRes = NS.QueryDirectory({ query = "tribal" })
+    assertTrue(#tribalRes.recipes >= 20, "Searching 'tribal' returns Tribal Leatherworking recipes")
+end)
+
+-- ============================================================================
 -- Summary
 -- ============================================================================
 print(string.format("\nZT-realm-dir v%s Test Summary: %d passed, %d failed", tostring(NS.VERSION), passed, failed))

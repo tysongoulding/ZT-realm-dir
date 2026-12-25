@@ -2532,6 +2532,47 @@ NS.CATALOG_RAW = RAW
 
 local catalogMap = nil
 local catalogList = nil
+local SPEC = {
+    ["Alarm-O-Bot"]="GN", ["Annihilator"]="AXE", ["Arcanite Champion"]="SWD", ["Arcanite Reaper"]="AXE",
+    ["Black Amnesty"]="WS", ["Black Dragonscale Boots"]="DS", ["Black Dragonscale Breastplate"]="DS", ["Black Dragonscale Leggings"]="DS",
+    ["Black Dragonscale Shoulders"]="DS", ["Blackfury"]="WS", ["Blackguard"]="SWD", ["Blazing Rapier"]="SWD",
+    ["Blight"]="WS", ["Blue Dragonscale Breastplate"]="DS", ["Blue Dragonscale Shoulders"]="DS", ["Brilliant Chromatic Cloak"]="DS",
+    ["Chimeric Boots"]="TR", ["Chimeric Gloves"]="TR", ["Chimeric Leggings"]="TR", ["Chimeric Vest"]="TR",
+    ["Chromatic Cloak"]="DS", ["Chromatic Gauntlets"]="DS", ["Corehound Belt"]="TR", ["Corehound Boots"]="TR",
+    ["Corruption"]="SWD", ["Dark Iron Boots"]="AS", ["Dark Iron Bracers"]="AS", ["Dark Iron Destroyer"]="AXE",
+    ["Dark Iron Gauntlets"]="AS", ["Dark Iron Helm"]="AS", ["Dark Iron Leggings"]="AS", ["Dark Iron Plate"]="AS",
+    ["Dark Iron Pulverizer"]="WS", ["Dark Iron Reaver"]="SWD", ["Dark Iron Sunderer"]="WS", ["Dawn's Edge"]="AXE",
+    ["Dawnbringer Shoulders"]="AS", ["Demon Forged Breastplate"]="AS", ["Devilcore Gauntlets"]="TR", ["Devilcore Leggings"]="TR",
+    ["Devilsaur Gauntlets"]="TR", ["Devilsaur Leggings"]="TR", ["Dimensional Ripper - Everlook"]="GB", ["Dragonscale Breastplate"]="DS",
+    ["Dragonscale Gauntlets"]="DS", ["Ebon Hand"]="HAM", ["Enchanted Battlehammer"]="HAM", ["Enchanted Thorium Breastplate"]="AS",
+    ["Enchanted Thorium Helm"]="AS", ["Enchanted Thorium Leggings"]="AS", ["Feathered Breastplate"]="TR", ["Fiery Chain Girdle"]="AS",
+    ["Fiery Chain Shoulders"]="AS", ["Fiery Plate Gauntlets"]="AS", ["Fiery Plate Gauntlets of the Hidden Technique"]="AS", ["Finely-Enchanted Battlehammer"]="HAM",
+    ["Frostguard"]="SWD", ["Frostsaber Boots"]="TR", ["Frostsaber Gloves"]="TR", ["Frostsaber Leggings"]="TR",
+    ["Frostsaber Tunic"]="TR", ["Gauntlets of the Sea"]="EL", ["Gnomish Battle Chicken"]="GN", ["Gnomish Death Ray"]="GN",
+    ["Gnomish Goggles"]="GN", ["Gnomish Harm Prevention Belt"]="GN", ["Gnomish Mind Control Cap"]="GN", ["Gnomish Net-o-Matic Projector"]="GN",
+    ["Gnomish Rocket Boots"]="GN", ["Gnomish Shrink Ray"]="GN", ["Goblin Bomb Dispenser"]="GB", ["Goblin Construction Helmet"]="GB",
+    ["Goblin Dragon Gun"]="GB", ["Goblin Jumper Cables XL"]="GB", ["Goblin Mining Helmet"]="GB", ["Goblin Mortar"]="GB",
+    ["Goblin Rocket Boots"]="GB", ["Goblin Rocket Fuel"]="GB", ["Goblin Rocket Helmet"]="GB", ["Goblin Sapper Charge"]="GB",
+    ["Green Dragonscale Breastplate"]="DS", ["Green Dragonscale Leggings"]="DS", ["Hammer of the Titans"]="HAM", ["Hardened Black Dragonscale Breastplate"]="DS",
+    ["Hardened Black Dragonscale Leggings"]="DS", ["Hardened Black Dragonscale Shoulders"]="DS", ["Hardened Frostguard"]="SWD", ["Heartseeker"]="WS",
+    ["Helm of Fire"]="EL", ["Helm of the Great Chief"]="TR", ["Hide of the Wild"]="TR", ["Honed Blue Dragonscale Breastplate"]="DS",
+    ["Honed Blue Dragonscale Shoulders"]="DS", ["Inlaid Mithril Cylinder"]="GN", ["Invincible Mail"]="AS", ["Invulnerable Mail"]="EL",
+    ["Ironfeather Breastplate"]="TR", ["Ironfeather Shoulders"]="TR", ["Lionheart Helm"]="AS", ["Living Breastplate"]="EL",
+    ["Living Green Dragonscale Breastplate"]="DS", ["Living Green Dragonscale Gauntlets"]="DS", ["Living Green Dragonscale Leggings"]="DS", ["Living Leggings"]="EL",
+    ["Living Shoulders"]="EL", ["Mastercrafted Shifting Cloak"]="EL", ["Masterwork Stormhammer"]="HAM", ["Masterwork Volcanic Breastplate"]="EL",
+    ["Masterwork Volcanic Leggings"]="EL", ["Masterwork Volcanic Shoulders"]="EL", ["Molten Belt"]="EL", ["Molten Helm"]="EL",
+    ["Nightfall"]="AXE", ["Persuader"]="HAM", ["Phantom Blade"]="WS", ["Red Dragonscale Breastplate"]="DS",
+    ["Refined Arcanite Champion"]="SWD", ["Refined Arcanite Reaper"]="AXE", ["Sageblade"]="SWD", ["Sageblade of the Archmagus"]="SWD",
+    ["Serenity"]="HAM", ["Shifting Cloak"]="EL", ["Skyrider's Masterwork Stormhammer"]="HAM", ["Storm Gauntlets"]="EL",
+    ["Stormshroud Armor"]="EL", ["Stormshroud Gloves"]="EL", ["Stormshroud Pants"]="EL", ["Stormshroud Shoulders"]="EL",
+    ["Stronger-hold Gauntlets"]="AS", ["Stronghold Gauntlets"]="AS", ["Tempered Dark Iron Plate"]="AS", ["Tempest Gauntlets"]="AS",
+    ["The Big One"]="GB", ["The Shatterer"]="WS", ["Titanic Leggings"]="AS", ["Truesilver Breastplate"]="AS",
+    ["Truesilver Champion"]="WS", ["Truesilver Gauntlets"]="AS", ["Ultrasafe Transporter - Gadgetzan"]="GN", ["Volcanic Breastplate"]="EL",
+    ["Volcanic Leggings"]="EL", ["Volcanic Shoulders"]="EL", ["Warbear Harness"]="TR", ["Warbear Woolies"]="TR",
+    ["Warcrest of the Great Chief"]="AS", ["Whitesoul Helm"]="AS", ["Wildthorn Mail"]="TR", ["Wolfshead Helm"]="TR",
+    ["World Enlarger"]="GN",
+}
+
 local catalogMap, catalogList, catalogBySpellID, reagentIdByName = nil, nil, nil, nil
 
 function NS.BuildCatalogIndex()
@@ -2580,6 +2621,7 @@ function NS.BuildCatalogIndex()
             quality = row[7] or 1,
             reagents = reagents,
             reagentsSearch = table.concat(searchParts, " | "),
+            spec = SPEC[name],
             isCatalog = true,
         }
         catalogMap[key] = rec
@@ -2626,6 +2668,12 @@ function NS.GetCatalogReagentItemID(reagentName)
     if type(reagentName) ~= "string" or reagentName == "" then return 0 end
     NS.BuildCatalogIndex()
     return (reagentIdByName and reagentIdByName[reagentName:lower()]) or 0
+end
+
+function NS.GetCatalogRecipeSpec(name)
+    if type(name) ~= "string" or name == "" then return nil end
+    local rec = NS.GetCatalogRecipe(name)
+    return (rec and rec.spec) or SPEC[name] or nil
 end
 
 function NS.GetCatalogCount()

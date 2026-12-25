@@ -273,9 +273,12 @@ function NS.ShowRecipeTooltip(owner, recipe, pricing)
     if not s then return false end
     if type(GameTooltip.AddLine) == "function" then
         local prof = (type(recipe.profession) == "string" and recipe.profession ~= "" and recipe.profession) or (cat and cat.profession) or "Crafting"
+        local spec = (type(recipe.spec) == "string" and recipe.spec ~= "" and recipe.spec) or (cat and cat.spec) or (NS.GetCatalogRecipeSpec and NS.GetCatalogRecipeSpec(recipe.name)) or nil
         local effLv = tonumber(recipe.effectiveLevel) or (cat and tonumber(cat.effectiveLevel)) or 1
+        local fullLabel = (NS.FormatProfessionFullLabel and NS.FormatProfessionFullLabel(prof, spec)) or prof
+        local shortTag = (NS.FormatProfessionShortTag and NS.FormatProfessionShortTag(prof, spec, true)) or ""
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(string.format("|cffffd100ZT-realm-dir:|r %s (Lv %d)", prof, effLv), 0.80, 0.84, 0.90)
+        GameTooltip:AddLine(string.format("|cffffd100ZT-realm-dir:|r %s%s (Lv %d)", fullLabel, shortTag ~= "" and (" " .. shortTag) or "", effLv), 0.80, 0.84, 0.90)
         if s.showAuctionatorPrices ~= false and NS.IsAuctionatorEnabled() then
             local p = pricing or NS.CalculateRecipePricing(recipe)
             if p and p.enabled then

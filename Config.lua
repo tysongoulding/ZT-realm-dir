@@ -2,7 +2,7 @@ local ADDON_NAME, NS = ...
 if type(NS) ~= "table" then NS = {} end
 
 NS.ADDON_NAME = ADDON_NAME or "ZT-realm-dir"
-NS.VERSION = "1.0.2"
+NS.VERSION = "1.0.3"
 NS.ICON_TEXTURE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon"
 NS.PREFIX = "ZTRDIR"
 NS.CUSTOM_CHANNEL_NAME = "ZTRealmDir"
@@ -26,6 +26,27 @@ NS.MAX_PACKET_LEN = 200
 NS.PROFESSIONS = {
     "Alchemy", "Blacksmithing", "Enchanting", "Engineering",
     "Leatherworking", "Tailoring", "Cooking",
+}
+NS.PROFESSION_SHORT = {
+    Alchemy = "ALC",
+    Blacksmithing = "BS",
+    Enchanting = "ENC",
+    Engineering = "ENG",
+    Leatherworking = "LW",
+    Tailoring = "TAIL",
+    Cooking = "COOK",
+}
+NS.SPECIALIZATION_META = {
+    AS  = { code = "AS",  name = "Armorsmith",                 profession = "Blacksmithing" },
+    WS  = { code = "WS",  name = "Weaponsmith",                profession = "Blacksmithing" },
+    AXE = { code = "AXE", name = "Master Axesmith",            profession = "Blacksmithing" },
+    HAM = { code = "HAM", name = "Master Hammersmith",         profession = "Blacksmithing" },
+    SWD = { code = "SWD", name = "Master Swordsmith",          profession = "Blacksmithing" },
+    DS  = { code = "DS",  name = "Dragonscale Leatherworking", profession = "Leatherworking" },
+    EL  = { code = "EL",  name = "Elemental Leatherworking",   profession = "Leatherworking" },
+    TR  = { code = "TR",  name = "Tribal Leatherworking",      profession = "Leatherworking" },
+    GN  = { code = "GN",  name = "Gnomish Engineering",        profession = "Engineering" },
+    GB  = { code = "GB",  name = "Goblin Engineering",         profession = "Engineering" },
 }
 NS.SERVICE_CATEGORIES = {
     "Dungeons", "Raids", "Portals", "Water (55)", "Summons", "Keys",
@@ -112,6 +133,35 @@ end
 function NS.IsKnownProfession(prof)
     local cleaned = trim(prof)
     return cleaned ~= "" and resolveKnownProfession(cleaned) ~= nil
+end
+
+function NS.GetProfessionShort(prof)
+    if type(prof) ~= "string" or prof == "" then return "" end
+    local norm = NS.NormalizeProfession(prof) or trim(prof)
+    return NS.PROFESSION_SHORT[norm] or norm
+end
+
+function NS.GetSpecializationInfo(specCode)
+    if type(specCode) ~= "string" or specCode == "" then return nil end
+    return NS.SPECIALIZATION_META[trim(specCode):upper()]
+end
+
+function NS.FormatProfessionShortTag(prof, specCode, colored)
+    local pShort = NS.GetProfessionShort(prof)
+    if pShort == "" then return "" end
+    local spec = NS.GetSpecializationInfo(specCode)
+    if colored then
+        local base = "|cff7dd3fc[" .. pShort .. "]|r"
+        return spec and (base .. "|cfff59e0b[" .. spec.code .. "]|r") or base
+    end
+    return spec and ("[" .. pShort .. "][" .. spec.code .. "]") or ("[" .. pShort .. "]")
+end
+
+function NS.FormatProfessionFullLabel(prof, specCode)
+    local fullProf = (type(prof) == "string" and trim(prof) ~= "") and (NS.NormalizeProfession(prof) or trim(prof)) or ""
+    if fullProf == "" then return "" end
+    local spec = NS.GetSpecializationInfo(specCode)
+    return spec and (fullProf .. " - " .. spec.name) or fullProf
 end
 
 function NS.NormalizeServiceCategory(cat)

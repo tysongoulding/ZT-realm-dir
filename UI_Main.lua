@@ -25,8 +25,22 @@ local function makeIndexEntry(rk, name, prof, live, cat, isCat, addedFallback)
     local useLiveMats = (live and type(live.reagents) == "table" and #live.reagents > 0)
     local req = (live and live.reqLevel ~= nil and live.reqLevel) or (cat and cat.reqLevel) or 0
     local eff = (live and live.effectiveLevel ~= nil and live.effectiveLevel) or (cat and cat.effectiveLevel) or math.max(1, tonumber(req) or 0)
+    local spec = (live and live.spec) or (cat and cat.spec) or nil
+    local specMeta = spec and NS.GetSpecializationInfo and NS.GetSpecializationInfo(spec) or nil
+    local shortTag = (NS.FormatProfessionShortTag and NS.FormatProfessionShortTag(prof, spec, false)) or ""
+    local pShort = (NS.GetProfessionShort and NS.GetProfessionShort(prof)) or ""
+    local tagParts = { prof:lower() }
+    if pShort ~= "" then tagParts[#tagParts + 1] = pShort:lower() end
+    if shortTag ~= "" then tagParts[#tagParts + 1] = shortTag:lower() end
+    if specMeta then
+        tagParts[#tagParts + 1] = specMeta.code:lower()
+        tagParts[#tagParts + 1] = "[" .. specMeta.code:lower() .. "]"
+        tagParts[#tagParts + 1] = specMeta.name:lower()
+    end
     return {
-        key = rk, name = name, profession = prof, profLower = prof:lower(), link = live and live.link or nil,
+        key = rk, name = name, profession = prof, profLower = prof:lower(), spec = spec,
+        specName = specMeta and specMeta.name or nil, tagSearch = table.concat(tagParts, " "),
+        link = live and live.link or nil,
         reagents = useLiveMats and live.reagents or (cat and cat.reagents) or {},
         reagentsSearch = (not useLiveMats) and (cat and cat.reagentsSearch) or nil,
         spellID = (live and live.spellID) or (cat and cat.spellID), itemID = (live and live.itemID) or (cat and cat.itemID),
@@ -210,7 +224,7 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
             if (not onlineOnly) or hasEligible then
                 local mRec, mMat, mPl, matchedMat = (q == ""), false, false, nil
                 if q ~= "" then
-                    if chkRec and (m.key:find(q, 1, true) or (scope == "all" and m.profLower:find(q, 1, true))) then mRec = true end
+                    if chkRec and (m.key:find(q, 1, true) or (m.tagSearch and m.tagSearch:find(q, 1, true)) or (scope == "all" and m.profLower:find(q, 1, true))) then mRec = true end
                     if chkMat and #m.reagents > 0 and ((not m.reagentsSearch) or m.reagentsSearch:find(q, 1, true)) then
                         for j = 1, #m.reagents do
                             local mat = m.reagents[j]
@@ -242,7 +256,7 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                         if #allCrafters > 1 then sortCrafterRows(allCrafters, sortMode) end
                     end
                     results[#results + 1] = {
-                        name = m.name, profession = m.profession, link = m.link, spellID = m.spellID, itemID = m.itemID,
+                        name = m.name, profession = m.profession, spec = m.spec, specName = m.specName, link = m.link, spellID = m.spellID, itemID = m.itemID,
                         minSkill = m.minSkill, reqLevel = m.reqLevel, effectiveLevel = m.effectiveLevel, quality = m.quality,
                         isCatalog = m.isCatalog, reagents = m.reagents,
                         reagentsSummary = NS.FormatReagentsSummary(m.reagents, chkMat and q or ""),
@@ -671,11 +685,20 @@ function NS.RefreshRightColumn()
         local btn, it = mainFrame.newRecipeButtons and mainFrame.newRecipeButtons[i], newRecs[i]
         if btn then
             if it then
-                btn:SetText("|cffffd100+|r |cfff1f5f9" .. it.name .. "|r" .. ((it.profession and it.profession ~= "") and (" |cff94a3b8(" .. it.profession .. ")|r") or ""))
+                local cat = NS.GetCatalogRecipe and NS.GetCatalogRecipe(it.name) or nil
+                local spec = it.spec or (cat and cat.spec) or nil
+                local tag = (it.profession and it.profession ~= "") and (" " .. ((NS.FormatProfessionShortTag and NS.FormatProfessionShortTag(it.profession, spec, true)) or ("|cff7dd3fc[" .. it.profession .. "]|r"))) or ""
+                btn:SetText("|cffffd100+|r |cfff1f5f9" .. it.name .. "|r" .. tag)
                 btn.recipeName = it.name
+                btn._recipeEntry = {
+                    name = it.name, profession = it.profession, spec = spec,
+                    spellID = cat and cat.spellID or nil, itemID = cat and cat.itemID or nil,
+                    effectiveLevel = cat and cat.effectiveLevel or 1, quality = cat and cat.quality or 1,
+                    reagents = cat and cat.reagents or nil,
+                }
                 btn:SetScript("OnClick", function() uiState.selectedProfession, uiState.query = nil, ""; call(mainFrame.searchBox, "SetText", ""); NS.SelectRecipe(it.name) end)
                 btn:Show()
-            else btn.recipeName = nil; btn:SetText(""); btn:Hide() end
+            else btn.recipeName, btn._recipeEntry = nil, nil; btn:SetText(""); btn:Hide() end
         end
     end
 
@@ -734,7 +757,8 @@ function NS.RenderRecipeList()
             if not row then row = createRecipeRow(mainFrame.recipeContent, s); recipeRows[s] = row end
             row:SetWidth(rowW); row._isSelected = (uiState.selectedRecipe ~= nil and uiState.selectedRecipe == it.name); updateRecipeRowVisual(row)
             local qHex = (type(NS.GetQualityHex) == "function" and NS.GetQualityHex(it.quality)) or (type(NS.QUALITY_COLORS) == "table" and NS.QUALITY_COLORS[tonumber(it.quality) or 1]) or "ffffff"
-            row.titleText:SetText("|cff" .. qHex .. it.name .. "|r" .. (it.profession ~= "" and (" |cff7dd3fc[" .. it.profession .. "]|r") or "") .. " |cff64748bLv " .. (tonumber(it.effectiveLevel) or 1) .. "|r")
+            local profTag = (it.profession and it.profession ~= "") and (" " .. ((NS.FormatProfessionShortTag and NS.FormatProfessionShortTag(it.profession, it.spec, true)) or ("|cff7dd3fc[" .. it.profession .. "]|r"))) or ""
+            row.titleText:SetText("|cff" .. qHex .. it.name .. "|r" .. profTag .. " |cff64748bLv " .. (tonumber(it.effectiveLevel) or 1) .. "|r")
             row.countText:SetText(string.format("%s%d|r |cff64748b/ %d|r", it.onlineCount > 0 and "|cff22c55e" or "|cff64748b", it.onlineCount, it.totalCount))
             row.subText:SetText("|cff94a3b8" .. (it.reagentsSummary ~= "" and it.reagentsSummary or "No materials recorded") .. "|r")
             row.recipeData, row._recipeEntry = it, it; row:Show()
@@ -870,7 +894,7 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
     local reagents = (recipeEntry and type(recipeEntry.reagents) == "table" and #recipeEntry.reagents > 0 and recipeEntry.reagents) or (meta and meta.reagents) or {}
     local function pick(k, def) local v = recipeEntry and recipeEntry[k]; if v ~= nil then return v end; v = meta and meta[k]; return v ~= nil and v or def end
     local fullEntry = {
-        name = sel, profession = prof, reagents = reagents, link = pick("link"), spellID = pick("spellID"), itemID = pick("itemID"),
+        name = sel, profession = prof, spec = pick("spec"), reagents = reagents, link = pick("link"), spellID = pick("spellID"), itemID = pick("itemID"),
         minSkill = pick("minSkill", 1), reqLevel = pick("reqLevel", 0), effectiveLevel = pick("effectiveLevel", 1), quality = pick("quality", 1),
     }
     local pricing = type(NS.CalculateRecipePricing) == "function" and NS.CalculateRecipePricing(fullEntry) or nil
@@ -886,8 +910,9 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
         mainFrame.selectedRecipeIconBorder:Show()
     end
     local qHex = (type(NS.GetQualityHex) == "function" and NS.GetQualityHex(fullEntry.quality)) or "ffffff"
+    local hdrTag = prof ~= "" and ("  " .. ((NS.FormatProfessionShortTag and NS.FormatProfessionShortTag(prof, fullEntry.spec, true)) or ("|cff7dd3fc[" .. prof .. "]|r"))) or ""
     call(mainFrame.selectedRecipeHeader, "SetText", string.format("|cff%s%s|r%s |cff64748bLv %d|r  |cff94a3b8(%d online / %d total)|r",
-        qHex, sel, prof ~= "" and ("  |cff7dd3fc[" .. prof .. "]|r") or "", tonumber(fullEntry.effectiveLevel) or 1, onCnt, #rows))
+        qHex, sel, hdrTag, tonumber(fullEntry.effectiveLevel) or 1, onCnt, #rows))
     if mainFrame.selectedRecipeLinkBtn then mainFrame.selectedRecipeLinkBtn._recipeEntry, mainFrame.selectedRecipeLinkBtn._pricing = fullEntry, pricing end
     local ms = NS.FormatReagentsSummary(reagents, uiState.query)
     call(mainFrame.selectedMaterialsText, "SetText", ms ~= "" and ("|cff94a3b8Materials:|r |cffcbd5e1" .. ms .. "|r") or "|cff64748bMaterials: (not listed)|r")
@@ -901,7 +926,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.0.2")
+    local cur = tostring(NS.VERSION or "1.0.3")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end
@@ -1324,7 +1349,9 @@ local function buildRightColumn(f)
     f.newRecipeButtons = {}
     for i = 1, 4 do
         local rb = place(makeBtn(f.newRecipesCard, 196, 20, "ghost", ""), "TOPLEFT", f.newRecipesCard, "TOPLEFT", 8, -(26 + (i - 1) * 21))
-        if rb.label then call(rb.label, "ClearAllPoints"); place(rb.label, "LEFT", rb, "LEFT", 4, 0, "RIGHT", rb, "RIGHT", -4, 0); call(rb.label, "SetJustifyH", "LEFT") end
+        if rb.label then call(rb.label, "ClearAllPoints"); place(rb.label, "LEFT", rb, "LEFT", 4, 0, "RIGHT", rb, "RIGHT", -4, 0); call(rb.label, "SetJustifyH", "LEFT"); call(rb.label, "SetWordWrap", false); call(rb.label, "SetMaxLines", 1) end
+        rb:SetScript("OnEnter", function(self) self._hovered = true; applyFlatButtonVisuals(self); if self._recipeEntry and type(NS.ShowRecipeTooltip) == "function" then NS.ShowRecipeTooltip(self, self._recipeEntry) end end)
+        rb:SetScript("OnLeave", function(self) self._hovered = false; applyFlatButtonVisuals(self); hideTooltip() end)
         f.newRecipeButtons[i] = rb
     end
     f.mainSpotlightCards = {}
