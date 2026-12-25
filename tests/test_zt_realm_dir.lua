@@ -4967,7 +4967,7 @@ runTest("25. v1.1.3: Character Title Bar Profession + URL Lucide Link Button & P
     assertTrue(mockState.insertedLinks[1]:find("|Htrade:Player%-4372%-0009F001:4036:", 1) ~= nil, "inserted chat link is Xerotier's Engineering link")
 end)
 
-runTest("26. v1.1.5: Auto-Sort Players by Total Profession Progress for Filtered Profession", function()
+runTest("26. v1.1.6: Default Sort Order (Online -> Closest -> Highest Progress -> Alphabetical)", function()
     resetAddonState()
     local shard = NS.GetActiveShard()
 
@@ -4982,67 +4982,80 @@ runTest("26. v1.1.5: Auto-Sort Players by Total Profession Progress for Filtered
     assertEqual(#bsList, 12, "12 catalog Blacksmithing recipes collected")
     assertEqual(#engList, 12, "12 catalog Engineering recipes collected")
 
-    local function seedDualCrafter(name, bsCount, engCount, online)
+    local function seedDualCrafter(name, bsCount, engCount, online, zoneID, x, y)
         local norm = NS.NormalizeName(name)
         local recMap = {}
         for i = 1, bsCount do recMap[bsList[i]] = true end
         for i = 1, engCount do recMap[engList[i]] = true end
         shard.crafters[norm] = {
-            name = norm, profession = "Blacksmithing", zoneID = 1454, x = 0.50, y = 0.50,
+            name = norm, profession = "Blacksmithing",
+            zoneID = zoneID or 1454, x = x or 0.50, y = y or 0.50,
             lastSeen = online and mockState.now or (mockState.now - 3600),
             online = online,
             recipes = recMap,
         }
     end
 
-    -- Alpha has fewest BS (2) but MOST Engineering (10)
-    -- Bravo has medium BS (6) and medium Engineering (5)
-    -- Charlie has MOST BS (11) but fewest Engineering (2)
-    -- Offlinehigh has 9 BS (offline), Offlinelow has 1 BS (offline)
-    seedDualCrafter("Alpha-ForeverNormal", 2, 10, true)
-    seedDualCrafter("Bravo-ForeverNormal", 6, 5, true)
-    seedDualCrafter("Charlie-ForeverNormal", 11, 2, true)
-    seedDualCrafter("Offlinehigh-ForeverNormal", 9, 1, false)
-    seedDualCrafter("Offlinelow-ForeverNormal", 1, 1, false)
+    -- Local player is in Orgrimmar (1454) at (0.50, 0.50)
+    -- Closecrafter is right next to player (dist 0.00) with only 2 BS -> must beat farther crafters!
+    -- At equal distance (0.10 away): Charlie (11 BS, 2 Eng) vs Bravo (6 BS, 5 Eng) vs Alpha (2 BS, 10 Eng)
+    -- At equal distance (0.10) & equal BS (6): Aaron (6 BS) vs Bravo (6 BS) -> Alphabetical (Aaron before Bravo)
+    -- Offlinehigh (9 BS, offline) vs Offlinelow (1 BS, offline) -> Offline sorted by Highest Progress
+    seedDualCrafter("Closecrafter-ForeverNormal", 2, 2, true, 1454, 0.50, 0.50)
+    seedDualCrafter("Alpha-ForeverNormal", 2, 10, true, 1454, 0.60, 0.50)
+    seedDualCrafter("Bravo-ForeverNormal", 6, 5, true, 1454, 0.60, 0.50)
+    seedDualCrafter("Aaron-ForeverNormal", 6, 5, true, 1454, 0.60, 0.50)
+    seedDualCrafter("Charlie-ForeverNormal", 11, 2, true, 1454, 0.60, 0.50)
+    seedDualCrafter("Farzone-ForeverNormal", 12, 12, true, 1456, 0.50, 0.50) -- Thunder Bluff (different zone)
+    seedDualCrafter("Offlinehigh-ForeverNormal", 9, 1, false, 1454, 0.50, 0.50)
+    seedDualCrafter("Offlinelow-ForeverNormal", 1, 1, false, 1454, 0.50, 0.50)
     NS.TouchShardData(shard)
 
-    -- 1. Filtered to Blacksmithing: online auto-sorts Charlie (11) -> Bravo (6) -> Alpha (2), then offline Offlinehigh (9) -> Offlinelow (1)
+    -- 1. Filtered to Blacksmithing:
+    -- Online: Closecrafter (closest) -> Charlie (11 BS) -> Aaron (6 BS, A) -> Bravo (6 BS, B) -> Alpha (2 BS) -> Farzone (other zone)
+    -- Offline: Offlinehigh (9 BS) -> Offlinelow (1 BS)
     local bsCrafters = NS.GetRecipeCrafters(bsList[1], { profession = "Blacksmithing", now = mockState.now })
-    assertEqual(#bsCrafters, 5, "5 crafters for shared BS recipe")
-    assertEqual(bsCrafters[1].name, "charlie-forevernormal", "BS Rank 1: Charlie (highest BS progress)")
-    assertEqual(bsCrafters[2].name, "bravo-forevernormal", "BS Rank 2: Bravo (second BS progress)")
-    assertEqual(bsCrafters[3].name, "alpha-forevernormal", "BS Rank 3: Alpha (lowest online BS progress)")
-    assertEqual(bsCrafters[4].name, "offlinehigh-forevernormal", "BS Offline Rank 1: Offlinehigh (9 BS)")
-    assertEqual(bsCrafters[5].name, "offlinelow-forevernormal", "BS Offline Rank 2: Offlinelow (1 BS)")
-    assertTrue(bsCrafters[1].profProgressPct > bsCrafters[2].profProgressPct and bsCrafters[2].profProgressPct > bsCrafters[3].profProgressPct, "BS progress % strictly descending")
-    assertTrue(bsCrafters[1].formattedText:find("%%", 1) ~= nil, "online crafter row displays progress %")
-    assertTrue(bsCrafters[4].formattedText:find("%%", 1) ~= nil, "offline crafter row displays progress %")
+    assertEqual(#bsCrafters, 8, "8 crafters for shared BS recipe")
+    assertEqual(bsCrafters[1].name, "closecrafter-forevernormal", "Rank 1 (Closest): Closecrafter")
+    assertEqual(bsCrafters[2].name, "charlie-forevernormal", "Rank 2 (Equal dist, Highest BS): Charlie (11)")
+    assertEqual(bsCrafters[3].name, "aaron-forevernormal", "Rank 3 (Equal dist & BS, Alphabetical): Aaron")
+    assertEqual(bsCrafters[4].name, "bravo-forevernormal", "Rank 4 (Equal dist & BS, Alphabetical): Bravo")
+    assertEqual(bsCrafters[5].name, "alpha-forevernormal", "Rank 5 (Equal dist, Lowest BS): Alpha (2)")
+    assertEqual(bsCrafters[6].name, "farzone-forevernormal", "Rank 6 (Different zone): Farzone")
+    assertEqual(bsCrafters[7].name, "offlinehigh-forevernormal", "Offline Rank 1 (Highest BS): Offlinehigh (9)")
+    assertEqual(bsCrafters[8].name, "offlinelow-forevernormal", "Offline Rank 2: Offlinelow (1)")
+    assertTrue(bsCrafters[2].formattedText:find("%%", 1) ~= nil, "online crafter row displays progress %")
+    assertTrue(bsCrafters[7].formattedText:find("%%", 1) ~= nil, "offline crafter row displays progress %")
 
-    -- 2. Filtered to Engineering: same players auto-sort in REVERSE order: Alpha (10) -> Bravo (5) -> Charlie (2)!
+    -- 2. Filtered to Engineering: equidistant group flips to Alpha (10 Eng) -> Aaron (5) -> Bravo (5) -> Charlie (2)!
     local engCrafters = NS.GetRecipeCrafters(engList[1], { profession = "Engineering", now = mockState.now })
-    assertEqual(engCrafters[1].name, "alpha-forevernormal", "Eng Rank 1: Alpha (highest Eng progress)")
-    assertEqual(engCrafters[2].name, "bravo-forevernormal", "Eng Rank 2: Bravo (second Eng progress)")
-    assertEqual(engCrafters[3].name, "charlie-forevernormal", "Eng Rank 3: Charlie (lowest online Eng progress)")
+    assertEqual(engCrafters[1].name, "closecrafter-forevernormal", "Eng Rank 1 (Closest): Closecrafter")
+    assertEqual(engCrafters[2].name, "alpha-forevernormal", "Eng Rank 2 (Highest Eng): Alpha (10)")
+    assertEqual(engCrafters[3].name, "aaron-forevernormal", "Eng Rank 3 (Tie 5, Alphabetical): Aaron")
+    assertEqual(engCrafters[4].name, "bravo-forevernormal", "Eng Rank 4 (Tie 5, Alphabetical): Bravo")
+    assertEqual(engCrafters[5].name, "charlie-forevernormal", "Eng Rank 5 (Lowest Eng): Charlie (2)")
 
-    -- 3. QueryDirectory matchedPlayers auto-sorts by filtered profession progress
+    -- 3. QueryDirectory matchedPlayers follows identical Online -> Closest -> Highest Progress -> Alphabetical order
     local qBs = NS.QueryDirectory({ query = "a", scope = "players", profession = "Blacksmithing", now = mockState.now })
-    assertEqual(qBs.matchedPlayers[1].name, "charlie-forevernormal", "matchedPlayers BS #1: Charlie")
-    assertEqual(qBs.matchedPlayers[2].name, "bravo-forevernormal", "matchedPlayers BS #2: Bravo")
-    assertEqual(qBs.matchedPlayers[3].name, "alpha-forevernormal", "matchedPlayers BS #3: Alpha")
+    assertEqual(qBs.matchedPlayers[1].name, "closecrafter-forevernormal", "matchedPlayers BS #1 (Closest): Closecrafter")
+    assertEqual(qBs.matchedPlayers[2].name, "charlie-forevernormal", "matchedPlayers BS #2 (Highest BS): Charlie")
+    assertEqual(qBs.matchedPlayers[3].name, "aaron-forevernormal", "matchedPlayers BS #3 (Tie, Alpha): Aaron")
+    assertEqual(qBs.matchedPlayers[4].name, "bravo-forevernormal", "matchedPlayers BS #4 (Tie, Alpha): Bravo")
+    assertEqual(qBs.matchedPlayers[5].name, "alpha-forevernormal", "matchedPlayers BS #5: Alpha")
 
     local qEng = NS.QueryDirectory({ query = "a", scope = "players", profession = "Engineering", now = mockState.now })
-    assertEqual(qEng.matchedPlayers[1].name, "alpha-forevernormal", "matchedPlayers Eng #1: Alpha")
-    assertEqual(qEng.matchedPlayers[2].name, "bravo-forevernormal", "matchedPlayers Eng #2: Bravo")
-    assertEqual(qEng.matchedPlayers[3].name, "charlie-forevernormal", "matchedPlayers Eng #3: Charlie")
+    assertEqual(qEng.matchedPlayers[1].name, "closecrafter-forevernormal", "matchedPlayers Eng #1 (Closest): Closecrafter")
+    assertEqual(qEng.matchedPlayers[2].name, "alpha-forevernormal", "matchedPlayers Eng #2 (Highest Eng): Alpha")
+    assertEqual(qEng.matchedPlayers[3].name, "aaron-forevernormal", "matchedPlayers Eng #3 (Tie, Alpha): Aaron")
 
     -- 4. UI crafter hover tooltip shows exact filtered profession progress
     local f = NS.BuildUI(true)
     f:Show()
     NS.SelectProfession("Blacksmithing")
     NS.SelectRecipe(bsList[1])
-    assertEqual(f.crafterRows[1].entryData.name, "charlie-forevernormal", "UI crafter row #1 is Charlie")
+    assertEqual(f.crafterRows[2].entryData.name, "charlie-forevernormal", "UI crafter row #2 is Charlie")
     _G.GameTooltip.lines = {}
-    f.crafterRows[1]:GetScript("OnEnter")(f.crafterRows[1])
+    f.crafterRows[2]:GetScript("OnEnter")(f.crafterRows[2])
     local tip = table.concat(_G.GameTooltip.lines, "\n")
     assertTrue(tip:find("Blacksmithing Progress: 11 /", 1, true) ~= nil, "crafter tooltip displays Blacksmithing Progress: 11 / ...")
 end)

@@ -59,8 +59,8 @@ function NS.CompareSemVer(a, b)
     return 0
 end
 
-function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.1.5" end
-function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.1.5") > 0 end
+function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.1.6" end
+function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.1.6") > 0 end
 
 local function sanitizeRecipeName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~;]", "-") end
 local function sanitizeReagentName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~*;]", "-") end
@@ -785,7 +785,7 @@ end
 
 local function formatHB(hash, rev)
     local mapID, x, y = NS.GetPlayerLocation()
-    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.1.5"))
+    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.1.6"))
 end
 
 function NS.SendHeartbeat(immediate)

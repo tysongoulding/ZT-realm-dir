@@ -179,18 +179,16 @@ local function sortCrafterRows(rows, sortMode)
             if a.isPreferred and b.isPreferred and (a.preferredRank or 99) ~= (b.preferredRank or 99) then
                 return (a.preferredRank or 99) < (b.preferredRank or 99)
             end
-            local ap, bp = a.profProgressPct or 0, b.profProgressPct or 0
-            if math.abs(ap - bp) > 0.0001 then return ap > bp end
-            local al, bl = a.profLearnedCount or 0, b.profLearnedCount or 0
-            if al ~= bl then return al > bl end
         end
-        if a.sameZone ~= b.sameZone then return a.sameZone end
-        if a.distance ~= b.distance then return a.distance < b.distance end
-        if sortMode == "closest" then
-            local ap, bp = a.profProgressPct or 0, b.profProgressPct or 0
-            if math.abs(ap - bp) > 0.0001 then return ap > bp end
-            if a.statusRank ~= b.statusRank then return a.statusRank < b.statusRank end
+        if not a.isOffline then
+            if a.sameZone ~= b.sameZone then return a.sameZone end
+            if a.distance ~= b.distance then return a.distance < b.distance end
         end
+        local ap, bp = a.profProgressPct or 0, b.profProgressPct or 0
+        if math.abs(ap - bp) > 0.0001 then return ap > bp end
+        local al, bl = a.profLearnedCount or 0, b.profLearnedCount or 0
+        if al ~= bl then return al > bl end
+        if sortMode == "closest" and a.statusRank ~= b.statusRank then return a.statusRank < b.statusRank end
         return a.name < b.name
     end)
     return rows
@@ -487,6 +485,10 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
     for _, c in pairs(matchedPlayersMap) do matchedPlayers[#matchedPlayers + 1] = c end
     table.sort(matchedPlayers, function(a, b)
         if a.isOffline ~= b.isOffline then return not a.isOffline end
+        if not a.isOffline then
+            if a.sameZone ~= b.sameZone then return a.sameZone end
+            if a.distance ~= b.distance then return a.distance < b.distance end
+        end
         local ap, bp = a.profProgressPct or 0, b.profProgressPct or 0
         if math.abs(ap - bp) > 0.0001 then return ap > bp end
         local al, bl = a.profLearnedCount or 0, b.profLearnedCount or 0
@@ -1426,7 +1428,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.1.5")
+    local cur = tostring(NS.VERSION or "1.1.6")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end
