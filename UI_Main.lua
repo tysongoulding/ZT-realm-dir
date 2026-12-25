@@ -591,9 +591,11 @@ function NS.RenderServiceList()
             setTextureColor(row.statusDot, e.isOnline and THEME.statusOnline or THEME.statusOffline)
             local star = e.isSpotlight and ((U.ICON_STAR or "*") .. " ") or ""
             local roleTag = (e.role and e.role ~= "All") and (" |cff" .. (roleColors[e.role] or "94a3b8") .. "[" .. e.role .. "]|r") or ""
-            local catTag = " |cff7dd3fc[" .. tostring(e.category or "") .. "]|r"
+            local catIconPath = NS.SERVICE_ICONS and NS.SERVICE_ICONS[e.category] or nil
+            local catIcon = (catIconPath and NS.FormatLucideInlineIcon) and (NS.FormatLucideInlineIcon(catIconPath, 13) .. " ") or ""
+            local catTag = " " .. catIcon .. "|cff7dd3fc" .. tostring(e.category or "") .. "|r"
             if e.isOffline then
-                row.providerText:SetText(star .. "|cff777777" .. tostring(e.displayName or "") .. ((e.role and e.role ~= "All") and (" [" .. e.role .. "]") or "") .. " [" .. tostring(e.category or "") .. "]|r")
+                row.providerText:SetText(star .. "|cff777777" .. tostring(e.displayName or "") .. ((e.role and e.role ~= "All") and (" [" .. e.role .. "]") or "") .. "  " .. tostring(e.category or "") .. "|r")
                 row.feeText:SetText(e.fee ~= "" and ("|cff64748b" .. e.fee .. "|r") or "")
                 row.titleText:SetText("|cff777777" .. tostring(e.title or "") .. (e.note ~= "" and (" - " .. e.note) or "") .. "|r")
                 row.locText:SetText("|cff64748bOffline|r")
@@ -926,7 +928,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.0.5")
+    local cur = tostring(NS.VERSION or "1.0.6")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end

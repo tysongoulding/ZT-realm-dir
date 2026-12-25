@@ -3,21 +3,15 @@ if type(NS) ~= "table" then NS = {} end
 
 local trim, nowTime, MAX_PACKET_LEN = NS.Trim, NS.Now, NS.MAX_PACKET_LEN or 200
 
--- Real WoW Classic/Forever Icons & Curated 1-Click Service Presets
+-- Lucide Sky-Blue & Gold 64x64 RGBA TGA Icons & Curated 1-Click Service Presets
+local ICON_BASE = NS.LUCIDE_ICON_BASE or "Interface\\AddOns\\ZT-realm-dir\\Media\\Icons\\"
 NS.SERVICE_ICONS = {
-    All = "Interface\\Icons\\INV_Misc_GroupLooking",
-    Dungeons = "Interface\\Icons\\INV_Helmet_06",
-    Raids = "Interface\\Icons\\INV_Misc_Head_Dragon_01",
-    Portals = "Interface\\Icons\\Spell_Arcane_PortalOrgrimmar",
-    ["Water (55)"] = "Interface\\Icons\\INV_Drink_18",
-    Summons = "Interface\\Icons\\Spell_Shadow_Twilight",
-    Keys = "Interface\\Icons\\INV_Misc_Key_14",
-    Lockpicking = "Interface\\Icons\\Spell_Nature_MoonKey",
-    ["World Buffs"] = "Interface\\Icons\\Spell_Holy_GreaterBlessingofKings",
-    ["Quests & Mounts"] = "Interface\\Icons\\Ability_Mount_Dreadsteed",
-    ["Boosts & Carries"] = "Interface\\Icons\\Spell_Holy_FlashHeal",
-    Cooldowns = "Interface\\Icons\\INV_Misc_PocketWatch_01",
-    ["Escorts & Guard"] = "Interface\\Icons\\Ability_Warrior_DefensiveStance",
+    All = ICON_BASE .. "layout-grid",
+    ["Dungeons & Raids"] = ICON_BASE .. "castle",
+    ["Travel & Water"] = ICON_BASE .. "compass",
+    ["Keys & Lockpicking"] = ICON_BASE .. "key-round",
+    Cooldowns = ICON_BASE .. "hourglass",
+    ["Quests & Escorts"] = ICON_BASE .. "scroll-text",
 }
 NS.SERVICE_ROLE_COLORS = { All = "94a3b8", Tank = "38bdf8", Healer = "22c55e", DPS = "f59e0b" }
 
@@ -25,18 +19,11 @@ local ROLE_TO_CODE = { All = "A", Tank = "T", Healer = "H", DPS = "D" }
 local CODE_TO_ROLE = { A = "All", T = "Tank", H = "Healer", D = "DPS" }
 
 NS.SERVICE_PRESETS = {
-    Dungeons = { "Tank for Hire", "Healer for Hire", "DPS for Hire", "DM North Library/Tribute", "Strat Live Orb Run", "Scholomance", "BRD Arena/Emperor" },
-    Raids = { "Raid Tank for Hire", "Raid Healer for Hire", "Raid DPS for Hire", "Molten Core", "BWL / Onyxia", "ZG / AQ20", "Barrow Deeps / Hyjal" },
-    Portals = { "Portal: Orgrimmar", "Portal: Stormwind", "Portal: Ironforge", "Portal: Undercity", "Portal: Thunder Bluff", "Portal: Darnassus" },
-    ["Water (55)"] = { "Conjured Crystal Water (55)", "Conjured Cinnamon Roll (55)", "Water 55 + Food Bundle" },
-    Summons = { "Summon: DM North", "Summon: Felwood Songflower", "Summon: Booty Bay (ZG)", "Summon: Blackrock Mountain", "Summon: Silithus", "Summon: Winterspring", "Summon: Kargath / LHC" },
-    Keys = { "UBRS Key (Seal of Ascension)", "Scholomance Skeleton Key", "ZF Mallet", "DM North / Crescent Key", "BRD Shadowforge Key", "Maraudon Scepter", "Onyxia / MC Douse" },
-    Lockpicking = { "Lockpicking 300 (Eternium/Thorium)", "Dungeon Door Unlock (Scholo/BRD/DM)", "Heavy Junkbox Opening" },
-    ["World Buffs"] = { "DMN Tribute Buffs (Cleared ID)", "Songflower Timer + Summon", "MC Aqual Quintessence Douse", "Onyxia / Rend / ZG Drop" },
-    ["Quests & Mounts"] = { "Warlock Dreadsteed Ritual", "Paladin Charger Ritual", "Onyxia / BWL Attunement", "Elite Quest Help" },
-    ["Boosts & Carries"] = { "Maraudon 1-Pull Boost", "SM Cath / Armory Boost", "ZF Graveyard Boost", "Stratholme / ZG Boost", "Stockades Boost" },
+    ["Dungeons & Raids"] = { "Tank for Hire", "Healer for Hire", "DPS for Hire", "DM North Library/Tribute", "Raid Fill (MC/BWL/Ony/ZG)", "Dungeon Boost / Carry" },
+    ["Travel & Water"] = { "Portal: Orgrimmar / Stormwind", "Portal: Ironforge / Undercity", "Summon: DM North / BRM", "Summon: Booty Bay / Silithus", "Conjured Crystal Water (55)", "Water 55 + Food Bundle" },
+    ["Keys & Lockpicking"] = { "UBRS Key (Seal of Ascension)", "Scholomance Skeleton Key", "ZF Mallet", "DM North / Crescent Key", "BRD Shadowforge / Mara Scepter", "Lockpicking 300 (Boxes & Doors)" },
     Cooldowns = { "Arcanite Bar Transmute CD", "Mooncloth CD", "Salt Shaker / Deeprock Salt CD" },
-    ["Escorts & Guard"] = { "Hardcore Safe Escort", "PvP Zone Bodyguard", "Gurubashi Arena Chest Guard" },
+    ["Quests & Escorts"] = { "Warlock Dreadsteed Ritual", "Paladin Charger Ritual", "Onyxia / BWL Attunement", "Elite Quest Help", "Hardcore Safe Escort", "PvP Zone Bodyguard" },
 }
 
 local function sanitizeField(val, maxLen)

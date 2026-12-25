@@ -11,7 +11,7 @@ Find crafters, specializations, and player services across your realm without sp
 ## What It Does
 
 - **Full Crafting Directory** — Browse all 2,376 WoW: Forever recipes across 7 crafting professions, filter by item, material, level, quality, or specialization, and right-click online crafters to whisper.
-- **Services Hub** — Switch to the **Services** tab to find or list player services across 12 categories (Dungeons, Raids, Portals, Water 55, Summons, Keys, Lockpicking, World Buffs, Quests & Mounts, Boosts & Carries, Cooldowns, and Escorts) with role filters and 1-click presets.
+- **Services Hub** — Switch to the **Services** tab to find or list player services across 5 categories (Dungeons & Raids, Travel & Water, Keys & Lockpicking, Cooldowns, and Quests & Escorts) with role filters and 1-click presets.
 - **Auctionator Integration** — Displays live craft cost and profit on selected recipes with a 1-click **Create Auctionator Shopping List** button.
 - **Quiet Background Sync** — Automatically scans your professions when you open them and syncs changes silently in the background across your faction and realm with zero chat spam.
 - **Personal Tip & Craft Log** — Privately tracks the items you craft and tips you earn per character.

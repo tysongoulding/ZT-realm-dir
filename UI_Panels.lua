@@ -467,7 +467,7 @@ local function buildServiceLinkerPanel(f)
     f.serviceLinkerPanel, f.serviceLinkerCloseBtn = slp, closeBtn
 
     local function stepCategory(delta)
-        local cats = NS.SERVICE_CATEGORIES or { "Dungeons" }
+        local cats = NS.SERVICE_CATEGORIES or { "Dungeons & Raids" }
         local curIdx = 1
         for i = 1, #cats do if cats[i] == uiState.serviceFormCategory then curIdx = i; break end end
         local nextIdx = ((curIdx - 1 + delta) % #cats) + 1
@@ -476,7 +476,7 @@ local function buildServiceLinkerPanel(f)
 
     local cLbl = place(addText(slp, "GameFontNormalSmall", "|cffcbd5e1Category:|r"), "TOPLEFT", slp, "TOPLEFT", 12, -48)
     f.serviceCatPrevBtn = place(makeBtn(slp, 24, 22, "default", "<", function() stepCategory(-1) end), "LEFT", cLbl, "RIGHT", 10, 0)
-    f.serviceCatSelectBtn = place(makeBtn(slp, 190, 22, "pill", "|cffffd100Dungeons|r", function() stepCategory(1) end), "LEFT", f.serviceCatPrevBtn, "RIGHT", 4, 0)
+    f.serviceCatSelectBtn = place(makeBtn(slp, 190, 22, "pill", "|cffffd100Dungeons & Raids|r", function() stepCategory(1) end), "LEFT", f.serviceCatPrevBtn, "RIGHT", 4, 0)
     f.serviceCatNextBtn = place(makeBtn(slp, 24, 22, "default", ">", function() stepCategory(1) end), "LEFT", f.serviceCatSelectBtn, "RIGHT", 4, 0)
 
     place(addText(slp, "GameFontNormalSmall", "|cff94a3b81-Click Presets:|r"), "TOPLEFT", slp, "TOPLEFT", 12, -74)

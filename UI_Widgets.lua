@@ -94,7 +94,7 @@ NS.UIState = {
     selectedServiceCategory = nil, serviceRoleFilter = "All", serviceQuery = "",
     serviceOnlineOnly = false, serviceSortMode = "online_first",
     serviceScrollOffset = 0, serviceCatScrollOffset = 0, serviceLinkerOpen = false,
-    serviceFormCategory = "Dungeons", serviceFormRole = "All",
+    serviceFormCategory = "Dungeons & Raids", serviceFormRole = "All",
     lastServiceQueryResult = nil, lastServiceFilterSig = nil,
 }
 

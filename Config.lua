@@ -2,7 +2,7 @@ local ADDON_NAME, NS = ...
 if type(NS) ~= "table" then NS = {} end
 
 NS.ADDON_NAME = ADDON_NAME or "ZT-realm-dir"
-NS.VERSION = "1.0.5"
+NS.VERSION = "1.0.6"
 NS.ICON_TEXTURE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon"
 NS.LUCIDE_ICON_BASE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icons\\"
 NS.PREFIX = "ZTRDIR"
@@ -59,9 +59,8 @@ NS.SPECIALIZATION_META = {
     GB  = { code = "GB",  name = "Goblin Engineering",         profession = "Engineering",    icon = "bomb" },
 }
 NS.SERVICE_CATEGORIES = {
-    "Dungeons", "Raids", "Portals", "Water (55)", "Summons", "Keys",
-    "Lockpicking", "World Buffs", "Quests & Mounts", "Boosts & Carries",
-    "Cooldowns", "Escorts & Guard",
+    "Dungeons & Raids", "Travel & Water", "Keys & Lockpicking",
+    "Cooldowns", "Quests & Escorts",
 }
 NS.SERVICE_ROLES = { "All", "Tank", "Healer", "DPS" }
 NS.SERVER_TYPES = { "normal", "pvp", "rp", "hardcore" }
@@ -80,6 +79,21 @@ for i = 1, #NS.SERVICE_CATEGORIES do
     SVC_CAT_BY_LOWER[cat:lower()] = cat
     SVC_CAT_INDEX[cat] = i
 end
+local SVC_CAT_ALIASES = {
+    dungeons = "Dungeons & Raids", dungeon = "Dungeons & Raids",
+    raids = "Dungeons & Raids", raid = "Dungeons & Raids",
+    ["boosts & carries"] = "Dungeons & Raids", boosts = "Dungeons & Raids", carries = "Dungeons & Raids",
+    portals = "Travel & Water", portal = "Travel & Water",
+    ["water (55)"] = "Travel & Water", ["water 55"] = "Travel & Water", water = "Travel & Water",
+    summons = "Travel & Water", summon = "Travel & Water", travel = "Travel & Water",
+    ["portals & water"] = "Travel & Water", ["summons & portals"] = "Travel & Water",
+    keys = "Keys & Lockpicking", key = "Keys & Lockpicking",
+    lockpicking = "Keys & Lockpicking", lockpick = "Keys & Lockpicking",
+    cooldown = "Cooldowns", cd = "Cooldowns", transmute = "Cooldowns",
+    ["quests & mounts"] = "Quests & Escorts", quests = "Quests & Escorts", mounts = "Quests & Escorts",
+    ["escorts & guard"] = "Quests & Escorts", escorts = "Quests & Escorts", guard = "Quests & Escorts",
+}
+for alias, canon in pairs(SVC_CAT_ALIASES) do SVC_CAT_BY_LOWER[alias] = canon end
 for i = 1, #NS.SERVICE_ROLES do
     SVC_ROLE_BY_LOWER[NS.SERVICE_ROLES[i]:lower()] = NS.SERVICE_ROLES[i]
 end
