@@ -646,7 +646,7 @@ function NS.RefreshMyProfessionButtons()
             if type(mainFrame.headerBar.GetFrameLevel) == "function" then pcall(call, btn, "SetFrameLevel", (tonumber(mainFrame.headerBar:GetFrameLevel()) or 1) + 4) end
             call(btn, "ClearAllPoints")
             if s == 1 then
-                btn:SetPoint("LEFT", mainFrame.myProfsContainer or mainFrame.myProfsLabel, mainFrame.myProfsContainer and "LEFT" or "RIGHT", mainFrame.myProfsContainer and 0 or 8, 0)
+                btn:SetPoint("LEFT", mainFrame.myProfsContainer or mainFrame.headerBar, "LEFT", mainFrame.myProfsContainer and 0 or 402, 0)
             else
                 btn:SetPoint("LEFT", mainFrame.myProfButtons[s - 1], "RIGHT", gap, 0)
             end
@@ -1493,7 +1493,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.1.7")
+    local cur = tostring(NS.VERSION or "1.1.8")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end
@@ -1727,7 +1727,8 @@ local function buildHeader(f, shardLabel)
     f.settingsBtn = place(makeBtn(f.headerBar, 64, 22, "pill", "Settings", function() if NS.ToggleSettingsPanel then NS.ToggleSettingsPanel() end end), "RIGHT", f.closeBtn, "LEFT", -6, 0)
     f.tipsBtn = place(makeBtn(f.headerBar, 46, 22, "pill", "Tips", function() if NS.ToggleTipsPanel then NS.ToggleTipsPanel() end end), "RIGHT", f.settingsBtn, "LEFT", -6, 0)
     f.myProfsLabel = place(addText(f.headerBar, "GameFontHighlightSmall", "|cff94a3b8My Profs:|r"), "LEFT", f.versionText, "RIGHT", 12, 0)
-    f.myProfsContainer = place(makeBox(f.headerBar, 350, 24), "LEFT", f.myProfsLabel, "RIGHT", 8, 0, "RIGHT", f.tipsBtn, "LEFT", -8, 0)
+    -- Anchor strictly to Frames (headerBar & tipsBtn), NEVER to a FontString Region, so protected SecureActionButtonTemplate pills never fail SetPoint
+    f.myProfsContainer = place(makeBox(f.headerBar, 336, 24), "LEFT", f.headerBar, "LEFT", 402, 0, "RIGHT", f.tipsBtn, "LEFT", -8, 0)
     f.myProfEmptyText = place(addText(f.myProfsContainer, "GameFontHighlightSmall", "|cff64748bNo crafting profs|r"), "LEFT", f.myProfsContainer, "LEFT", 0, 0)
     f.myProfEmptyText:Hide(); f.myProfButtons = {}
 end

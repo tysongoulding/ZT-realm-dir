@@ -59,8 +59,8 @@ function NS.CompareSemVer(a, b)
     return 0
 end
 
-function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.1.7" end
-function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.1.7") > 0 end
+function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.1.8" end
+function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.1.8") > 0 end
 
 local function sanitizeRecipeName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~;]", "-") end
 local function sanitizeReagentName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~*;]", "-") end
@@ -332,7 +332,7 @@ function NS.GetPlayerCraftingProfessions()
     end
 
     local function isKnownSpellID(spellID)
-        if not spellID then return true end
+        if not spellID then return false end
         local checked, known = false, false
         for _, fn in ipairs({ type(C_SpellBook) == "table" and C_SpellBook.IsSpellKnown or false, type(IsPlayerSpell) == "function" and IsPlayerSpell or false }) do
             if type(fn) == "function" then local ok, res = pcall(fn, spellID); if ok then checked = true; if res == true then known = true end end end
@@ -340,7 +340,7 @@ function NS.GetPlayerCraftingProfessions()
         if (not checked) and type(IsSpellKnown) == "function" then
             local ok, res = pcall(IsSpellKnown, spellID); if ok then checked, known = true, res == true end
         end
-        return (not checked) or known
+        return checked and known
     end
 
     -- 1. GetProfessions()
@@ -827,7 +827,7 @@ end
 
 local function formatHB(hash, rev)
     local mapID, x, y = NS.GetPlayerLocation()
-    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.1.7"))
+    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.1.8"))
 end
 
 function NS.SendHeartbeat(immediate)

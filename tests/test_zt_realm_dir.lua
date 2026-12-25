@@ -5114,6 +5114,28 @@ runTest("27. v1.1.7: My Profs Header Shard Fallback, Live Progress % & Right-Cli
     assertEqual(f.charProgressCard:IsShown(), true, "right-clicking My Profs pill opens 5-tier charProgressCard")
     assertTrue(f.charProgressCard.nameText:GetText():find("Xerotier", 1, true) ~= nil, "charProgressCard shows Xerotier")
     assertEqual(NS.UIState.selectedCharProgressProf, "Blacksmithing", "charProgressCard focuses Blacksmithing")
+
+    -- 4. Regression guard: protected My Profs container & buttons MUST NOT anchor to any FontString/Texture Region
+    local function assertFrameOnlyAnchorChain(widget, label)
+        local cur = widget
+        local hops = 0
+        while cur and cur._points and cur._points[1] and hops < 10 do
+            local target = cur._points[1][2]
+            if not target or target == _G.UIParent then break end
+            assertTrue(target._type ~= "FontString" and target._type ~= "Texture",
+                label .. " must not anchor to Region (" .. tostring(target._type) .. ")")
+            cur = target
+            hops = hops + 1
+        end
+    end
+    assertFrameOnlyAnchorChain(f.myProfsContainer, "myProfsContainer")
+    assertFrameOnlyAnchorChain(b1, "myProfButtons[1]")
+
+    -- 5. Regression guard: unlearned C_Spell.GetSpellInfo with nil spellID must NOT add phantom Tailoring(0)
+    mockState.modernSpellInfo["Tailoring"] = { name = "Tailoring", spellID = nil }
+    local profsNoPhantom = NS.GetPlayerCraftingProfessions()
+    assertEqual(#profsNoPhantom, 1, "unlearned Tailoring with nil spellID is not falsely detected")
+    mockState.modernSpellInfo["Tailoring"] = nil
 end)
 
 -- ============================================================================

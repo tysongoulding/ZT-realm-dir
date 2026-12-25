@@ -2,7 +2,7 @@ local ADDON_NAME, NS = ...
 if type(NS) ~= "table" then NS = {} end
 
 NS.ADDON_NAME = ADDON_NAME or "ZT-realm-dir"
-NS.VERSION = "1.1.7"
+NS.VERSION = "1.1.8"
 NS.ICON_TEXTURE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon"
 NS.LUCIDE_ICON_BASE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icons\\"
 NS.RECOMMENDED_STAR_ICON = NS.LUCIDE_ICON_BASE .. "star"
