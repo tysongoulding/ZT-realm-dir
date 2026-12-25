@@ -7,7 +7,7 @@
   - All 7 professions are immediately browsable and searchable by recipe name, crafting material, or player name: **Alchemy (196)**, **Blacksmithing (487)**, **Enchanting (261)**, **Engineering (276)**, **Leatherworking (571)**, **Tailoring (453)**, and **Cooking (132)**.
   - Smart ranking surfaces recipes with online spotlighted crafters and online crafters first, followed by total crafters and the full WoW: Forever catalog (`minSkill` / A-Z).
   - Catalog-assisted backfill automatically populates missing `reagents`, per-reagent `itemID`s, `profession`, `spellID`, `itemID`, `reqLevel`, `effectiveLevel`, and `quality` when linking recipes (`/ztrd link`), ingesting `REC:` packets, or passively parsing Trade chat.
-- **Persistent & User-Locked "Seen in Trade" Crafters (`Sync.lua`, `Snapshot.lua`, `UI.lua`)**:
+- **Persistent & User-Locked "Seen in Trade" Crafters (`Sync.lua`, `Snapshot.lua`, `UI_Main.lua`)**:
   - Passively learns crafting links advertised in Trade chat (`source = "trade"`, `localOnly = true`).
   - **Persistent locally**: Trade-discovered crafters are **never deleted** after `TRADE_WINDOW` (`20 min`) — they transition from amber `Seen in Trade` (whisperable) to muted grey `Offline (Trade)` (non-whisperable, permanently retained in your personal `ZTRealmDirDB` so your local directory grows more complete over time).
   - **Strictly user-locked**: Trade-discovered crafters are **never relayed over P2P** (`CREC:` / `DREQ:` replies) and **never exported** in `ZTRealmDirSnapshot`. If a Trade crafter later installs `ZT-realm-dir` and sends `HB:` / `REC:` / `CREC:`, they cleanly upgrade to verified `source = "addon"`.
@@ -71,7 +71,9 @@
    ├── Snapshot.lua
    ├── Sync.lua
    ├── Tips.lua
-   └── UI.lua
+   ├── UI_Widgets.lua
+   ├── UI_Main.lua
+   └── UI_Panels.lua
    ```
 2. Open `Config.lua` and verify:
    - `NS.REALM_SERVER_TYPES` with your exact normalized WoW: Forever realm names (lowercase, spaces removed).
@@ -95,7 +97,7 @@ All commands work with `/ztrealmdir`, `/ztrd`, `/rd` (plus backward-compatible a
 
 ## Verification
 ```bash
-for f in Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Tips.lua UI.lua; do
+for f in Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Tips.lua UI_Widgets.lua UI_Main.lua UI_Panels.lua; do
   luac -p "$f"
 done
 luac -p tests/test_zt_realm_dir.lua

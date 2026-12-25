@@ -697,7 +697,9 @@ loadAddonFile("Connectors.lua")
 loadAddonFile("Snapshot.lua")
 loadAddonFile("Sync.lua")
 loadAddonFile("Tips.lua")
-loadAddonFile("UI.lua")
+loadAddonFile("UI_Widgets.lua")
+loadAddonFile("UI_Main.lua")
+loadAddonFile("UI_Panels.lua")
 
 local function resetAddonState()
     ZTRealmDirDB = nil
@@ -1837,7 +1839,7 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
         assertTrue(b.accentBar ~= nil, p .. " sidebar button has gold accent bar")
     end
 
-    -- 6. Verify ZERO non-ASCII bytes in UI.lua, Config.lua & RecipesCatalog.lua source
+    -- 6. Verify ZERO non-ASCII bytes across all modular UI & core addon source files
     local function verifyPureAscii(path)
         local fh = assert(io.open(path, "rb"))
         local src = fh:read("*a")
@@ -1849,7 +1851,9 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
             end
         end
     end
-    verifyPureAscii(baseDir .. "/UI.lua")
+    verifyPureAscii(baseDir .. "/UI_Widgets.lua")
+    verifyPureAscii(baseDir .. "/UI_Main.lua")
+    verifyPureAscii(baseDir .. "/UI_Panels.lua")
     verifyPureAscii(baseDir .. "/Config.lua")
     verifyPureAscii(baseDir .. "/RecipesCatalog.lua")
     verifyPureAscii(baseDir .. "/Connectors.lua")

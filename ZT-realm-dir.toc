@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: ZT-realm-dir
 ## Notes: WoW: Forever 3-column professions directory with 8-shard admin isolation, NIST SP 800-208 PQC spotlights, reagent search, Auctionator connector, and scalable P2P sync.
-## Version: 0.8.1
+## Version: 0.9.0
 ## IconTexture: Interface\AddOns\ZT-realm-dir\Media\Icon
 ## OptionalDeps: Auctionator
 ## SavedVariables: ZTRealmDirDB, ZTRealmDirSnapshot
@@ -14,4 +14,6 @@ Connectors.lua
 Snapshot.lua
 Sync.lua
 Tips.lua
-UI.lua
+UI_Widgets.lua
+UI_Main.lua
+UI_Panels.lua
