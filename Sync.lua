@@ -16,7 +16,7 @@ local prefixRegistered, channelFiltersInstalled = false, false
 local heartbeatTimerHandle, loginDreqTimerHandle, sendQueueTicker = nil, nil, nil
 local sendQueue, sendQueueKeys = {}, {}
 local lastReqSentAt, lastDreqSentAt = 0, 0
-local requestedHashByPeer, spotChunkBuffers, signedSpotChunkBuffers = {}, {}, {}
+local requestedHashByPeer, spotChunkBuffers, signedSpotChunkBuffers, profLinkChunkBuffers = {}, {}, {}, {}
 local lastSpotRelayByPeer, lastSpotRelayVerByPeer, activePeersSeen = {}, {}, {}
 local lastIncomingDreqBySender, lastIncomingReqBySender, lastIncomingNeedBySender = {}, {}, {}
 local pendingDirectoryReplies, guildRelayedSpotVersion, pendingGuildSpotRelay = {}, {}, nil
@@ -59,8 +59,8 @@ function NS.CompareSemVer(a, b)
     return 0
 end
 
-function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.1.2" end
-function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.1.2") > 0 end
+function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.1.3" end
+function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.1.3") > 0 end
 
 local function sanitizeRecipeName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~;]", "-") end
 local function sanitizeReagentName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~*;]", "-") end
@@ -458,8 +458,8 @@ end
 local function ensureCrafterRecord(normName, shardKey)
     local shard = NS.GetActiveShard(shardKey)
     local rec = shard.crafters[normName]
-    if type(rec) ~= "table" then rec = { recipes = {}, professions = {} }; shard.crafters[normName] = rec
-    else ensureTables(rec, { "recipes", "professions" }) end
+    if type(rec) ~= "table" then rec = { recipes = {}, professions = {}, profLinks = {} }; shard.crafters[normName] = rec
+    else ensureTables(rec, { "recipes", "professions", "profLinks" }) end
     return rec, shard
 end
 
@@ -636,9 +636,12 @@ function NS.DeduplicateShardEntities(shard)
                     if type(dst) ~= "table" then
                         shard.crafters[canon] = rec
                     else
-                        ensureTables(dst, { "recipes", "professions" })
+                        ensureTables(dst, { "recipes", "professions", "profLinks" })
                         for rName, on in pairs(rec.recipes or {}) do if on then dst.recipes[rName] = true end end
                         for pName, on in pairs(rec.professions or {}) do if on then dst.professions[pName] = true end end
+                        for pName, pLink in pairs(rec.profLinks or {}) do
+                            if type(pLink) == "string" and pLink ~= "" and not dst.profLinks[pName] then dst.profLinks[pName] = pLink end
+                        end
                         if rec.source == "addon" then dst.source, dst.localOnly, dst.tradeExpired = "addon", nil, nil end
                         if (tonumber(rec.lastSeen) or 0) > (tonumber(dst.lastSeen) or 0) then
                             dst.lastSeen = rec.lastSeen
@@ -699,7 +702,12 @@ function NS.HydrateLocalCatalogToShard()
     local mapID, x, y = NS.GetPlayerLocation()
     rec.source, rec.localOnly, rec.tradeExpired, rec.online = "addon", nil, nil, true
     rec.zoneID, rec.x, rec.y, rec.lastSeen = mapID, x, y, nowTime()
-    rec.catalogHash, rec.catalogRev, rec.recipes, rec.professions = hash, charDB.catalogRev or 0, {}, {}
+    rec.catalogHash, rec.catalogRev, rec.recipes, rec.professions, rec.profLinks = hash, charDB.catalogRev or 0, {}, {}, {}
+    for pName, pData in pairs(charDB.professions or {}) do
+        if type(pData) == "table" and type(pData.profLink) == "string" and pData.profLink ~= "" then
+            rec.profLinks[pName] = pData.profLink
+        end
+    end
     for rName, e in pairs(catalog) do
         attachCrafterProf(rec, e.profession)
         linkRecipeToCrafter(shard, rec, rName, e.profession, e.link, e.reagents, e.addedAt, e.spellID, e.itemID)
@@ -777,7 +785,7 @@ end
 
 local function formatHB(hash, rev)
     local mapID, x, y = NS.GetPlayerLocation()
-    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.1.2"))
+    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.1.3"))
 end
 
 function NS.SendHeartbeat(immediate)
@@ -826,7 +834,126 @@ local function inferProfessionFromRecipes(scannedRecipes)
     return bestProf
 end
 
-local function commitScannedProfession(profName, scannedRecipes, forceBroadcast, rank, maxRank, skillLineID)
+local function normalizeTradeLink(raw, profName)
+    if type(raw) ~= "string" or raw == "" then return nil, nil end
+    local cleaned = raw:gsub("[\r\n]", "")
+    local payload = cleaned:match("|H(trade:[^|]+)|h")
+    if not payload then
+        local direct = trim(cleaned)
+        if direct:match("^trade:[^|]+$") then payload = direct end
+    end
+    if not payload or #payload < 6 or #payload > 1200 then return nil, nil end
+    local normProf = (NS.NormalizeProfession and NS.NormalizeProfession(profName)) or trim(tostring(profName or "Profession"))
+    if normProf == "" then normProf = "Profession" end
+    local fullLink = cleaned:find("|Htrade:", 1, true) and cleaned or ("|cffffd000|H" .. payload .. "|h[" .. normProf .. "]|h|r")
+    return fullLink, payload
+end
+
+local function captureOpenTradeSkillLink(profName)
+    local raw = nil
+    if type(C_TradeSkillUI) == "table" and type(C_TradeSkillUI.GetTradeSkillListLink) == "function" then
+        local ok, res = pcall(C_TradeSkillUI.GetTradeSkillListLink)
+        if ok and type(res) == "string" and res ~= "" then raw = res end
+    end
+    if (not raw or raw == "") and type(GetTradeSkillListLink) == "function" then
+        local ok, res = pcall(GetTradeSkillListLink)
+        if ok and type(res) == "string" and res ~= "" then raw = res end
+    end
+    if not raw or raw == "" then return nil end
+    local fullLink = normalizeTradeLink(raw, profName)
+    return fullLink
+end
+
+function NS.BuildProfessionLinkPackets(profName, profLink)
+    local normProf = (NS.NormalizeProfession and NS.NormalizeProfession(profName)) or nil
+    if not normProf then return {} end
+    local _, payload = normalizeTradeLink(profLink, normProf)
+    if not payload then return {} end
+    local shortCode = (NS.PROFESSION_SHORT and NS.PROFESSION_SHORT[normProf]) or normProf:sub(1, 4):upper()
+    local maxBody = MAX_PACKET_LEN - #("PL:" .. shortCode .. "|16|16|")
+    if maxBody < 16 then return {} end
+    local chunks, pos = {}, 1
+    while pos <= #payload do
+        chunks[#chunks + 1] = payload:sub(pos, pos + maxBody - 1)
+        pos = pos + maxBody
+    end
+    if #chunks == 0 or #chunks > 16 then return {} end
+    local packets = {}
+    for i = 1, #chunks do
+        local pkt = string.format("PL:%s|%d|%d|%s", shortCode, i, #chunks, chunks[i])
+        if #pkt <= MAX_PACKET_LEN then packets[#packets + 1] = pkt end
+    end
+    return packets
+end
+
+local function queueProfessionLinks(onlyProf, chatType, target)
+    local charDB = NS.EnsureCharDB()
+    local queued = 0
+    for pName, pData in pairs(charDB.professions or {}) do
+        if (not onlyProf or onlyProf == pName) and type(pData) == "table" and type(pData.profLink) == "string" and pData.profLink ~= "" then
+            local pkts = NS.BuildProfessionLinkPackets(pName, pData.profLink)
+            for i = 1, #pkts do
+                if NS.EnqueuePacket(pkts[i], chatType or "BROADCAST", target, "PL:" .. pName .. ":" .. i .. ":" .. tostring(target or "ALL")) then
+                    queued = queued + 1
+                end
+            end
+        end
+    end
+    return queued
+end
+
+function NS.GetCharacterProfessionLink(nameOrNorm, profName)
+    local normProf = (NS.NormalizeProfession and NS.NormalizeProfession(profName)) or nil
+    if not normProf then return nil, nil end
+    local raw = trim(tostring(nameOrNorm or ""))
+    if raw == "" then return nil, nil end
+    local shard = NS.GetActiveShard()
+    local norm = (NS.NormalizeName and NS.NormalizeName(raw)) or raw:lower()
+    local cr = shard and shard.crafters and shard.crafters[norm] or nil
+    if not cr and shard and shard.crafters then
+        local q = raw:lower()
+        for k, v in pairs(shard.crafters) do
+            local dn = ((NS.FormatDisplayName and NS.FormatDisplayName(k)) or k):lower()
+            if k:lower() == q or dn == q then norm, cr = k, v; break end
+        end
+    end
+    local link = (type(cr) == "table" and type(cr.profLinks) == "table") and cr.profLinks[normProf] or nil
+    if (not link or link == "") and norm == NS.GetLocalPlayerKey() then
+        local cdb = type(ZTRealmDirCharDB) == "table" and ZTRealmDirCharDB.professions and ZTRealmDirCharDB.professions[normProf]
+        if type(cdb) == "table" and type(cdb.profLink) == "string" and cdb.profLink ~= "" then link = cdb.profLink end
+    end
+    if type(link) ~= "string" or link == "" then return nil, nil end
+    return normalizeTradeLink(link, normProf)
+end
+
+function NS.OpenCharacterProfessionLink(nameOrNorm, profName)
+    local normProf = (NS.NormalizeProfession and NS.NormalizeProfession(profName)) or nil
+    if not normProf then return false, "invalid_profession" end
+    local fullLink, payload = NS.GetCharacterProfessionLink(nameOrNorm, normProf)
+    if fullLink and payload then
+        if type(IsShiftKeyDown) == "function" and IsShiftKeyDown() and type(NS.InsertLinkIntoChat) == "function" then
+            NS.InsertLinkIntoChat(fullLink)
+            return true, "linked_chat", fullLink
+        end
+        if type(SetItemRef) == "function" then
+            local ok = pcall(SetItemRef, payload, fullLink, "LeftButton")
+            if ok then return true, "opened_link", fullLink end
+        end
+        return false, "no_setitemref", fullLink
+    end
+    local norm = (NS.NormalizeName and NS.NormalizeName(nameOrNorm)) or tostring(nameOrNorm or ""):lower()
+    if norm == NS.GetLocalPlayerKey() then
+        local cdb = type(ZTRealmDirCharDB) == "table" and ZTRealmDirCharDB.professions and ZTRealmDirCharDB.professions[normProf]
+        local slID = type(cdb) == "table" and tonumber(cdb.skillLineID) or nil
+        if slID and type(C_TradeSkillUI) == "table" and type(C_TradeSkillUI.OpenTradeSkill) == "function" then
+            local ok = pcall(C_TradeSkillUI.OpenTradeSkill, slID)
+            if ok then return true, "opened_self" end
+        end
+    end
+    return false, "not_synced"
+end
+
+local function commitScannedProfession(profName, scannedRecipes, forceBroadcast, rank, maxRank, skillLineID, profLink)
     NS.EnsureDB()
     local charDB = NS.EnsureCharDB()
     local normProf = (NS.IsKnownProfession(profName) and NS.NormalizeProfession(profName))
@@ -856,18 +983,28 @@ local function commitScannedProfession(profName, scannedRecipes, forceBroadcast,
     local finalRank = math.max(tonumber(rank) or 0, (prevProf and tonumber(prevProf.rank)) or 0)
     local finalMaxRank = math.max(tonumber(maxRank) or 0, (prevProf and tonumber(prevProf.maxRank)) or 0)
     local finalSkillLine = (tonumber(skillLineID) or 0) > 0 and tonumber(skillLineID) or (prevProf and prevProf.skillLineID) or nil
-    charDB.professions[normProf] = { recipes = profMap, scannedAt = now, rank = finalRank, maxRank = finalMaxRank, skillLineID = finalSkillLine }
+    local normLink = profLink and select(1, normalizeTradeLink(profLink, normProf)) or nil
+    local prevLink = prevProf and prevProf.profLink or nil
+    local finalProfLink = normLink or prevLink or nil
+    local linkChanged = (finalProfLink ~= nil and finalProfLink ~= prevLink)
+    charDB.professions[normProf] = { recipes = profMap, scannedAt = now, rank = finalRank, maxRank = finalMaxRank, skillLineID = finalSkillLine, profLink = finalProfLink }
     charDB.lastFullScan = now
 
     local _, newHash = NS.HydrateLocalCatalogToShard()
     local me = NS.GetLocalPlayerKey()
-    if me then local rec = ensureCrafterRecord(me); rec.profession = normProf; rec.professions[normProf] = true end
+    if me then
+        local rec = ensureCrafterRecord(me)
+        rec.profession = normProf
+        rec.professions[normProf] = true
+        if finalProfLink then rec.profLinks[normProf] = finalProfLink end
+    end
     NS.lastScanSummary = string.format("Scanned %s: %d recipes", tostring(normProf), #scannedRecipes)
 
     if not forceBroadcast and newHash == oldHash then
+        local qLink = linkChanged and queueProfessionLinks(normProf, "BROADCAST", nil) or 0
         if NS.RefreshMyProfessionButtons then NS.RefreshMyProfessionButtons() end
         notifyUpdated()
-        return 0, #scannedRecipes, normProf
+        return qLink, #scannedRecipes, normProf
     end
 
     charDB.catalogRev, charDB.catalogHash = (charDB.catalogRev or 0) + 1, newHash
@@ -881,6 +1018,7 @@ local function commitScannedProfession(profName, scannedRecipes, forceBroadcast,
     end
 
     local queued = queueCatalogEntries(changed, "BROADCAST", nil)
+    if finalProfLink then queued = queued + queueProfessionLinks(normProf, "BROADCAST", nil) end
     NS.EnqueuePacket(formatHB(newHash, charDB.catalogRev), "BROADCAST", nil, "HB")
     printSyncMsg(NS.lastScanSummary)
     if NS.RefreshMyProfessionButtons then NS.RefreshMyProfessionButtons() end
@@ -939,7 +1077,8 @@ local function scanLegacyAPI(numFn, infoFn, lineFn, defaultProf, recLinkFn, item
         end
     end
     if #recipes == 0 then return 0, 0 end
-    return commitScannedProfession(profName, recipes, forceBroadcast, profRank, profMaxRank)
+    local profLink = (not isCraft) and captureOpenTradeSkillLink(profName) or nil
+    return commitScannedProfession(profName, recipes, forceBroadcast, profRank, profMaxRank, nil, profLink)
 end
 
 function NS.ScanTradeSkill(f) return scanLegacyAPI(GetNumTradeSkills, GetTradeSkillInfo, GetTradeSkillLine, "TradeSkill", GetTradeSkillRecipeLink, GetTradeSkillItemLink, GetTradeSkillNumReagents, GetTradeSkillReagentInfo, false, f) end
@@ -1039,7 +1178,8 @@ function NS.ScanModernTradeSkill(forceBroadcast)
         end
     end
     if #recipes == 0 then return 0, 0 end
-    return commitScannedProfession(profName, recipes, forceBroadcast, profRank, profMaxRank, skillLineID)
+    local profLink = captureOpenTradeSkillLink(profName)
+    return commitScannedProfession(profName, recipes, forceBroadcast, profRank, profMaxRank, skillLineID, profLink)
 end
 
 local function scanActiveTradeSkill(f) local q, c = NS.ScanTradeSkill(f); if (c or 0) > 0 then return q, c end; return NS.ScanModernTradeSkill(f) end
@@ -2040,6 +2180,7 @@ local HANDLERS = {
         if checkDebounce(lastIncomingNeedBySender, ctx.normSender, ctx.now, SENDER_DEBOUNCE_WINDOW) then return true end
         local catalog = NS.GetLocalCatalog()
         if hasAnyKey(catalog) then queueCatalogEntries(catalog, "WHISPER", ctx.sender) end
+        queueProfessionLinks(nil, "WHISPER", ctx.sender)
         if NS.BroadcastMyServices then NS.BroadcastMyServices("WHISPER", ctx.sender) end
         return true
     end,
@@ -2114,6 +2255,33 @@ local HANDLERS = {
             local clean = sanitizeRecipeName(rName); if clean ~= "" then linkRecipeToCrafter(ctx.shard, rec, clean, prof, nil, nil, ctx.now) end
         end
         if rec.advertisedHash and rec.advertisedHash ~= "" then rec.catalogHash = rec.advertisedHash end
+        notifyUpdated(ctx.shard)
+        return true
+    end,
+    PL = function(body, ctx)
+        local pCode, iStr, tStr, chunk = body:match("^([^|]+)|(%d+)|(%d+)|(.*)$")
+        local idx, total = tonumber(iStr), tonumber(tStr)
+        if not pCode or not idx or not total or idx < 1 or idx > total or total > 16 then return false end
+        local normProf = nil
+        if type(NS.PROFESSION_SHORT) == "table" then
+            local up = trim(pCode):upper()
+            for pName, code in pairs(NS.PROFESSION_SHORT) do
+                if code == up then normProf = pName; break end
+            end
+        end
+        if not normProf and NS.IsKnownProfession and NS.IsKnownProfession(pCode) then
+            normProf = NS.NormalizeProfession(pCode)
+        end
+        if not normProf then return false end
+        recordActivePeer(ctx.normSender, ctx.now)
+        local assembled = reassembleChunk(profLinkChunkBuffers, ctx.normSender .. ":" .. normProf, idx, total, chunk, ctx.now)
+        if not assembled then return true end
+        local fullLink = normalizeTradeLink(assembled, normProf)
+        if not fullLink then return false end
+        local rec = ensureCrafterRecord(ctx.normSender)
+        rec.source, rec.online, rec.lastSeen = "addon", true, ctx.now
+        attachCrafterProf(rec, normProf)
+        rec.profLinks[normProf] = fullLink
         notifyUpdated(ctx.shard)
         return true
     end,

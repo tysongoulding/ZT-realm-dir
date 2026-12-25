@@ -89,7 +89,9 @@ local mockState = {
         recipeIDs = {},
         recipes = {},
         schematics = {},
+        listLink = nil,
     },
+    setItemRefCalls = {},
     trade = {
         partner = nil,
         myGold = 0,
@@ -612,7 +614,13 @@ _G.C_TradeSkillUI = {
     GetRecipeSchematic = function(recipeID, isRecraft)
         return mockState.modernTradeSkill.schematics[recipeID]
     end,
+    GetTradeSkillListLink = function()
+        return mockState.modernTradeSkill.listLink
+    end,
 }
+_G.SetItemRef = function(link, text, button)
+    mockState.setItemRefCalls[#mockState.setItemRefCalls + 1] = { link = link, text = text, button = button }
+end
 _G.GetProfessions = function()
     if type(mockState.professionsSlots) ~= "table" then
         return nil, nil, nil, nil, nil, nil
@@ -4861,6 +4869,95 @@ runTest("24. v1.1.0: Character Search 5-Tier Stacked Progress Bar, Inverse #/# L
     assertEqual(f.charProgressCard:IsShown(), false, "clearing search hides charProgressCard")
     assertEqual(f.recipeListCard:GetHeight(), 178, "clearing search restores recipeListCard to 178px")
     assertEqual(NS.GetRecipeScrollState().visibleRows, 4, "restores 4 visible recipe rows")
+end)
+
+runTest("25. v1.1.3: Character Title Bar Profession + URL Lucide Link Button & PL P2P Profession Link Sync", function()
+    resetAddonState()
+    mockState.setItemRefCalls = {}
+    mockState.modernTradeSkill = {
+        ready = true,
+        baseProfession = { professionName = "Classic Blacksmithing", skillLevel = 300, maxSkillLevel = 300, professionID = 164 },
+        childProfession = nil,
+        recipeIDs = { 16729 },
+        recipes = {
+            [16729] = { recipeID = 16729, name = "Lionheart Helm", learned = true, outputItemID = 12640 },
+        },
+        schematics = {},
+        listLink = "|cffffd000|Htrade:Player-4372-0001A2B3:3100:300:300:ABCDEF1234567890|h[Blacksmithing]|h|r",
+    }
+
+    -- 1. Scanning modern profession captures GetTradeSkillListLink(), hydrates shard, and queues <=200B PL: packet(s)
+    local queued, scanned = NS.ScanModernTradeSkill(true)
+    assertEqual(scanned, 1, "scanned 1 recipe")
+    assertTrue(queued >= 2, "queued REC + PL packets")
+    local selfLink, selfPayload = NS.GetCharacterProfessionLink("Zertier-ForeverNormal", "Blacksmithing")
+    assertTrue(selfLink ~= nil and selfLink:find("|Htrade:Player%-4372%-0001A2B3:3100", 1) ~= nil, "captured & hydrated local Blacksmithing trade link")
+    assertEqual(selfPayload, "trade:Player-4372-0001A2B3:3100:300:300:ABCDEF1234567890", "exact trade payload extracted")
+
+    -- 2. Chunked PL: packet builder stays strictly <= 200B even for long bitmaps and reassembles cleanly on peers
+    local longBitmap = string.rep("A1B2C3D4", 35) -- 280 chars -> multi-chunk PL:
+    local remoteLink = "|cffffd000|Htrade:Player-4372-0009F001:4036:300:300:" .. longBitmap .. "|h[Engineering]|h|r"
+    local plPackets = NS.BuildProfessionLinkPackets("Engineering", remoteLink)
+    assertTrue(#plPackets >= 2, "long profession link splits into >=2 PL: chunks")
+    for i = 1, #plPackets do
+        assertTrue(#plPackets[i] <= 200, "PL chunk " .. i .. " strictly <= 200 bytes (" .. #plPackets[i] .. ")")
+        assertEqual(NS.HandleAddonMessage(NS.PREFIX, plPackets[i], "GUILD", "Xerotier-ForeverNormal"), true, "peer accepted PL chunk " .. i)
+    end
+    local rxLink, rxPayload = NS.GetCharacterProfessionLink("Xerotier-ForeverNormal", "Engineering")
+    assertTrue(rxLink ~= nil and rxPayload == ("trade:Player-4372-0009F001:4036:300:300:" .. longBitmap), "peer reassembled full multi-chunk Engineering trade link")
+
+    -- Also seed a Blacksmithing recipe + link for Xerotier so both tabs have icons and switch cleanly
+    local bsPkts = NS.BuildProfessionLinkPackets("Blacksmithing", "|cffffd000|Htrade:Player-4372-0009F001:3100:300:300:BSBIT001|h[Blacksmithing]|h|r")
+    for i = 1, #bsPkts do NS.HandleAddonMessage(NS.PREFIX, bsPkts[i], "GUILD", "Xerotier-ForeverNormal") end
+    local shard = NS.GetActiveShard()
+    shard.crafters["xerotier-forevernormal"].recipes["Lionheart Helm"] = true
+    shard.crafters["xerotier-forevernormal"].recipes["Arcanite Dragonling"] = true
+    NS.TouchShardData(shard)
+
+    -- 3. UI Character Progress Card displays Profession + URL Lucide link button and tab Lucide icons
+    local f = NS.BuildUI(true)
+    f:Show()
+    NS.SetSearchScope("players")
+    f.searchBox:SetText("xerotier")
+    NS.RefreshDirectory()
+
+    local cpc = f.charProgressCard
+    assertEqual(cpc:IsShown(), true, "charProgressCard visible")
+    assertTrue(cpc.profLinkBtn ~= nil and cpc.profLinkBtn:IsShown(), "title bar profLinkBtn visible")
+    assertEqual(cpc.profLinkBtn._profIconPath, NS.LUCIDE_ICON_BASE .. "anvil", "profLinkBtn shows Blacksmithing anvil Lucide icon")
+    assertEqual(cpc.profLinkBtn._urlIconPath, NS.LUCIDE_ICON_BASE .. "external-link", "profLinkBtn shows URL external-link Lucide icon")
+    assertTrue(cpc.profTabs[1]:GetText():find("Media\\Icons\\anvil", 1, true) ~= nil, "Blacksmithing tab includes anvil Lucide icon")
+    assertTrue(cpc.profTabs[2]:GetText():find("Media\\Icons\\cog", 1, true) ~= nil, "Engineering tab includes cog Lucide icon")
+
+    -- Clicking title bar link button opens Blacksmithing in-game profession window via SetItemRef
+    mockState.setItemRefCalls = {}
+    cpc.profLinkBtn:Click("LeftButton")
+    assertEqual(#mockState.setItemRefCalls, 1, "clicking profLinkBtn invokes SetItemRef")
+    assertEqual(mockState.setItemRefCalls[1].link, "trade:Player-4372-0009F001:3100:300:300:BSBIT001", "SetItemRef opened Xerotier's Blacksmithing window")
+
+    -- Hovering profLinkBtn shows tooltip with profession + URL Lucide icons and open/shift hints
+    _G.GameTooltip.lines = {}
+    cpc.profLinkBtn:GetScript("OnEnter")(cpc.profLinkBtn)
+    local lTip = table.concat(_G.GameTooltip.lines, "\n")
+    assertTrue(lTip:find("Media\\Icons\\anvil", 1, true) ~= nil, "link tooltip shows profession Lucide icon")
+    assertTrue(lTip:find("Media\\Icons\\external-link", 1, true) ~= nil, "link tooltip shows external-link Lucide icon")
+    assertTrue(lTip:find("Click to open in-game profession window", 1, true) ~= nil, "link tooltip shows open hint")
+
+    -- Switching to Engineering tab updates profLinkBtn icon to cog and opens Engineering link on click
+    cpc.profTabs[2]:Click("LeftButton")
+    assertEqual(cpc.profLinkBtn._profIconPath, NS.LUCIDE_ICON_BASE .. "cog", "profLinkBtn updated to Engineering cog Lucide icon")
+    mockState.setItemRefCalls = {}
+    cpc.profLinkBtn:Click("LeftButton")
+    assertEqual(#mockState.setItemRefCalls, 1, "clicking profLinkBtn after tab switch invokes SetItemRef")
+    assertTrue(mockState.setItemRefCalls[1].link:find("^trade:Player%-4372%-0009F001:4036:") ~= nil, "SetItemRef opened Xerotier's Engineering window")
+
+    -- Shift-clicking profLinkBtn links the profession into in-game chat
+    resetMockEvents()
+    mockState.shiftDown = true
+    cpc.profLinkBtn:Click("LeftButton")
+    mockState.shiftDown = false
+    assertEqual(#mockState.insertedLinks, 1, "Shift-clicking profLinkBtn inserts trade link into chat")
+    assertTrue(mockState.insertedLinks[1]:find("|Htrade:Player%-4372%-0009F001:4036:", 1) ~= nil, "inserted chat link is Xerotier's Engineering link")
 end)
 
 -- ============================================================================

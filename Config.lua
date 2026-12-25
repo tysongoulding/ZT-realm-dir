@@ -2,10 +2,11 @@ local ADDON_NAME, NS = ...
 if type(NS) ~= "table" then NS = {} end
 
 NS.ADDON_NAME = ADDON_NAME or "ZT-realm-dir"
-NS.VERSION = "1.1.2"
+NS.VERSION = "1.1.3"
 NS.ICON_TEXTURE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon"
 NS.LUCIDE_ICON_BASE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icons\\"
 NS.RECOMMENDED_STAR_ICON = NS.LUCIDE_ICON_BASE .. "star"
+NS.EXTERNAL_LINK_ICON = NS.LUCIDE_ICON_BASE .. "external-link"
 NS.PREFIX = "ZTRDIR"
 NS.CUSTOM_CHANNEL_NAME = "ZTRealmDir"
 
@@ -212,6 +213,10 @@ end
 
 function NS.FormatRecommendedStar(size)
     return NS.FormatLucideInlineIcon(NS.RECOMMENDED_STAR_ICON, size or 13)
+end
+
+function NS.FormatExternalLinkIcon(size)
+    return NS.FormatLucideInlineIcon(NS.EXTERNAL_LINK_ICON, size or 12)
 end
 
 function NS.FormatProfessionIconBadge(prof, specCode, size)

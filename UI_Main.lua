@@ -1026,20 +1026,40 @@ function NS.RefreshCharacterProgressCard(query, scope, res)
     uiState.selectedCharProgressProf = activeProf.profession
 
     setTextureColor(card.statusDot, progress.status == "online" and THEME.statusOnline or (progress.status == "trade" and THEME.statusTrade or THEME.statusOffline))
-    card.nameText:SetText("|cffffffff" .. tostring(progress.displayName or progress.norm) .. "|r")
+    local dispName = tostring(progress.displayName or progress.norm)
+    card.nameText:SetText("|cffffffff" .. dispName .. "|r")
+    local nameW = math.max(36, math.min(82, math.floor(#dispName * 6.2 + 4)))
+    local measName = tonumber(call(card.nameText, "GetStringWidth")) or 0
+    if measName > 0 then nameW = math.max(32, math.min(82, math.ceil(measName) + 2)) end
+    card.nameText:SetWidth(nameW)
 
-    -- Render clickable per-profession % tabs (no Overall tab)
+    -- Update Title Bar Profession + URL Lucide Link Button (opens character's in-game profession window)
+    if card.profLinkBtn then
+        local lb = card.profLinkBtn
+        local pIconPath = (NS.GetProfessionLucideIcon and NS.GetProfessionLucideIcon(activeProf.profession)) or PROFESSION_ICONS.All
+        local hasLink = (type(NS.GetCharacterProfessionLink) == "function" and NS.GetCharacterProfessionLink(progress.norm, activeProf.profession) ~= nil)
+        local isSelf = (type(NS.GetLocalPlayerKey) == "function" and progress.norm == NS.GetLocalPlayerKey())
+        lb._targetNorm, lb._targetDisplay, lb._profName, lb._hasLink, lb._isSelf = progress.norm, dispName, activeProf.profession, hasLink, isSelf
+        lb._profIconPath, lb._urlIconPath = pIconPath, NS.EXTERNAL_LINK_ICON
+        if lb.profIcon then call(lb.profIcon, "SetTexture", pIconPath) end
+        if lb.urlIcon then call(lb.urlIcon, "SetTexture", NS.EXTERNAL_LINK_ICON) end
+        call(lb, "SetAlpha", (hasLink or isSelf) and 1.0 or 0.55)
+        updateBackdropColors(lb, (hasLink or isSelf) and THEME.btnPillBg or THEME.insetBg, (hasLink or isSelf) and THEME.goldBorder or THEME.btnDefaultBorder)
+        lb:Show()
+    end
+
+    -- Render clickable per-profession % tabs with Profession Lucide icons (no Overall tab)
     local shownTabs = math.min(#progress.professions, CHAR_PROGRESS_MAX_TABS)
     local tabGap = 5
-    local availTabW = 324
+    local availTabW = 300
     local rawTabW, totalTabW = {}, 0
     for i = 1, shownTabs do
         local p = progress.professions[i]
         local txt = string.format("%s %.1f%%", p.profession, p.pct)
-        rawTabW[i] = math.max(76, math.floor(#txt * 5.6 + 14))
+        rawTabW[i] = math.max(84, math.floor(#txt * 5.6 + 28))
         totalTabW = totalTabW + rawTabW[i]
     end
-    local maxPerTab = (totalTabW + math.max(0, shownTabs - 1) * tabGap > availTabW) and math.max(66, math.floor((availTabW - math.max(0, shownTabs - 1) * tabGap) / shownTabs)) or nil
+    local maxPerTab = (totalTabW + math.max(0, shownTabs - 1) * tabGap > availTabW) and math.max(72, math.floor((availTabW - math.max(0, shownTabs - 1) * tabGap) / shownTabs)) or nil
 
     for i = 1, CHAR_PROGRESS_MAX_TABS do
         local tab = card.profTabs[i]
@@ -1047,12 +1067,13 @@ function NS.RefreshCharacterProgressCard(query, scope, res)
             local p = progress.professions[i]
             local isAct = (p.profession == activeProf.profession)
             local w = maxPerTab and math.min(rawTabW[i], maxPerTab) or rawTabW[i]
+            local pIconTag = (NS.GetProfessionLucideIcon and NS.FormatLucideInlineIcon and NS.FormatLucideInlineIcon(NS.GetProfessionLucideIcon(p.profession), 12) .. " ") or ""
             tab._profName = p.profession
             tab._profData = p
             tab:SetSize(w, 18)
             call(tab, "SetActive", isAct)
             updateBackdropColors(tab, isAct and THEME.rowSelectedBg or THEME.insetBg, isAct and THEME.goldBorder or THEME.btnDefaultBorder)
-            tab:SetText(string.format("%s%s|r %s%.1f%%|r", isAct and "|cffffffff" or "|cff94a3b8", p.profession, isAct and "|cfff5c43d" or "|cff7dd3fc", p.pct))
+            tab:SetText(string.format("%s%s%s|r %s%.1f%%|r", pIconTag, isAct and "|cffffffff" or "|cff94a3b8", p.profession, isAct and "|cfff5c43d" or "|cff7dd3fc", p.pct))
             call(tab, "ClearAllPoints")
             if i == 1 then
                 tab:SetPoint("TOPRIGHT", card, "TOPRIGHT", -8, -5)
@@ -1312,7 +1333,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.1.2")
+    local cur = tostring(NS.VERSION or "1.1.3")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end
@@ -1639,7 +1660,51 @@ local function buildCenterColumn(f)
     cpc.statusDot = createColorBar(cpc, "OVERLAY", THEME.statusOffline)
     if cpc.statusDot then cpc.statusDot:SetSize(8, 8); cpc.statusDot:SetPoint("TOPLEFT", cpc, "TOPLEFT", 10, -10) end
     cpc.nameText = place(addText(cpc, "GameFontNormalSmall", "", "LEFT", true), "TOPLEFT", cpc, "TOPLEFT", 22, -7)
-    cpc.nameText:SetSize(112, 16)
+    cpc.nameText:SetSize(82, 16)
+
+    -- Profession + URL Lucide Link Button on Character Title Bar (opens char's in-game profession window)
+    local plb = makeBox(cpc, 38, 18, THEME.btnPillBg, THEME.goldBorder, "Button")
+    plb:SetPoint("LEFT", cpc.nameText, "RIGHT", 4, 0)
+    call(plb, "RegisterForClicks", "LeftButtonUp", "RightButtonUp")
+    plb.profIcon = makeIcon(plb, 13, nil, false, "LEFT", plb, "LEFT", 4, 0)
+    plb.urlIcon = makeIcon(plb, 11, NS.EXTERNAL_LINK_ICON, false, "RIGHT", plb, "RIGHT", -4, 0)
+    plb:SetScript("OnClick", function(self, mb)
+        if not self._targetNorm or not self._profName then return end
+        if mb == "RightButton" then
+            if type(NS.PrefillWhisper) == "function" then NS.PrefillWhisper(self._targetNorm, self._profName) end
+            return
+        end
+        local ok, reason = NS.OpenCharacterProfessionLink and NS.OpenCharacterProfessionLink(self._targetNorm, self._profName)
+        if not ok and reason == "not_synced" then
+            printMsg(string.format("%s has not synced their %s link yet (ask them to open their profession window).", tostring(self._targetDisplay or self._targetNorm), tostring(self._profName)))
+        end
+    end)
+    plb:SetScript("OnEnter", function(self)
+        updateBackdropColors(self, THEME.btnPillHoverBg, THEME.goldFocusBorder)
+        if self._profName and type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
+            local pTag = (NS.FormatLucideInlineIcon and self._profIconPath and (NS.FormatLucideInlineIcon(self._profIconPath, 13) .. " ")) or ""
+            local uTag = (NS.FormatExternalLinkIcon and (" " .. NS.FormatExternalLinkIcon(12))) or ""
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine(pTag .. "|cffffd100" .. tostring(self._targetDisplay or "") .. " - " .. tostring(self._profName) .. "|r" .. uTag)
+            if self._hasLink then
+                GameTooltip:AddLine("Click to open in-game profession window", 0.45, 0.85, 0.60)
+                GameTooltip:AddLine("Shift-click to link profession in chat", 0.65, 0.75, 0.85)
+            elseif self._isSelf then
+                GameTooltip:AddLine("Click to open your profession window", 0.45, 0.85, 0.60)
+            else
+                GameTooltip:AddLine("Profession link not synced yet", 0.95, 0.68, 0.14)
+                GameTooltip:AddLine("Right-click to whisper " .. tostring(self._targetDisplay or "player"), 0.65, 0.75, 0.85)
+            end
+            GameTooltip:Show()
+        end
+    end)
+    plb:SetScript("OnLeave", function(self)
+        local active = (self._hasLink or self._isSelf)
+        updateBackdropColors(self, active and THEME.btnPillBg or THEME.insetBg, active and THEME.goldBorder or THEME.btnDefaultBorder)
+        hideTooltip()
+    end)
+    plb:Hide()
+    cpc.profLinkBtn = plb
     cpc.profTabs = {}
     for i = 1, CHAR_PROGRESS_MAX_TABS do
         local tab = makeBtn(cpc, 92, 18, "pill", "")
