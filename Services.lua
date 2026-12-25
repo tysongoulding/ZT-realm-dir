@@ -475,8 +475,9 @@ function NS.QueryServices(opts)
 end
 
 function NS.BuildServiceWhisperText(providerName, serviceTitle)
+    local target = (type(NS.FormatWhisperTarget) == "function" and NS.FormatWhisperTarget(providerName)) or tostring(providerName or "")
     local title = (type(serviceTitle) == "string" and trim(serviceTitle) ~= "") and trim(serviceTitle) or "listed"
-    return string.format("/w %s Hey, interested in your %s service (via ZT-realm-dir)", tostring(providerName or ""), title)
+    return string.format("/w %s Hey, interested in your %s service (via ZT-realm-dir)", target, title)
 end
 
 function NS.PrefillServiceWhisper(providerName, serviceTitle)

@@ -293,7 +293,7 @@ local function createMyProfPillButton(parent, slotIndex)
         end
     end)
     btn:SetScript("OnLeave", function(self) self._hovered = false; updateBackdropColors(self, THEME.btnPillBg, THEME.btnPillBorder); hideTooltip() end)
-    btn:SetScript("PostClick", function(self)
+    pcall(btn.SetScript, btn, "PostClick", function(self)
         if self._skillLineID and type(C_TradeSkillUI) == "table" and type(C_TradeSkillUI.OpenTradeSkill) == "function" then
             if type(ProfessionsFrame) ~= "table" or not ProfessionsFrame:IsShown() then
                 pcall(C_TradeSkillUI.OpenTradeSkill, self._skillLineID)
@@ -315,8 +315,9 @@ function NS.RefreshMyProfessionButtons()
     local profs = (type(NS.GetPlayerCraftingProfessions) == "function" and NS.GetPlayerCraftingProfessions()) or {}
     local count = math.min(#profs, MAX_MY_PROF_SLOTS)
     mainFrame.myProfButtons = type(mainFrame.myProfButtons) == "table" and mainFrame.myProfButtons or {}
+    local container = mainFrame.myProfsContainer or mainFrame.headerBar
     for s = 1, MAX_MY_PROF_SLOTS do
-        if not mainFrame.myProfButtons[s] then mainFrame.myProfButtons[s] = createMyProfPillButton(mainFrame.headerBar, s) end
+        if not mainFrame.myProfButtons[s] then mainFrame.myProfButtons[s] = createMyProfPillButton(container, s) end
     end
     local function clearSlot(b)
         if not b then return end
@@ -352,7 +353,11 @@ function NS.RefreshMyProfessionButtons()
             btn:SetSize(math.max(54, w), 22)
             if type(mainFrame.headerBar.GetFrameLevel) == "function" then call(btn, "SetFrameLevel", (tonumber(mainFrame.headerBar:GetFrameLevel()) or 1) + 4) end
             call(btn, "ClearAllPoints")
-            btn:SetPoint("LEFT", s == 1 and mainFrame.myProfsLabel or mainFrame.myProfButtons[s - 1], "RIGHT", s == 1 and 8 or gap, 0)
+            if s == 1 then
+                btn:SetPoint("LEFT", mainFrame.myProfsContainer or mainFrame.myProfsLabel, mainFrame.myProfsContainer and "LEFT" or "RIGHT", mainFrame.myProfsContainer and 0 or 8, 0)
+            else
+                btn:SetPoint("LEFT", mainFrame.myProfButtons[s - 1], "RIGHT", gap, 0)
+            end
             call(btn, "SetAttribute", "type", "spell"); call(btn, "SetAttribute", "spell", p.name)
             updateBackdropColors(btn, btn._hovered and THEME.btnPillHoverBg or THEME.btnPillBg, btn._hovered and THEME.goldBorder or THEME.btnPillBorder)
             btn:Show()
@@ -896,7 +901,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.0.1")
+    local cur = tostring(NS.VERSION or "1.0.2")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end
@@ -1121,7 +1126,8 @@ local function buildHeader(f, shardLabel)
     f.shardBadgeText = place(addText(f.shardBadge, "GameFontHighlightSmall", "|cffcbd5e1" .. shardLabel .. "|r"), "CENTER", f.shardBadge, "CENTER", 0, 0)
     f.versionText = place(addText(f.headerBar, "GameFontHighlightSmall", formatHeaderVersionText()), "LEFT", f.shardBadge, "RIGHT", 8, 0)
     f.myProfsLabel = place(addText(f.headerBar, "GameFontHighlightSmall", "|cff94a3b8My Profs:|r"), "LEFT", f.versionText, "RIGHT", 14, 0)
-    f.myProfEmptyText = place(addText(f.headerBar, "GameFontHighlightSmall", "|cff64748bNo crafting profs|r"), "LEFT", f.myProfsLabel, "RIGHT", 8, 0)
+    f.myProfsContainer = place(makeBox(f.headerBar, 380, 24), "LEFT", f.myProfsLabel, "RIGHT", 8, 0)
+    f.myProfEmptyText = place(addText(f.myProfsContainer, "GameFontHighlightSmall", "|cff64748bNo crafting profs|r"), "LEFT", f.myProfsContainer, "LEFT", 0, 0)
     f.myProfEmptyText:Hide(); f.myProfButtons = {}
     f.closeBtn = place(makeBtn(f.headerBar, 24, 22, "close", "X", function() f:Hide() end), "RIGHT", f.headerBar, "RIGHT", -8, 0)
     f.settingsBtn = place(makeBtn(f.headerBar, 64, 22, "pill", "Settings", function() if NS.ToggleSettingsPanel then NS.ToggleSettingsPanel() end end), "RIGHT", f.closeBtn, "LEFT", -6, 0)
@@ -1354,7 +1360,7 @@ function NS.BuildUI(forceRebuild)
     local shardLabel = (NS.FormatShardLabel and NS.FormatShardLabel()) or "Normal - Horde"
     buildHeader(f, shardLabel); buildLeftColumn(f); buildCenterColumn(f); buildRightColumn(f)
     if type(NS.BuildOverlayPanels) == "function" then NS.BuildOverlayPanels(f, shardLabel) end
-    f:SetScript("OnShow", function() NS.RefreshMyProfessionButtons(); NS.RefreshDirectory() end)
+    f:SetScript("OnShow", function() pcall(NS.RefreshMyProfessionButtons); NS.RefreshDirectory() end)
     f:SetScript("OnHide", function() call(f.searchScopeMenu, "Hide"); call(f.qualityFilterMenu, "Hide") end)
     f:Hide()
     mainFrame, NS.MainFrame = f, f

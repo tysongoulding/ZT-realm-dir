@@ -2,7 +2,7 @@ local ADDON_NAME, NS = ...
 if type(NS) ~= "table" then NS = {} end
 
 NS.ADDON_NAME = ADDON_NAME or "ZT-realm-dir"
-NS.VERSION = "1.0.1"
+NS.VERSION = "1.0.2"
 NS.ICON_TEXTURE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon"
 NS.PREFIX = "ZTRDIR"
 NS.CUSTOM_CHANNEL_NAME = "ZTRealmDir"
@@ -151,10 +151,26 @@ function NS.NormalizeSpotlightCategory(cat)
     return resolveKnownProfession(cleaned) or SVC_CAT_BY_LOWER[l] or cleaned
 end
 
+local cachedRealm = nil
 function NS.GetNormalizedRealm()
     local realm = (type(GetNormalizedRealmName) == "function" and GetNormalizedRealmName()) or nil
     if (not realm or realm == "") and type(GetRealmName) == "function" then realm = GetRealmName() end
-    return (type(realm) == "string" and realm ~= "") and (realm:gsub("%s+", "")) or "unknownrealm"
+    if (not realm or realm == "") and type(UnitFullName) == "function" then
+        local ok, _, r = pcall(UnitFullName, "player")
+        if ok and type(r) == "string" and r ~= "" then realm = r end
+    end
+    if (not realm or realm == "") and type(GetCVar) == "function" then
+        local ok, r = pcall(GetCVar, "realmName")
+        if ok and type(r) == "string" and r ~= "" then realm = r end
+    end
+    if type(realm) == "string" and realm ~= "" then
+        local norm = realm:gsub("%s+", "")
+        if norm ~= "" and norm:lower() ~= "unknownrealm" then
+            cachedRealm = norm
+            return norm
+        end
+    end
+    return cachedRealm or "unknownrealm"
 end
 
 function NS.NormalizeName(name)
@@ -163,16 +179,40 @@ function NS.NormalizeName(name)
     if cleaned == "" then return nil end
     local charPart, realmPart = cleaned:match("^([^%-]+)%-(.+)$")
     if charPart and realmPart then
-        charPart, realmPart = trim(charPart), realmPart:gsub("%s+", "")
+        charPart = trim(charPart):match("^(%S+)") or ""
+        realmPart = realmPart:gsub("%s+", "")
         if charPart == "" or realmPart == "" then return nil end
+        if realmPart:lower() == "unknownrealm" then
+            local liveRealm = NS.GetNormalizedRealm()
+            if liveRealm and liveRealm:lower() ~= "unknownrealm" then realmPart = liveRealm end
+        end
         return (charPart .. "-" .. realmPart):lower()
     end
-    return (cleaned .. "-" .. NS.GetNormalizedRealm()):lower()
+    local first = cleaned:match("^(%S+)") or ""
+    if first == "" then return nil end
+    return (first .. "-" .. NS.GetNormalizedRealm()):lower()
+end
+
+function NS.FormatWhisperTarget(name)
+    if type(name) ~= "string" then return "" end
+    local cleaned = trim(name)
+    if cleaned == "" then return "" end
+    local charPart, realmPart = cleaned:match("^([^%-]+)%-(.+)$")
+    local first = trim(charPart or cleaned):match("^(%S+)") or ""
+    if first == "" then return "" end
+    if realmPart then
+        local cleanRealm = realmPart:gsub("%s+", "")
+        if cleanRealm ~= "" and cleanRealm:lower() ~= "unknownrealm" then
+            return first .. "-" .. cleanRealm
+        end
+    end
+    return first
 end
 
 function NS.FormatDisplayName(normName)
     if type(normName) ~= "string" or normName == "" then return "" end
     local charPart = normName:match("^([^%-]+)") or normName
+    charPart = trim(charPart):match("^(%S+)") or charPart
     return charPart ~= "" and (charPart:sub(1, 1):upper() .. charPart:sub(2)) or normName
 end
 

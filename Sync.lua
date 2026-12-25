@@ -59,8 +59,8 @@ function NS.CompareSemVer(a, b)
     return 0
 end
 
-function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.0.1" end
-function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.0.1") > 0 end
+function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.0.2" end
+function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.0.2") > 0 end
 
 local function sanitizeRecipeName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~;]", "-") end
 local function sanitizeReagentName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~*;]", "-") end
@@ -620,15 +620,82 @@ function NS.ComputeCatalogHash(catalog)
     return NS.HashString(table.concat(parts, ";"))
 end
 
+function NS.DeduplicateShardEntities(shard)
+    if type(shard) ~= "table" then return 0 end
+    local merged = 0
+    if type(shard.crafters) == "table" then
+        local keys = {}
+        for k in pairs(shard.crafters) do keys[#keys + 1] = k end
+        for i = 1, #keys do
+            local k = keys[i]
+            local rec = shard.crafters[k]
+            if type(rec) == "table" then
+                local canon = NS.NormalizeName(k)
+                if canon and canon ~= k then
+                    local dst = shard.crafters[canon]
+                    if type(dst) ~= "table" then
+                        shard.crafters[canon] = rec
+                    else
+                        ensureTables(dst, { "recipes", "professions" })
+                        for rName, on in pairs(rec.recipes or {}) do if on then dst.recipes[rName] = true end end
+                        for pName, on in pairs(rec.professions or {}) do if on then dst.professions[pName] = true end end
+                        if rec.source == "addon" then dst.source, dst.localOnly, dst.tradeExpired = "addon", nil, nil end
+                        if (tonumber(rec.lastSeen) or 0) > (tonumber(dst.lastSeen) or 0) then
+                            dst.lastSeen = rec.lastSeen
+                            if (tonumber(rec.zoneID) or 0) > 0 then dst.zoneID, dst.x, dst.y = rec.zoneID, rec.x, rec.y end
+                        end
+                        if rec.online == true then dst.online = true end
+                        if (not dst.profession or dst.profession == "") and type(rec.profession) == "string" and rec.profession ~= "" then
+                            dst.profession = rec.profession
+                        end
+                    end
+                    shard.crafters[k] = nil
+                    merged = merged + 1
+                end
+            end
+        end
+    end
+    if type(shard.services) == "table" then
+        local sKeys = {}
+        for k in pairs(shard.services) do sKeys[#sKeys + 1] = k end
+        for i = 1, #sKeys do
+            local k = sKeys[i]
+            local rec = shard.services[k]
+            if type(rec) == "table" then
+                local canon = NS.NormalizeName(k)
+                if canon and canon ~= k then
+                    local dst = shard.services[canon]
+                    if type(dst) ~= "table" then
+                        shard.services[canon] = rec
+                    else
+                        if type(dst.items) ~= "table" then dst.items = {} end
+                        for id, it in pairs(rec.items or {}) do
+                            if type(it) == "table" and not dst.items[id] then dst.items[id] = it end
+                        end
+                        if (tonumber(rec.lastSeen) or 0) > (tonumber(dst.lastSeen) or 0) then dst.lastSeen = rec.lastSeen end
+                        if rec.online == true then dst.online = true end
+                    end
+                    shard.services[k] = nil
+                    merged = merged + 1
+                end
+            end
+        end
+    end
+    if merged > 0 then NS.TouchShardData(shard) end
+    return merged
+end
+
 function NS.HydrateLocalCatalogToShard()
     NS.EnsureDB()
     local charDB, catalog = NS.EnsureCharDB(), NS.GetLocalCatalog()
     local hash = NS.ComputeCatalogHash(catalog)
     charDB.catalogHash = hash
+    local shard = NS.GetActiveShard()
+    NS.DeduplicateShardEntities(shard)
     local me = NS.GetLocalPlayerKey()
     if not me then return catalog, hash end
 
-    local rec, shard = ensureCrafterRecord(me)
+    local rec = ensureCrafterRecord(me)
     local mapID, x, y = NS.GetPlayerLocation()
     rec.source, rec.localOnly, rec.tradeExpired, rec.online = "addon", nil, nil, true
     rec.zoneID, rec.x, rec.y, rec.lastSeen = mapID, x, y, nowTime()
@@ -710,7 +777,7 @@ end
 
 local function formatHB(hash, rev)
     local mapID, x, y = NS.GetPlayerLocation()
-    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.0.1"))
+    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.0.2"))
 end
 
 function NS.SendHeartbeat(immediate)
@@ -1010,9 +1077,17 @@ function NS.GetScanDiagnostics()
     if type(GetTradeSkillLine) == "function" then local ok, l = pcall(GetTradeSkillLine); if ok and l then legLine = tostring(l) end end
     if type(GetNumCrafts) == "function" then local ok, n = pcall(GetNumCrafts); if ok then crNum = tonumber(n) or 0 end end
 
+    local btn1Info = "none"
+    if NS.MainFrame and type(NS.MainFrame.myProfButtons) == "table" and NS.MainFrame.myProfButtons[1] then
+        local b1 = NS.MainFrame.myProfButtons[1]
+        btn1Info = string.format("shown=%s prof=%s w=%.0f emptyShown=%s",
+            tostring(b1.IsShown and b1:IsShown()), tostring(b1._profName),
+            tonumber(b1.GetWidth and b1:GetWidth()) or 0,
+            tostring(NS.MainFrame.myProfEmptyText and NS.MainFrame.myProfEmptyText.IsShown and NS.MainFrame.myProfEmptyText:IsShown()))
+    end
     local lines = {
         string.format("v%s | shard=%s | me=%s | charDB=%d | shardMe=%d", tostring(NS.VERSION), tostring(shardKey), tostring(me), localCount, shardMeCount),
-        string.format("MyProfs: %s", #profLabels > 0 and table.concat(profLabels, ", ") or "(none)"),
+        string.format("MyProfs: %s | btn1(%s)", #profLabels > 0 and table.concat(profLabels, ", ") or "(none)", btn1Info),
         string.format("Modern C_TradeSkillUI: ready=%s allIDs=%d filtIDs=%d base=%s child=%s sample=%s", modReady, modAll, modFilt, modBase, modChild, sampleRec),
         string.format("Legacy: numTS=%d line=%s numCraft=%d | lastScan=%s", legNum, legLine, crNum, tostring(NS.lastScanSummary or "none")),
     }

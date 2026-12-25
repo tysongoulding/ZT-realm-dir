@@ -4336,6 +4336,59 @@ runTest("20. v1.0.1: Classic/Forever Prefixed Profession Names, TRADE_SKILL_LIST
 end)
 
 -- ============================================================================
+-- Test 21: v1.0.2 WoW: Forever Surname Deduplication & Whisper Target Sanitization
+-- ============================================================================
+runTest("21. v1.0.2: WoW Forever First-Name/Surname Canonicalization, SavedVariables Dedupe & Safe Whisper Targets", function()
+    resetAddonState()
+    mockState.playerName = "Xerotier"
+    mockState.realmName = "ForeverNormal"
+    mockState.faction = "Horde"
+
+    -- 1. Surname stripping produces identical canonical key whether "Show Only First Name" is on or off
+    assertEqual(NS.NormalizeName("Xerotier"), "xerotier-forevernormal", "First name only normalizes cleanly")
+    assertEqual(NS.NormalizeName("Xerotier Templar"), "xerotier-forevernormal", "First + Surname collapses to same key")
+    assertEqual(NS.NormalizeName("Xerotier Templar-ForeverNormal"), "xerotier-forevernormal", "First + Surname + Realm collapses to same key")
+    assertEqual(NS.NormalizeName("xerotier templar-unknownrealm"), "xerotier-forevernormal", "unknownrealm upgrades to live realm")
+    assertEqual(NS.FormatDisplayName("xerotier templar-unknownrealm"), "Xerotier", "FormatDisplayName shows clean First Name")
+
+    -- 2. Whisper targets strip surnames and never emit -unknownrealm
+    assertEqual(NS.FormatWhisperTarget("xerotier templar-unknownrealm"), "xerotier", "FormatWhisperTarget strips surname & unknownrealm")
+    assertEqual(NS.FormatWhisperTarget("Xerotier Templar-ForeverNormal"), "Xerotier-ForeverNormal", "FormatWhisperTarget keeps real realm without surname")
+    assertEqual(NS.FormatWhisperTarget("Smithy-ForeverNormal"), "Smithy-ForeverNormal", "Preserves standard Name-Realm target")
+    assertEqual(NS.BuildWhisperText("xerotier templar-unknownrealm", "Acolyte's Chain Shirt"),
+        "/w xerotier Hey, saw you can craft Acolyte's Chain Shirt (via ZT-realm-dir)",
+        "BuildWhisperText produces clean clickable whisper without surname or unknownrealm")
+    assertEqual(NS.BuildServiceWhisperText("xerotier templar-unknownrealm", "Summon: DM North"),
+        "/w xerotier Hey, interested in your Summon: DM North service (via ZT-realm-dir)",
+        "BuildServiceWhisperText produces clean service whisper")
+
+    -- 3. Stale duplicate SavedVariables entry ("xerotier templar-unknownrealm") merges cleanly into canonical key
+    local shard = NS.GetActiveShard()
+    shard.crafters["xerotier-forevernormal"] = {
+        source = "addon", online = true, lastSeen = mockState.now, zoneID = 1411, x = 0.5, y = 0.5,
+        profession = "Blacksmithing", professions = { Blacksmithing = true },
+        recipes = { ["Acolyte's Chain Shirt"] = true },
+    }
+    shard.crafters["xerotier templar-unknownrealm"] = {
+        source = "addon", online = true, lastSeen = mockState.now - 10, zoneID = 1411, x = 0.5, y = 0.5,
+        profession = "Blacksmithing", professions = { Blacksmithing = true },
+        recipes = { ["Acolyte's Chain Shirt"] = true, ["Big Black Mace"] = true },
+    }
+    local merged = NS.DeduplicateShardEntities(shard)
+    assertEqual(merged, 1, "DeduplicateShardEntities merged 1 stale duplicate")
+    assertEqual(shard.crafters["xerotier templar-unknownrealm"], nil, "Stale duplicate key removed")
+    assertEqual(shard.crafters["xerotier-forevernormal"].recipes["Big Black Mace"], true, "Recipes preserved on merge")
+
+    -- 4. Incoming CHAT_MSG_ADDON loopback with full surname updates the SAME single entry (1/1, never 2/2)
+    NS.HandleAddonMessage(NS.PREFIX, "REC:Blacksmithing^Acolyte's Chain Shirt", "GUILD", "Xerotier Templar-ForeverNormal")
+    local qRes = NS.QueryDirectory({ query = "Acolyte's Chain Shirt" })
+    assertEqual(#qRes.recipes, 1, "Acolyte's Chain Shirt matched")
+    assertEqual(qRes.recipes[1].totalCount, 1, "Exactly 1 crafter (no duplicate self entry!)")
+    assertEqual(qRes.recipes[1].onlineCount, 1, "Exactly 1 online crafter")
+    assertEqual(qRes.recipes[1].crafters[1].displayName, "Xerotier", "Single clean Xerotier row")
+end)
+
+-- ============================================================================
 -- Summary
 -- ============================================================================
 print(string.format("\nZT-realm-dir v%s Test Summary: %d passed, %d failed", tostring(NS.VERSION), passed, failed))

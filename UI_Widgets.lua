@@ -319,7 +319,8 @@ end
 
 -- Whisper, Status, Location & Formatting Helpers
 function NS.BuildWhisperText(name, recipe)
-    return string.format("/w %s Hey, saw you can craft %s (via ZT-realm-dir)", tostring(name or ""), (type(recipe) == "string" and recipe ~= "") and recipe or "an item")
+    local target = (type(NS.FormatWhisperTarget) == "function" and NS.FormatWhisperTarget(name)) or tostring(name or "")
+    return string.format("/w %s Hey, saw you can craft %s (via ZT-realm-dir)", target, (type(recipe) == "string" and recipe ~= "") and recipe or "an item")
 end
 function NS.PrefillWhisper(name, recipe)
     local text = NS.BuildWhisperText(name, recipe)
