@@ -845,6 +845,61 @@ local function normalizeSearchScope(scope)
     return nil
 end
 
+NS.QUALITY_FILTERS = {
+    { key = "all",       value = nil, label = "All",       color = "cbd5e1" },
+    { key = "legendary", value = 5,   label = "Legendary", color = "ff8000" },
+    { key = "epic",      value = 4,   label = "Epic",      color = "a335ee" },
+    { key = "rare",      value = 3,   label = "Rare",      color = "0070dd" },
+    { key = "uncommon",  value = 2,   label = "Uncommon",  color = "1eff00" },
+    { key = "common",    value = 1,   label = "Common",    color = "ffffff" },
+}
+
+local QUALITY_FILTER_BY_KEY = {}
+local QUALITY_FILTER_BY_VALUE = {}
+for i = 1, #NS.QUALITY_FILTERS do
+    local qf = NS.QUALITY_FILTERS[i]
+    QUALITY_FILTER_BY_KEY[qf.key] = qf
+    if qf.value ~= nil then
+        QUALITY_FILTER_BY_VALUE[qf.value] = qf
+    end
+end
+
+local function normalizeQualityFilter(val)
+    if val == nil then
+        return nil, QUALITY_FILTER_BY_KEY.all
+    end
+    if type(val) == "number" then
+        local n = math.floor(val)
+        local entry = QUALITY_FILTER_BY_VALUE[n]
+        if entry then
+            return entry.value, entry
+        end
+        return nil, QUALITY_FILTER_BY_KEY.all
+    end
+    if type(val) == "string" then
+        local s = trim(val):lower()
+        if s == "" or s == "all" then
+            return nil, QUALITY_FILTER_BY_KEY.all
+        end
+        local num = tonumber(s)
+        if num and QUALITY_FILTER_BY_VALUE[math.floor(num)] then
+            local entry = QUALITY_FILTER_BY_VALUE[math.floor(num)]
+            return entry.value, entry
+        end
+        if QUALITY_FILTER_BY_KEY[s] then
+            return QUALITY_FILTER_BY_KEY[s].value, QUALITY_FILTER_BY_KEY[s]
+        end
+    end
+    return nil, QUALITY_FILTER_BY_KEY.all
+end
+
+local function formatQualityButtonLabel(qVal)
+    local _, entry = normalizeQualityFilter(qVal)
+    local hex = (entry and entry.color) or "cbd5e1"
+    local lbl = (entry and entry.label) or "All"
+    return "|cff" .. hex .. lbl .. "|r " .. ICON_DROPDOWN
+end
+
 local RECIPE_VISIBLE_ROWS = 4
 local CRAFTER_VISIBLE_ROWS = 3
 NS.RECIPE_VISIBLE_ROWS = RECIPE_VISIBLE_ROWS
@@ -857,6 +912,7 @@ local uiState = {
     selectedRecipe = nil,
     minLevel = 1,
     maxLevel = 60,
+    qualityFilter = nil, -- nil = All, 5 = Legendary, 4 = Epic, 3 = Rare, 2 = Uncommon, 1 = Common
     onlineOnly = false, -- Default OFF so offline crafters stay visible and grayed out
     sortMode = "online_first",
     linkerOpen = false,
@@ -991,6 +1047,15 @@ function NS.GetRecipeCrafters(recipeName, opts)
         minLevel, maxLevel = maxLevel, minLevel
     end
     local applyLevelFilter = (minLevel > 1 or maxLevel < 60)
+
+    local qualityFilter
+    if opts.quality ~= nil then
+        qualityFilter = normalizeQualityFilter(opts.quality)
+    elseif opts.qualityFilter ~= nil then
+        qualityFilter = normalizeQualityFilter(opts.qualityFilter)
+    else
+        qualityFilter = uiState.qualityFilter
+    end
     local playerMapID, playerX, playerY = 0, 0, 0
     if NS.GetPlayerLocation then
         playerMapID, playerX, playerY = NS.GetPlayerLocation()
@@ -1109,6 +1174,15 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
         minLevel, maxLevel = maxLevel, minLevel
     end
     local applyLevelFilter = (minLevel > 1 or maxLevel < 60)
+
+    local qualityFilter
+    if opts.quality ~= nil then
+        qualityFilter = normalizeQualityFilter(opts.quality)
+    elseif opts.qualityFilter ~= nil then
+        qualityFilter = normalizeQualityFilter(opts.qualityFilter)
+    else
+        qualityFilter = uiState.qualityFilter
+    end
 
     local playerMapID, playerX, playerY = 0, 0, 0
     if NS.GetPlayerLocation then
@@ -1283,8 +1357,10 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
         local profOk = (filterProfLower == nil) or (profLower == filterProfLower)
         local effLevel = tonumber(rMeta.effectiveLevel) or 1
         local levelOk = (not applyLevelFilter) or (effLevel >= minLevel and effLevel <= maxLevel)
+        local recQuality = tonumber(rMeta.quality) or 1
+        local qualityOk = (qualityFilter == nil) or (recQuality == qualityFilter)
 
-        if profOk and levelOk then
+        if profOk and levelOk and qualityOk then
             local rawCrafters = craftersByRecipeLower[rMeta.key]
             local hasAnyCrafter = (rawCrafters ~= nil and #rawCrafters > 0)
 
@@ -2801,7 +2877,7 @@ function NS.RefreshDirectory()
         mainFrame.settingsBtn:SetActive(uiState.settingsOpen == true)
     end
     if mainFrame.levelResetBtn then
-        if (uiState.minLevel or 1) > 1 or (uiState.maxLevel or 60) < 60 then
+        if (uiState.minLevel or 1) > 1 or (uiState.maxLevel or 60) < 60 or uiState.qualityFilter ~= nil then
             mainFrame.levelResetBtn:Show()
         else
             mainFrame.levelResetBtn:Hide()
@@ -2829,6 +2905,7 @@ function NS.RefreshDirectory()
         tostring(uiState.sortMode or "online_first"),
         tostring(uiState.minLevel or 1),
         tostring(uiState.maxLevel or 60),
+        tostring(uiState.qualityFilter or "all"),
     }, "|")
     if uiState.lastFilterSig ~= filterSig then
         uiState.recipeScrollOffset = 0
@@ -2843,6 +2920,7 @@ function NS.RefreshDirectory()
         sortMode = uiState.sortMode,
         minLevel = uiState.minLevel or 1,
         maxLevel = uiState.maxLevel or 60,
+        quality = uiState.qualityFilter,
     })
     uiState.lastQueryResult = result
     mainFrame.lastQueryResult = result
@@ -2897,6 +2975,36 @@ function NS.SetSearchScope(scope)
     return true, norm
 end
 
+local function updateLevelQualityResetButton()
+    if mainFrame and mainFrame.levelResetBtn then
+        local hasLevel = (uiState.minLevel or 1) > 1 or (uiState.maxLevel or 60) < 60
+        local hasQuality = (uiState.qualityFilter ~= nil)
+        if hasLevel or hasQuality then
+            mainFrame.levelResetBtn:Show()
+        else
+            mainFrame.levelResetBtn:Hide()
+        end
+    end
+end
+
+function NS.GetQualityFilter()
+    return uiState.qualityFilter
+end
+
+function NS.SetQualityFilter(qualityOrKey)
+    local qVal = normalizeQualityFilter(qualityOrKey)
+    uiState.qualityFilter = qVal
+    if mainFrame and mainFrame.qualityFilterMenu then
+        mainFrame.qualityFilterMenu:Hide()
+    end
+    if mainFrame and mainFrame.qualityFilterBtn then
+        mainFrame.qualityFilterBtn:SetText(formatQualityButtonLabel(qVal))
+    end
+    updateLevelQualityResetButton()
+    NS.RefreshDirectory()
+    return qVal
+end
+
 function NS.GetLevelRange()
     return uiState.minLevel or 1, uiState.maxLevel or 60
 end
@@ -2927,13 +3035,7 @@ function NS.SetLevelRange(minLvl, maxLvl)
             end
         end
         uiState._updatingLevelBoxes = false
-        if mainFrame.levelResetBtn then
-            if minV > 1 or maxV < 60 then
-                mainFrame.levelResetBtn:Show()
-            else
-                mainFrame.levelResetBtn:Hide()
-            end
-        end
+        updateLevelQualityResetButton()
     end
 
     NS.RefreshDirectory()
@@ -3010,6 +3112,9 @@ function NS.ToggleSettingsPanel(forceState)
     uiState.settingsOpen = open
     if mainFrame.searchScopeMenu then
         mainFrame.searchScopeMenu:Hide()
+    end
+    if mainFrame.qualityFilterMenu then
+        mainFrame.qualityFilterMenu:Hide()
     end
     if open then
         uiState.linkerOpen = false
@@ -3391,7 +3496,7 @@ function NS.BuildUI(forceRebuild)
 
     f.versionText = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.versionText:SetPoint("LEFT", f.shardBadge, "RIGHT", 8, 0)
-    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.5.0") .. "|r")
+    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.5.1") .. "|r")
 
     -- Top-header "My Professions" quick-launch secure pills (non-gathering crafting professions)
     f.myProfsLabel = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -3588,6 +3693,9 @@ function NS.BuildUI(forceRebuild)
     end
 
     f.searchScopeBtn:SetScript("OnClick", function()
+        if f.qualityFilterMenu then
+            f.qualityFilterMenu:Hide()
+        end
         if f.searchScopeMenu:IsShown() then
             f.searchScopeMenu:Hide()
         else
@@ -3697,13 +3805,73 @@ function NS.BuildUI(forceRebuild)
     end)
 
     f.levelRangeHint = f.levelFilterBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    f.levelRangeHint:SetPoint("LEFT", f.maxLevelBox, "RIGHT", 8, 0)
+    f.levelRangeHint:SetPoint("LEFT", f.maxLevelBox, "RIGHT", 6, 0)
     f.levelRangeHint:SetText("|cff64748b(1-60)|r")
+
+    -- Horizontal Quality Filter Dropdown (Legendary -> Common) on the same bar
+    f.qualityDivider = createColorBar(f.levelFilterBar, "OVERLAY", THEME.btnDefaultBorder)
+    if f.qualityDivider then
+        f.qualityDivider:SetSize(1, 14)
+        f.qualityDivider:SetPoint("LEFT", f.levelRangeHint, "RIGHT", 10, 0)
+    end
+
+    f.qualityFilterLabel = f.levelFilterBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    f.qualityFilterLabel:SetPoint("LEFT", f.levelRangeHint, "RIGHT", 20, 0)
+    f.qualityFilterLabel:SetText("|cff94a3b8Quality:|r")
+
+    f.qualityFilterBtn = createFlatButton(f.levelFilterBar, 108, 18, "pill")
+    f.qualityFilterBtn:SetPoint("LEFT", f.qualityFilterLabel, "RIGHT", 6, 0)
+    f.qualityFilterBtn:SetText(formatQualityButtonLabel(uiState.qualityFilter))
+
+    f.qualityFilterMenu = CreateFrame("Frame", nil, f.centerColumn, getBackdropTemplate())
+    f.qualityFilterMenu:SetSize(124, 152)
+    f.qualityFilterMenu:SetPoint("TOPLEFT", f.qualityFilterBtn, "BOTTOMLEFT", 0, -3)
+    applyBackdrop(f.qualityFilterMenu, THEME.menuBg, THEME.goldBorder)
+    if type(f.qualityFilterMenu.SetFrameStrata) == "function" then
+        f.qualityFilterMenu:SetFrameStrata("DIALOG")
+    end
+    if type(f.qualityFilterMenu.SetFrameLevel) == "function" then
+        f.qualityFilterMenu:SetFrameLevel(52)
+    end
+    f.qualityFilterMenu:Hide()
+
+    f.qualityOptionButtons = {}
+    for i = 1, #NS.QUALITY_FILTERS do
+        local qf = NS.QUALITY_FILTERS[i]
+        local optBtn = createFlatButton(f.qualityFilterMenu, 112, 21, "ghost")
+        optBtn:SetPoint("TOPLEFT", f.qualityFilterMenu, "TOPLEFT", 6, -(6 + (i - 1) * 23))
+        optBtn:SetText("|cff" .. qf.color .. qf.label .. "|r")
+        optBtn.qualityKey = qf.key
+        optBtn.qualityValue = qf.value
+        optBtn:SetScript("OnClick", function()
+            NS.SetQualityFilter(qf.value)
+        end)
+        f.qualityOptionButtons[qf.key] = optBtn
+        f.qualityOptionButtons[i] = optBtn
+    end
+
+    f.qualityFilterBtn:SetScript("OnClick", function()
+        if f.searchScopeMenu then
+            f.searchScopeMenu:Hide()
+        end
+        if f.qualityFilterMenu:IsShown() then
+            f.qualityFilterMenu:Hide()
+        else
+            f.qualityFilterMenu:Show()
+        end
+    end)
 
     f.levelResetBtn = createFlatButton(f.levelFilterBar, 48, 16, "ghost")
     f.levelResetBtn:SetPoint("RIGHT", f.levelFilterBar, "RIGHT", -8, 0)
     f.levelResetBtn:SetText("|cffffd100Reset|r")
     f.levelResetBtn:SetScript("OnClick", function()
+        uiState.qualityFilter = nil
+        if f.qualityFilterBtn then
+            f.qualityFilterBtn:SetText(formatQualityButtonLabel(nil))
+        end
+        if f.qualityFilterMenu then
+            f.qualityFilterMenu:Hide()
+        end
         NS.SetLevelRange(1, 60)
     end)
     f.levelResetBtn:Hide()
@@ -4050,7 +4218,7 @@ function NS.BuildUI(forceRebuild)
 
     local settingsHeader = f.settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     settingsHeader:SetPoint("TOPLEFT", f.settingsPanel, "TOPLEFT", 12, -12)
-    settingsHeader:SetText("|cffffd100Settings|r |cff94a3b8(ProfDir v" .. tostring(NS.VERSION or "0.5.0") .. ")|r")
+    settingsHeader:SetText("|cffffd100Settings|r |cff94a3b8(ProfDir v" .. tostring(NS.VERSION or "0.5.1") .. ")|r")
 
     f.settingsCloseBtn = createFlatButton(f.settingsPanel, 58, 22, "default")
     f.settingsCloseBtn:SetPoint("TOPRIGHT", f.settingsPanel, "TOPRIGHT", -10, -10)
@@ -4581,6 +4749,9 @@ function NS.BuildUI(forceRebuild)
     f:SetScript("OnHide", function()
         if f.searchScopeMenu then
             f.searchScopeMenu:Hide()
+        end
+        if f.qualityFilterMenu then
+            f.qualityFilterMenu:Hide()
         end
     end)
 

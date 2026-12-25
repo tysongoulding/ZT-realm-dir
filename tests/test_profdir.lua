@@ -1,4 +1,4 @@
--- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.5.0 (WoW: Forever Interface 16001)
+-- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.5.1 (WoW: Forever Interface 16001)
 
 local passed = 0
 local failed = 0
@@ -679,7 +679,7 @@ end
 -- ============================================================================
 
 runTest("1. Config constants, 7 exact professions, shard helpers & FNV-1a 32-bit vectors", function()
-    assertEqual(NS.VERSION, "0.5.0", "VERSION")
+    assertEqual(NS.VERSION, "0.5.1", "VERSION")
     assertEqual(NS.PREFIX, "PROFDIR", "PREFIX")
     assertEqual(NS.MAX_PACKET_LEN, 200, "MAX_PACKET_LEN")
     assertTrue(type(NS.QUALITY_COLORS) == "table", "QUALITY_COLORS table exists")
@@ -2645,12 +2645,48 @@ runTest("15. v0.5.0: Level Range Filter (1-60), Real Links & Tooltips, Auctionat
     -- Slash command /profdir settings opens Settings directly
     NS.HandleSlashCommand("settings")
     assertEqual(f.settingsPanel:IsShown(), true, "/profdir settings opens Settings page")
+    f.settingsCloseBtn:Click()
+
+    -- 6. Horizontal Quality Dropdown Filter (Legendary -> Common) on levelFilterBar
+    assertTrue(f.qualityFilterBtn ~= nil and f.qualityFilterMenu ~= nil, "quality dropdown exists on levelFilterBar")
+    assertEqual(#NS.QUALITY_FILTERS, 6, "6 quality filter options (All + Legendary..Common)")
+    assertEqual(NS.QUALITY_FILTERS[2].key, "legendary", "Legendary is first rarity option")
+    assertEqual(NS.QUALITY_FILTERS[6].key, "common", "Common is last rarity option")
+    assertEqual(f.qualityFilterMenu:IsShown(), false, "quality dropdown closed initially")
+
+    f.qualityFilterBtn:Click()
+    assertEqual(f.qualityFilterMenu:IsShown(), true, "quality dropdown opens on click")
+
+    -- Select Epic (quality == 4) -> Lionheart Helm matches, low-quality items excluded
+    f.qualityOptionButtons.epic:Click()
+    assertEqual(f.qualityFilterMenu:IsShown(), false, "quality dropdown closes on selection")
+    assertEqual(NS.GetQualityFilter(), 4, "quality filter set to Epic (4)")
+    assertTrue(f.levelResetBtn:IsShown(), "Reset button visible when quality filter is active")
+    local epicRes = NS.QueryDirectory({ profession = "Blacksmithing", quality = 4 })
+    assertTrue(#epicRes.recipes > 0, "Epic Blacksmithing recipes found")
+    for i = 1, #epicRes.recipes do
+        assertEqual(epicRes.recipes[i].quality, 4, "every Epic-filtered recipe has quality 4")
+    end
+
+    -- Select Common (quality == 1) -> only Common recipes returned
+    f.qualityOptionButtons.common:Click()
+    assertEqual(NS.GetQualityFilter(), 1, "quality filter set to Common (1)")
+    local commonRes = NS.QueryDirectory({ profession = "Blacksmithing", quality = 1 })
+    assertTrue(#commonRes.recipes > 0, "Common Blacksmithing recipes found")
+    for i = 1, #commonRes.recipes do
+        assertEqual(commonRes.recipes[i].quality, 1, "every Common-filtered recipe has quality 1")
+    end
+
+    -- Reset clears both Level and Quality back to 1-60 / All
+    f.levelResetBtn:Click()
+    assertEqual(NS.GetQualityFilter(), nil, "Reset clears quality filter back to All")
+    assertEqual(f.levelResetBtn:IsShown(), false, "Reset hides after restoring defaults")
 end)
 
 -- ============================================================================
 -- Summary
 -- ============================================================================
-print(string.format("\nProfDir v0.5.0 Test Summary: %d passed, %d failed", passed, failed))
+print(string.format("\nProfDir v0.5.1 Test Summary: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
 end
