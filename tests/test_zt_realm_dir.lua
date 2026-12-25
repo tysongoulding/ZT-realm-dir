@@ -5060,6 +5060,62 @@ runTest("26. v1.1.6: Default Sort Order (Online -> Closest -> Highest Progress -
     assertTrue(tip:find("Blacksmithing Progress: 11 /", 1, true) ~= nil, "crafter tooltip displays Blacksmithing Progress: 11 / ...")
 end)
 
+runTest("27. v1.1.7: My Profs Header Shard Fallback, Live Progress % & Right-Click 5-Tier Breakdown", function()
+    resetAddonState()
+    mockState.playerName = "Xerotier"
+    local shard = NS.GetActiveShard()
+
+    -- Simulate WoW: Forever 1.60.1 where GetProfessions/skillLines/CharDB are empty,
+    -- but shard.crafters[me] already holds Xerotier's synced Blacksmithing recipes!
+    local bsNames = {}
+    local _, catList = NS.BuildCatalogIndex()
+    for i = 1, #catList do
+        if catList[i].profession == "Blacksmithing" and #bsNames < 110 then
+            bsNames[#bsNames + 1] = catList[i].name
+        end
+    end
+    local recMap = {}
+    for i = 1, #bsNames do recMap[bsNames[i]] = true end
+    local me = NS.NormalizeName("Xerotier-ForeverNormal")
+    shard.crafters[me] = {
+        name = me, profession = "Blacksmithing", zoneID = 1454, x = 0.50, y = 0.50,
+        lastSeen = mockState.now, online = true, recipes = recMap,
+    }
+    NS.TouchShardData(shard)
+
+    -- 1. GetPlayerCraftingProfessions detects Blacksmithing from shard fallback with canonical skillLineID=164
+    local profs = NS.GetPlayerCraftingProfessions()
+    assertEqual(#profs, 1, "detected 1 profession from shard fallback")
+    assertEqual(profs[1].name, "Blacksmithing", "detected Blacksmithing")
+    assertEqual(profs[1].skillLineID, 164, "canonical Blacksmithing skillLineID=164 attached")
+
+    -- 2. Header My Profs pill renders Blacksmithing + live warm-gold recipe progress % (22.6%)
+    local f = NS.BuildUI(true)
+    f:Show()
+    local b1 = f.myProfButtons[1]
+    assertEqual(b1:IsShown(), true, "My Profs pill 1 visible")
+    assertEqual(f.myProfEmptyText:IsShown(), false, "No crafting profs hidden")
+    assertTrue(b1:GetText():find("Blacksmithing", 1, true) ~= nil, "pill displays Blacksmithing")
+    assertTrue(b1:GetText():find("22%.6%%") ~= nil, "pill displays live recipe progress 22.6%")
+    assertEqual(b1._profLearned, 110, "pill tracks learned == 110")
+    assertEqual(b1._profTotal, 487, "pill tracks total == 487")
+
+    -- Hover tooltip includes live recipe progress + right-click breakdown hint
+    _G.GameTooltip.lines = {}
+    b1:GetScript("OnEnter")(b1)
+    local pTip = table.concat(_G.GameTooltip.lines, "\n")
+    assertTrue(pTip:find("Progress: 110 / 487 (22.6%)", 1, true) ~= nil, "pill tooltip shows Progress: 110 / 487 (22.6%)")
+    assertTrue(pTip:find("Right-click to view 5-tier progress breakdown", 1, true) ~= nil, "pill tooltip shows right-click breakdown hint")
+
+    -- 3. Right-clicking My Profs pill opens Xerotier's 5-tier stacked progress bar directly!
+    local postFn = b1:GetScript("PostClick") or b1:GetScript("OnClick")
+    assertTrue(type(postFn) == "function", "pill has click handler")
+    postFn(b1, "RightButton")
+    assertEqual(f.charProgressCard:IsShown(), true, "right-clicking My Profs pill opens 5-tier charProgressCard")
+    assertTrue(f.charProgressCard.nameText:GetText():find("Xerotier", 1, true) ~= nil, "charProgressCard shows Xerotier")
+    assertEqual(NS.UIState.selectedCharProgressProf, "Blacksmithing", "charProgressCard focuses Blacksmithing")
+end)
+
 -- ============================================================================
 -- Summary
 -- ============================================================================

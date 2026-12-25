@@ -59,8 +59,8 @@ function NS.CompareSemVer(a, b)
     return 0
 end
 
-function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.1.6" end
-function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.1.6") > 0 end
+function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.1.7" end
+function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.1.7") > 0 end
 
 local function sanitizeRecipeName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~;]", "-") end
 local function sanitizeReagentName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~*;]", "-") end
@@ -369,6 +369,17 @@ function NS.GetPlayerCraftingProfessions()
                 end
             end
         end
+        -- 1c. Direct canonical skillLineID probe (WoW: Forever 1.60.1 C_TradeSkillUI fallback)
+        if type(C_TradeSkillUI.GetProfessionInfoBySkillLineID) == "function" and type(NS.PROFESSION_SKILL_LINE_IDS) == "table" then
+            for pName, slID in pairs(NS.PROFESSION_SKILL_LINE_IDS) do
+                if not byName[pName] then
+                    local okI, info = pcall(C_TradeSkillUI.GetProfessionInfoBySkillLineID, slID)
+                    if okI and type(info) == "table" and ((tonumber(info.skillLevel) or 0) > 0 or (tonumber(info.maxSkillLevel) or 0) > 0) then
+                        recordProf(pName, info.skillLevel, info.maxSkillLevel, info.parentProfessionID or info.professionID or slID)
+                    end
+                end
+            end
+        end
     end)
 
     -- 2. Classic GetNumSkillLines() with temporary ExpandSkillHeader / CollapseSkillHeader
@@ -449,8 +460,39 @@ function NS.GetPlayerCraftingProfessions()
         end
     end)
 
+    -- 5. Active shard local player crafter record fallback (ensures My Profs always reflects synced self recipes)
+    pcall(function()
+        local me = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey()
+        local shard = me and NS.GetActiveShard and NS.GetActiveShard()
+        local cr = shard and shard.crafters and shard.crafters[me]
+        if type(cr) ~= "table" then return end
+        if type(cr.profession) == "string" and cr.profession ~= "" then recordProf(cr.profession, 0, 0) end
+        if type(cr.professions) == "table" then
+            for k, v in pairs(cr.professions) do
+                if type(v) == "string" then recordProf(v, 0, 0) elseif v then recordProf(k, 0, 0) end
+            end
+        end
+        if type(cr.recipes) == "table" then
+            for rName, on in pairs(cr.recipes) do
+                if on then
+                    local cat = (NS.GetCatalogRecipe and NS.GetCatalogRecipe(rName)) or (shard.recipes and shard.recipes[rName])
+                    if type(cat) == "table" and type(cat.profession) == "string" and cat.profession ~= "" then
+                        recordProf(cat.profession, 0, 0)
+                    end
+                end
+            end
+        end
+    end)
+
     local result = {}
-    for _, pName in ipairs(NS.PROFESSIONS or {}) do if byName[pName] then result[#result + 1] = byName[pName] end end
+    for _, pName in ipairs(NS.PROFESSIONS or {}) do
+        if byName[pName] then
+            if not byName[pName].skillLineID and type(NS.PROFESSION_SKILL_LINE_IDS) == "table" then
+                byName[pName].skillLineID = NS.PROFESSION_SKILL_LINE_IDS[pName]
+            end
+            result[#result + 1] = byName[pName]
+        end
+    end
     return result
 end
 
@@ -785,7 +827,7 @@ end
 
 local function formatHB(hash, rev)
     local mapID, x, y = NS.GetPlayerLocation()
-    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.1.6"))
+    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.1.7"))
 end
 
 function NS.SendHeartbeat(immediate)
@@ -1220,10 +1262,13 @@ function NS.GetScanDiagnostics()
     local btn1Info = "none"
     if NS.MainFrame and type(NS.MainFrame.myProfButtons) == "table" and NS.MainFrame.myProfButtons[1] then
         local b1 = NS.MainFrame.myProfButtons[1]
-        btn1Info = string.format("shown=%s prof=%s w=%.0f emptyShown=%s",
+        btn1Info = string.format("shown=%s prof=%s w=%.0f emptyShown=%s err=%s",
             tostring(b1.IsShown and b1:IsShown()), tostring(b1._profName),
             tonumber(b1.GetWidth and b1:GetWidth()) or 0,
-            tostring(NS.MainFrame.myProfEmptyText and NS.MainFrame.myProfEmptyText.IsShown and NS.MainFrame.myProfEmptyText:IsShown()))
+            tostring(NS.MainFrame.myProfEmptyText and NS.MainFrame.myProfEmptyText.IsShown and NS.MainFrame.myProfEmptyText:IsShown()),
+            tostring(NS._lastMyProfError or "none"))
+    elseif NS._lastMyProfError then
+        btn1Info = "err=" .. tostring(NS._lastMyProfError)
     end
     local lines = {
         string.format("v%s | shard=%s | me=%s | charDB=%d | shardMe=%d", tostring(NS.VERSION), tostring(shardKey), tostring(me), localCount, shardMeCount),

@@ -2,7 +2,7 @@ local ADDON_NAME, NS = ...
 if type(NS) ~= "table" then NS = {} end
 
 NS.ADDON_NAME = ADDON_NAME or "ZT-realm-dir"
-NS.VERSION = "1.1.6"
+NS.VERSION = "1.1.7"
 NS.ICON_TEXTURE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon"
 NS.LUCIDE_ICON_BASE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icons\\"
 NS.RECOMMENDED_STAR_ICON = NS.LUCIDE_ICON_BASE .. "star"
@@ -41,6 +41,15 @@ NS.PROFESSION_SHORT = {
     Leatherworking = "LW",
     Tailoring = "TAIL",
     Cooking = "COOK",
+}
+NS.PROFESSION_SKILL_LINE_IDS = {
+    Alchemy = 171,
+    Blacksmithing = 164,
+    Enchanting = 333,
+    Engineering = 202,
+    Leatherworking = 165,
+    Tailoring = 197,
+    Cooking = 185,
 }
 NS.PROFESSION_LUCIDE_ICON = {
     Alchemy = "flask-conical",

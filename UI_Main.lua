@@ -501,32 +501,65 @@ end
 -- Top-Header "My Profs" Secure Quick-Launch Pills (Combat-Lockdown Safe)
 local function createMyProfPillButton(parent, slotIndex)
     local ok, btn = pcall(CreateFrame, "Button", nil, parent, getSecureBackdropTemplate())
-    if not ok or not btn then btn = CreateFrame("Button", nil, parent, getBackdropTemplate()) end
-    btn:SetSize(110, 22); btn._slotIndex, btn._hovered, btn._labelText, btn._profRank, btn._profMaxRank = slotIndex, false, "", 0, 0
-    if type(parent.GetFrameLevel) == "function" then call(btn, "SetFrameLevel", (tonumber(parent:GetFrameLevel()) or 1) + 4) end
-    NS.ApplyBackdrop(btn, THEME.btnPillBg, THEME.btnPillBorder); call(btn, "RegisterForClicks", "AnyUp")
+    local isSecure = (ok and btn ~= nil)
+    if not isSecure then btn = CreateFrame("Button", nil, parent, getBackdropTemplate()) end
+    btn:SetSize(110, 22)
+    btn._slotIndex, btn._hovered, btn._labelText, btn._profRank, btn._profMaxRank, btn._isSecure = slotIndex, false, "", 0, 0, isSecure
+    btn._profLearned, btn._profTotal, btn._profPct = 0, 0, 0
+    if type(parent.GetFrameLevel) == "function" then pcall(call, btn, "SetFrameLevel", (tonumber(parent:GetFrameLevel()) or 1) + 4) end
+    pcall(NS.ApplyBackdrop, btn, THEME.btnPillBg, THEME.btnPillBorder)
+    pcall(call, btn, "RegisterForClicks", "AnyUp")
     btn.icon = makeIcon(btn, 14, nil, true, "LEFT", btn, "LEFT", 5, 0)
     btn.label = place(addText(btn, "GameFontHighlightSmall", "", "LEFT"), "LEFT", btn.icon or btn, btn.icon and "RIGHT" or "LEFT", btn.icon and 4 or 23, 0, "RIGHT", btn, "RIGHT", -6, 0)
     call(btn.label, "SetWordWrap", false); call(btn.label, "SetShadowOffset", 1, -1)
     U.attachLabelHelpers(btn)
-    btn:SetScript("OnEnter", function(self)
-        self._hovered = true; updateBackdropColors(self, THEME.btnPillHoverBg, THEME.goldBorder)
-        if self._profName and type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
-            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); GameTooltip:AddLine("|cffffd100Open " .. tostring(self._profName) .. "|r")
-            if self._profRank and self._profRank > 0 then
-                GameTooltip:AddLine((self._profMaxRank and self._profMaxRank > 0) and string.format("Skill: %d / %d", self._profRank, self._profMaxRank) or string.format("Skill: %d", self._profRank), 0.80, 0.84, 0.90)
+    local function handleMyProfClick(self, mb)
+        if not self._profName then return end
+        if mb == "RightButton" then
+            local me = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey()
+            local dn = (me and NS.FormatDisplayName and NS.FormatDisplayName(me)) or (type(UnitName) == "function" and UnitName("player")) or nil
+            if dn and dn ~= "" then
+                NS.SetActiveMode("professions")
+                uiState.searchScope, uiState.query = "players", dn
+                uiState.selectedCharProgressProf, uiState.selectedProfession = self._profName, self._profName
+                call(mainFrame and mainFrame.searchBox, "SetText", dn)
+                NS.RefreshDirectory()
             end
-            GameTooltip:AddLine("Click to open your profession window & auto-scan recipes", 0.45, 0.85, 0.60); GameTooltip:Show()
+            return
         end
-    end)
-    btn:SetScript("OnLeave", function(self) self._hovered = false; updateBackdropColors(self, THEME.btnPillBg, THEME.btnPillBorder); hideTooltip() end)
-    pcall(btn.SetScript, btn, "PostClick", function(self)
         if self._skillLineID and type(C_TradeSkillUI) == "table" and type(C_TradeSkillUI.OpenTradeSkill) == "function" then
             if type(ProfessionsFrame) ~= "table" or not ProfessionsFrame:IsShown() then
                 pcall(C_TradeSkillUI.OpenTradeSkill, self._skillLineID)
             end
         end
+    end
+    btn:SetScript("OnEnter", function(self)
+        self._hovered = true; updateBackdropColors(self, THEME.btnPillHoverBg, THEME.goldBorder)
+        if self._profName and type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); GameTooltip:AddLine("|cffffd100Open " .. tostring(self._profName) .. "|r")
+            local skillLine = nil
+            if self._profRank and self._profRank > 0 then
+                skillLine = (self._profMaxRank and self._profMaxRank > 0) and string.format("Skill: %d / %d", self._profRank, self._profMaxRank) or string.format("Skill: %d", self._profRank)
+            end
+            local progLine = (tonumber(self._profTotal) or 0) > 0 and string.format("Progress: %d / %d (%.1f%%)", tonumber(self._profLearned) or 0, tonumber(self._profTotal) or 0, tonumber(self._profPct) or 0) or nil
+            if skillLine and progLine then
+                GameTooltip:AddLine(skillLine .. "  |  " .. progLine, 0.80, 0.84, 0.90)
+            elseif skillLine then
+                GameTooltip:AddLine(skillLine, 0.80, 0.84, 0.90)
+            elseif progLine then
+                GameTooltip:AddLine(progLine, 0.49, 0.83, 0.99)
+            end
+            GameTooltip:AddLine("Click to open your profession window & auto-scan recipes", 0.45, 0.85, 0.60)
+            GameTooltip:AddLine("Right-click to view 5-tier progress breakdown", 0.65, 0.75, 0.85)
+            GameTooltip:Show()
+        end
     end)
+    btn:SetScript("OnLeave", function(self) self._hovered = false; updateBackdropColors(self, THEME.btnPillBg, THEME.btnPillBorder); hideTooltip() end)
+    if isSecure then
+        pcall(btn.SetScript, btn, "PostClick", handleMyProfClick)
+    else
+        pcall(btn.SetScript, btn, "OnClick", handleMyProfClick)
+    end
     btn:Hide(); return btn
 end
 
@@ -538,27 +571,56 @@ function NS.RefreshMyProfessionButtons()
         pendingMyProfRefresh, uiState.pendingMyProfRefresh = true, true; return false, "combat_lockdown"
     end
     pendingMyProfRefresh, uiState.pendingMyProfRefresh = false, false
+    NS._lastMyProfError = nil
 
     local profs = (type(NS.GetPlayerCraftingProfessions) == "function" and NS.GetPlayerCraftingProfessions()) or {}
     local count = math.min(#profs, MAX_MY_PROF_SLOTS)
     mainFrame.myProfButtons = type(mainFrame.myProfButtons) == "table" and mainFrame.myProfButtons or {}
     local container = mainFrame.myProfsContainer or mainFrame.headerBar
+    if mainFrame.myProfsContainer then
+        call(mainFrame.myProfsContainer, "Show")
+        if type(mainFrame.headerBar.GetFrameLevel) == "function" then
+            pcall(call, mainFrame.myProfsContainer, "SetFrameLevel", (tonumber(mainFrame.headerBar:GetFrameLevel()) or 1) + 2)
+        end
+    end
     for s = 1, MAX_MY_PROF_SLOTS do
         if not mainFrame.myProfButtons[s] then mainFrame.myProfButtons[s] = createMyProfPillButton(container, s) end
     end
     local function clearSlot(b)
         if not b then return end
         b._profName, b._profRank, b._profMaxRank, b._skillLineID = nil, 0, 0, nil
-        call(b, "SetAttribute", "type", nil); call(b, "SetAttribute", "spell", nil); b:Hide()
+        b._profLearned, b._profTotal, b._profPct = 0, 0, 0
+        pcall(call, b, "SetAttribute", "type", nil); pcall(call, b, "SetAttribute", "spell", nil); b:Hide()
     end
     if count == 0 then for s = 1, MAX_MY_PROF_SLOTS do clearSlot(mainFrame.myProfButtons[s]) end; call(mainFrame.myProfEmptyText, "Show"); return true, profs end
     call(mainFrame.myProfEmptyText, "Hide")
 
+    -- Compute local player's live recipe progress per profession
+    local myProgByProf = {}
+    local meKey = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey() or nil
+    local myProg = meKey and NS.GetCharacterRecipeProgress and NS.GetCharacterRecipeProgress(meKey) or nil
+    if myProg and type(myProg.professions) == "table" then
+        for i = 1, #myProg.professions do
+            local mp = myProg.professions[i]
+            myProgByProf[mp.profession] = mp
+        end
+    end
+    local shard = NS.GetActiveShard and NS.GetActiveShard() or { crafters = {}, recipes = {} }
+    local _, _, _, profTotals = getSearchIndex(shard)
+
     local gap, fullW, compW, totalF, totalC = 6, {}, {}, 0, 0
+    local progInfo = {}
     for i = 1, count do
         local p, r = profs[i], tonumber(profs[i].rank) or 0
-        local fl = r > 0 and string.format("%s (%d)", p.name, r) or p.name
-        fullW[i], compW[i] = math.max(60, math.floor((#fl * 5.5) + 0.5) + 26), math.max(60, math.floor((#p.name * 5.5) + 0.5) + 26)
+        local mp = myProgByProf[p.name]
+        local learned = mp and (tonumber(mp.learned) or 0) or 0
+        local total = (mp and (tonumber(mp.total) or 0)) or (profTotals and tonumber(profTotals[p.name])) or 0
+        local pct = total > 0 and ((learned / total) * 100) or 0
+        progInfo[i] = { learned = learned, total = total, pct = pct, hasPct = (total > 0 and learned > 0) }
+        local pctStr = progInfo[i].hasPct and string.format(" %.1f%%", pct) or ""
+        local fl = (r > 0 and string.format("%s (%d)%s", p.name, r, pctStr)) or (p.name .. pctStr)
+        local cl = p.name .. pctStr
+        fullW[i], compW[i] = math.max(60, math.floor((#fl * 5.5) + 0.5) + 28), math.max(60, math.floor((#cl * 5.5) + 0.5) + 28)
         totalF, totalC = totalF + fullW[i], totalC + compW[i]
     end
     local gaps = (count - 1) * gap
@@ -571,21 +633,24 @@ function NS.RefreshMyProfessionButtons()
         local btn = mainFrame.myProfButtons[s]
         if s <= count then
             local p = profs[s]; local r, mr = tonumber(p.rank) or 0, tonumber(p.maxRank) or 0
+            local pi = progInfo[s] or { learned = 0, total = 0, pct = 0, hasPct = false }
             btn._profName, btn._profRank, btn._profMaxRank, btn._skillLineID = p.name, r, mr, p.skillLineID
+            btn._profLearned, btn._profTotal, btn._profPct = pi.learned, pi.total, pi.pct
             btn:SetIcon(PROFESSION_ICONS[p.name] or PROFESSION_ICONS.All)
-            btn:SetText(((not useCompact) and r > 0) and ("|cfff1f5f9" .. p.name .. "|r |cff94a3b8(" .. r .. ")|r") or ("|cfff1f5f9" .. p.name .. "|r"))
+            local pctTag = pi.hasPct and string.format(" |cfff5c43d%.1f%%|r", pi.pct) or ""
+            btn:SetText(((not useCompact) and r > 0) and ("|cfff1f5f9" .. p.name .. "|r |cff94a3b8(" .. r .. ")|r" .. pctTag) or ("|cfff1f5f9" .. p.name .. "|r" .. pctTag))
             local w, meas = chosenW[s], tonumber(call(btn.label, "GetStringWidth")) or 0
             if meas > 0 then w = math.max(w, math.ceil(meas) + 30) end
             if maxEach and w > maxEach then w = maxEach end
             btn:SetSize(math.max(54, w), 22)
-            if type(mainFrame.headerBar.GetFrameLevel) == "function" then call(btn, "SetFrameLevel", (tonumber(mainFrame.headerBar:GetFrameLevel()) or 1) + 4) end
+            if type(mainFrame.headerBar.GetFrameLevel) == "function" then pcall(call, btn, "SetFrameLevel", (tonumber(mainFrame.headerBar:GetFrameLevel()) or 1) + 4) end
             call(btn, "ClearAllPoints")
             if s == 1 then
                 btn:SetPoint("LEFT", mainFrame.myProfsContainer or mainFrame.myProfsLabel, mainFrame.myProfsContainer and "LEFT" or "RIGHT", mainFrame.myProfsContainer and 0 or 8, 0)
             else
                 btn:SetPoint("LEFT", mainFrame.myProfButtons[s - 1], "RIGHT", gap, 0)
             end
-            call(btn, "SetAttribute", "type", "spell"); call(btn, "SetAttribute", "spell", p.name)
+            pcall(call, btn, "SetAttribute", "type", "spell"); pcall(call, btn, "SetAttribute", "spell", p.name)
             updateBackdropColors(btn, btn._hovered and THEME.btnPillHoverBg or THEME.btnPillBg, btn._hovered and THEME.goldBorder or THEME.btnPillBorder)
             btn:Show()
         else clearSlot(btn) end
@@ -1428,7 +1493,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.1.6")
+    local cur = tostring(NS.VERSION or "1.1.7")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end
@@ -1596,6 +1661,10 @@ function NS.RefreshDirectory()
 
     NS.RefreshCharacterProgressCard(query, uiState.searchScope, res)
     NS.RenderRecipeList(); NS.RefreshSelectedRecipeCrafters(selEntry); NS.RefreshLeftColumn(); NS.RefreshRightColumn()
+    if not (type(InCombatLockdown) == "function" and InCombatLockdown()) then
+        local okMp, errMp = pcall(NS.RefreshMyProfessionButtons)
+        if not okMp then NS._lastMyProfError = tostring(errMp) end
+    end
     return res
 end
 
@@ -1654,13 +1723,13 @@ local function buildHeader(f, shardLabel)
     f.shardBadge = place(makeBox(f.headerBar, 134, 20, THEME.insetBg, THEME.btnDefaultBorder), "LEFT", f.TitleText, "RIGHT", 10, 0)
     f.shardBadgeText = place(addText(f.shardBadge, "GameFontHighlightSmall", "|cffcbd5e1" .. shardLabel .. "|r"), "CENTER", f.shardBadge, "CENTER", 0, 0)
     f.versionText = place(addText(f.headerBar, "GameFontHighlightSmall", formatHeaderVersionText()), "LEFT", f.shardBadge, "RIGHT", 8, 0)
-    f.myProfsLabel = place(addText(f.headerBar, "GameFontHighlightSmall", "|cff94a3b8My Profs:|r"), "LEFT", f.versionText, "RIGHT", 12, 0)
-    f.myProfsContainer = place(makeBox(f.headerBar, 360, 24), "LEFT", f.myProfsLabel, "RIGHT", 8, 0)
-    f.myProfEmptyText = place(addText(f.myProfsContainer, "GameFontHighlightSmall", "|cff64748bNo crafting profs|r"), "LEFT", f.myProfsContainer, "LEFT", 0, 0)
-    f.myProfEmptyText:Hide(); f.myProfButtons = {}
     f.closeBtn = place(makeBtn(f.headerBar, 24, 22, "close", "X", function() f:Hide() end), "RIGHT", f.headerBar, "RIGHT", -8, 0)
     f.settingsBtn = place(makeBtn(f.headerBar, 64, 22, "pill", "Settings", function() if NS.ToggleSettingsPanel then NS.ToggleSettingsPanel() end end), "RIGHT", f.closeBtn, "LEFT", -6, 0)
     f.tipsBtn = place(makeBtn(f.headerBar, 46, 22, "pill", "Tips", function() if NS.ToggleTipsPanel then NS.ToggleTipsPanel() end end), "RIGHT", f.settingsBtn, "LEFT", -6, 0)
+    f.myProfsLabel = place(addText(f.headerBar, "GameFontHighlightSmall", "|cff94a3b8My Profs:|r"), "LEFT", f.versionText, "RIGHT", 12, 0)
+    f.myProfsContainer = place(makeBox(f.headerBar, 350, 24), "LEFT", f.myProfsLabel, "RIGHT", 8, 0, "RIGHT", f.tipsBtn, "LEFT", -8, 0)
+    f.myProfEmptyText = place(addText(f.myProfsContainer, "GameFontHighlightSmall", "|cff64748bNo crafting profs|r"), "LEFT", f.myProfsContainer, "LEFT", 0, 0)
+    f.myProfEmptyText:Hide(); f.myProfButtons = {}
 end
 
 local function buildLeftColumn(f)
@@ -2013,7 +2082,11 @@ function NS.BuildUI(forceRebuild)
     local shardLabel = (NS.FormatShardLabel and NS.FormatShardLabel()) or "Normal - Horde"
     buildHeader(f, shardLabel); buildLeftColumn(f); buildCenterColumn(f); buildRightColumn(f)
     if type(NS.BuildOverlayPanels) == "function" then NS.BuildOverlayPanels(f, shardLabel) end
-    f:SetScript("OnShow", function() pcall(NS.RefreshMyProfessionButtons); NS.RefreshDirectory() end)
+    f:SetScript("OnShow", function()
+        local okMp, errMp = pcall(NS.RefreshMyProfessionButtons)
+        if not okMp then NS._lastMyProfError = tostring(errMp) end
+        NS.RefreshDirectory()
+    end)
     f:SetScript("OnHide", function() call(f.searchScopeMenu, "Hide"); call(f.qualityFilterMenu, "Hide") end)
     f:Hide()
     mainFrame, NS.MainFrame = f, f
