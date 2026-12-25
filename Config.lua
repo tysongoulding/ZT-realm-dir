@@ -2,7 +2,7 @@ local ADDON_NAME, NS = ...
 if type(NS) ~= "table" then NS = {} end
 
 NS.ADDON_NAME = ADDON_NAME or "ZT-realm-dir"
-NS.VERSION = "1.1.8"
+NS.VERSION = "1.2.0"
 NS.ICON_TEXTURE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon"
 NS.LUCIDE_ICON_BASE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icons\\"
 NS.RECOMMENDED_STAR_ICON = NS.LUCIDE_ICON_BASE .. "star"
@@ -72,6 +72,56 @@ NS.SPECIALIZATION_META = {
     GN  = { code = "GN",  name = "Gnomish Engineering",        profession = "Engineering",    icon = "wrench" },
     GB  = { code = "GB",  name = "Goblin Engineering",         profession = "Engineering",    icon = "bomb" },
 }
+NS.SPECIALIZATION_SPELL_IDS = {
+    AS  = { 9788 },
+    WS  = { 9787 },
+    AXE = { 17041, 17043, 364165 },
+    HAM = { 17040, 17044, 364167 },
+    SWD = { 17039, 17042, 364164 },
+    DS  = { 10656, 10657 },
+    EL  = { 10658, 10659 },
+    TR  = { 10660, 10661 },
+    GN  = { 20219, 20220 },
+    GB  = { 20221, 20222 },
+}
+NS.SPECIALIZATION_PRIORITY = {
+    Blacksmithing  = { "AXE", "HAM", "SWD", "AS", "WS" },
+    Leatherworking = { "DS", "EL", "TR" },
+    Engineering    = { "GN", "GB" },
+}
+NS.SPECIALIZATION_ALLOWED = {
+    AS  = { AS = true },
+    WS  = { WS = true },
+    AXE = { WS = true, AXE = true },
+    HAM = { WS = true, HAM = true },
+    SWD = { WS = true, SWD = true },
+    DS  = { DS = true },
+    EL  = { EL = true },
+    TR  = { TR = true },
+    GN  = { GN = true },
+    GB  = { GB = true },
+}
+
+function NS.IsProfessionExclusiveSpec(profName, specCode)
+    if type(profName) ~= "string" or type(specCode) ~= "string" or specCode == "" then return false end
+    local meta = NS.SPECIALIZATION_META and NS.SPECIALIZATION_META[specCode]
+    return type(meta) == "table" and meta.profession == profName
+end
+
+function NS.IsRecipeCraftableBySpec(recipeOrProf, crafterSpec, recipeSpec)
+    local prof, rSpec
+    if type(recipeOrProf) == "table" then
+        prof, rSpec = recipeOrProf.profession, recipeOrProf.spec
+    else
+        prof, rSpec = recipeOrProf, recipeSpec
+    end
+    if not NS.IsProfessionExclusiveSpec(prof, rSpec) then return true end
+    if type(crafterSpec) == "string" and crafterSpec ~= "" then
+        local allowed = NS.SPECIALIZATION_ALLOWED and NS.SPECIALIZATION_ALLOWED[crafterSpec]
+        return type(allowed) == "table" and allowed[rSpec] == true
+    end
+    return false
+end
 NS.SERVICE_CATEGORIES = {
     "Dungeons & Raids", "Travel & Water", "Keys & Lockpicking",
     "Cooldowns", "Quests & Escorts",

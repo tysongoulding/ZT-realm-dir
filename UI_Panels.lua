@@ -6,7 +6,16 @@ local THEME, uiState = NS.Theme, NS.UIState
 local trim, printMsg, call = U.trim, U.printMsg, U.call
 local place, addText, makeBtn, makeBox, addDivider, createColorBar = U.place, U.addText, U.makeBtn, U.makeBox, U.addDivider, U.createColorBar
 
-local TIPS_LEDGER_ROWS, TIPS_ADMIN_ROWS = 6, 5
+local TIPS_LEDGER_ROWS, TIPS_ADMIN_ROWS, MY_PROGRESS_ROWS = 6, 5, 8
+local MY_PROGRESS_SOURCES = {
+    { key = "all",     label = "Source: All" },
+    { key = "boss",    label = "Source: Boss/Drop" },
+    { key = "vendor",  label = "Source: Vendor" },
+    { key = "quest",   label = "Source: Quest" },
+    { key = "world",   label = "Source: World/AH" },
+    { key = "rep",     label = "Source: BoP/Rep" },
+    { key = "trainer", label = "Source: Trainer" },
+}
 local EMPTY_BY_KIND = { craft = { count = 0, copper = 0 }, enchant = { count = 0, copper = 0 }, spike = { count = 0, copper = 0 } }
 
 local function formatKindBadge(kind) return kind == "enchant" and "|cffa855f7[Ench]|r" or (kind == "spike" and "|cfff59e0b[Spike]|r" or "|cff38bdf8[Craft]|r") end
@@ -22,8 +31,8 @@ end
 local function toggleOverlay(stateKey, panelField, fullCol, forceState, onOpen)
     local f = NS.MainFrame; if not f or not f[panelField] then return false end
     local open = forceState ~= nil and (forceState == true) or (not uiState[stateKey])
-    uiState.settingsOpen, uiState.tipsOpen, uiState.linkerOpen, uiState.adminOpen, uiState.serviceLinkerOpen = false, false, false, false, false
-    call(f.settingsPanel, "Hide"); call(f.tipsPanel, "Hide"); call(f.linkerPanel, "Hide"); call(f.adminPanel, "Hide"); call(f.serviceLinkerPanel, "Hide")
+    uiState.settingsOpen, uiState.tipsOpen, uiState.myProgressOpen, uiState.linkerOpen, uiState.adminOpen, uiState.serviceLinkerOpen = false, false, false, false, false, false
+    call(f.settingsPanel, "Hide"); call(f.tipsPanel, "Hide"); call(f.myProgressPanel, "Hide"); call(f.linkerPanel, "Hide"); call(f.adminPanel, "Hide"); call(f.serviceLinkerPanel, "Hide")
     call(f.searchScopeMenu, "Hide"); call(f.qualityFilterMenu, "Hide")
     uiState[stateKey] = open
     if open then
@@ -35,6 +44,7 @@ local function toggleOverlay(stateKey, panelField, fullCol, forceState, onOpen)
     elseif NS.ApplyActiveModeLayout then
         NS.ApplyActiveModeLayout()
     end
+    if NS.RefreshMyProfessionButtons then NS.RefreshMyProfessionButtons() end
     NS.RefreshDirectory(); return open
 end
 
@@ -290,7 +300,199 @@ function NS.ScrollAdminTipsFeed(delta)
     NS.RefreshTipsPanel(); return uiState.tipsAdminScrollOffset
 end
 
--- Overlay Panel Builders (Settings, Tips, Linker, Admin, SpotPaste Modal)
+function NS.RefreshMyProgressPanel()
+    local f = NS.MainFrame; if not f or not f.myProgressPanel then return nil end
+    local ranked = (type(NS.GetPlayerRankedProfessions) == "function" and NS.GetPlayerRankedProfessions()) or {}
+    local activeProf = nil
+    for i = 1, #ranked do
+        if ranked[i].name == uiState.myProgressProf then activeProf = ranked[i]; break end
+    end
+    if not activeProf and #ranked > 0 then activeProf = ranked[1] end
+    if not activeProf then
+        uiState.myProgressProf = nil
+        call(f.myProgressTitle, "SetText", "|cffffd100My Profession Progress|r")
+        call(f.myProgressEmptyText, "SetText", "|cff94a3b8No ranked crafting professions detected yet.|r")
+        call(f.myProgressEmptyText, "Show")
+        for i = 1, #(f.myProgressTabs or {}) do f.myProgressTabs[i]:Hide() end
+        for i = 1, #(f.myProgressBarSegs or {}) do f.myProgressBarSegs[i]:Hide() end
+        for i = 1, #(f.myProgressRows or {}) do f.myProgressRows[i]:Hide() end
+        call(f.myProgressScrollbar, "UpdateState", 0, MY_PROGRESS_ROWS, 0)
+        return nil
+    end
+    uiState.myProgressProf = activeProf.name
+    if f.myProgressOpenProfBtn then
+        f.myProgressOpenProfBtn._skillLineID = activeProf.skillLineID
+        f.myProgressOpenProfBtn._profName = activeProf.name
+    end
+
+    local query = uiState.myProgressQuery or ""
+    if f.myProgressSearchBox and type(f.myProgressSearchBox.GetText) == "function" then
+        query = f.myProgressSearchBox:GetText() or ""
+        uiState.myProgressQuery = query
+    end
+
+    local data = (type(NS.GetMyProfessionRecipes) == "function" and NS.GetMyProfessionRecipes(activeProf.name, {
+        mode = uiState.myProgressMode or "missing",
+        quality = uiState.myProgressQuality,
+        source = uiState.myProgressSource or "all",
+        query = query,
+    })) or { profession = activeProf.name, learnedCount = 0, missingCount = 0, totalCount = 0, pct = 0, tiers = {}, items = {} }
+    f.myProgressData = data
+
+    local pIconTag = (NS.GetProfessionLucideIcon and NS.FormatLucideInlineIcon and NS.FormatLucideInlineIcon(NS.GetProfessionLucideIcon(activeProf.name), 14) .. " ") or ""
+    local spTag = ""
+    if data.spec and data.specName then
+        local spIc = (NS.GetSpecializationLucideIcon and NS.FormatLucideInlineIcon and NS.FormatLucideInlineIcon(NS.GetSpecializationLucideIcon(data.spec), 13) .. " ") or ""
+        spTag = " " .. spIc .. "|cfff59e0b" .. data.specName .. "|r"
+    end
+    local rankStr = (tonumber(activeProf.rank) or 0) > 0
+        and ((tonumber(activeProf.maxRank) or 0) > 0 and string.format(" (%d/%d)", activeProf.rank, activeProf.maxRank) or string.format(" (%d)", activeProf.rank))
+        or ""
+    call(f.myProgressTitle, "SetText", pIconTag .. "|cffffd100" .. activeProf.name .. "|r" .. spTag .. " |cff94a3b8" .. rankStr .. "|r  |cfff5c43d" .. string.format("%.1f%%", data.pct or 0) .. "|r")
+
+    -- Render ranked profession tabs (up to 4)
+    local shownTabs = math.min(#ranked, 4)
+    local xTab = 10
+    for i = 1, #(f.myProgressTabs or {}) do
+        local tb = f.myProgressTabs[i]
+        if i <= shownTabs then
+            local rp = ranked[i]
+            local isAct = (rp.name == activeProf.name)
+            local rpData = isAct and data or (type(NS.GetMyProfessionRecipes) == "function" and NS.GetMyProfessionRecipes(rp.name, { mode = "missing" })) or { pct = 0 }
+            local ic = (NS.GetProfessionLucideIcon and NS.FormatLucideInlineIcon and NS.FormatLucideInlineIcon(NS.GetProfessionLucideIcon(rp.name), 12) .. " ") or ""
+            local rawTxt = string.format("%s %.1f%%", rp.name, rpData.pct or 0)
+            local w = math.max(90, math.min(148, math.floor(#rawTxt * 5.6 + 26)))
+            tb._profName = rp.name
+            tb:SetSize(w, 20)
+            call(tb, "SetActive", isAct)
+            U.updateBackdropColors(tb, isAct and THEME.rowSelectedBg or THEME.insetBg, isAct and THEME.goldBorder or THEME.btnDefaultBorder)
+            tb:SetText(string.format("%s%s%s|r %s%.1f%%|r", ic, isAct and "|cffffffff" or "|cff94a3b8", rp.name, isAct and "|cfff5c43d" or "|cff7dd3fc", rpData.pct or 0))
+            call(tb, "ClearAllPoints"); tb:SetPoint("TOPLEFT", f.myProgressPanel, "TOPLEFT", xTab, -40)
+            xTab = xTab + w + 5
+            tb:Show()
+        else
+            tb._profName = nil; tb:Hide()
+        end
+    end
+
+    -- Render interactive 5-tier stacked progress bar (click any segment to filter by rarity)
+    local tierStyles = NS._CHAR_PROGRESS_TIERS or {}
+    local activeTiers = {}
+    for i = 1, #(data.tiers or {}) do
+        if (data.tiers[i].total or 0) > 0 then activeTiers[#activeTiers + 1] = data.tiers[i] end
+    end
+    local nSeg, barTrackW, segGap = #activeTiers, 444, 3
+    local usableW = math.max(60, barTrackW - math.max(0, nSeg - 1) * segGap)
+    local labels, minWs, sumMinW = {}, {}, 0
+    for i = 1, nSeg do
+        local td = activeTiers[i]
+        local pctInt = td.total > 0 and math.floor(((td.learned / td.total) * 100) + 0.5) or 0
+        labels[i] = string.format("%d/%d %d%%", td.learned, td.total, pctInt)
+        minWs[i] = math.max(40, math.floor(#labels[i] * 5.6 + 8))
+        sumMinW = sumMinW + minWs[i]
+    end
+    local extraW = math.max(0, usableW - sumMinW)
+    local xCur, assW = 2, 0
+    for i = 1, #(f.myProgressBarSegs or {}) do
+        local seg = f.myProgressBarSegs[i]
+        if i <= nSeg then
+            local td = activeTiers[i]
+            local st = tierStyles[td.quality] or tierStyles[1]
+            local share = (data.totalCount > 0) and (td.total / data.totalCount) or (1 / math.max(1, nSeg))
+            local segW = (i == nSeg) and math.max(38, usableW - assW) or (sumMinW > usableW and math.max(38, math.floor((usableW * (minWs[i] / sumMinW)) + 0.5)) or (minWs[i] + math.floor((extraW * share) + 0.5)))
+            assW = assW + segW
+            local isSelQ = (uiState.myProgressQuality == td.quality)
+            seg._tierData, seg._profName, seg._labelText = td, activeProf.name, labels[i]
+            seg:SetSize(segW, 18)
+            call(seg, "ClearAllPoints"); seg:SetPoint("LEFT", f.myProgressBarTrack, "LEFT", xCur, 0)
+            U.updateBackdropColors(seg, st.shadow, isSelQ and THEME.goldFocusBorder or st.border)
+            local fillW = math.max(0, math.min(segW, math.floor((segW * (td.total > 0 and (td.learned / td.total) or 0)) + 0.5)))
+            seg.shadowLabel:SetText("|cff" .. st.hex .. labels[i] .. "|r")
+            seg.solidLabel:SetText("|cff05070d" .. labels[i] .. "|r")
+            if fillW > 0 then U.setTextureColor(seg.fillTex, st.bright); seg.fillClip:SetSize(fillW, 18); seg.fillClip:Show()
+            else seg.fillClip:SetSize(0, 18); seg.fillClip:Hide() end
+            seg:Show()
+            xCur = xCur + segW + segGap
+        else
+            seg._tierData = nil; seg:Hide()
+        end
+    end
+
+    -- Update filter pills
+    local mode = uiState.myProgressMode or "missing"
+    if f.myProgressMissingBtn then call(f.myProgressMissingBtn, "SetActive", mode == "missing"); f.myProgressMissingBtn:SetText(string.format("Missing (%d)", data.missingCount or 0)) end
+    if f.myProgressLearnedBtn then call(f.myProgressLearnedBtn, "SetActive", mode == "learned"); f.myProgressLearnedBtn:SetText(string.format("Learned (%d)", data.learnedCount or 0)) end
+    if f.myProgressAllBtn then call(f.myProgressAllBtn, "SetActive", mode == "all"); f.myProgressAllBtn:SetText(string.format("All (%d)", data.totalCount or 0)) end
+    if f.myProgressSourceBtn then
+        local curSrc = uiState.myProgressSource or "all"
+        local lbl = "Source: All"
+        for i = 1, #MY_PROGRESS_SOURCES do if MY_PROGRESS_SOURCES[i].key == curSrc then lbl = MY_PROGRESS_SOURCES[i].label; break end end
+        call(f.myProgressSourceBtn, "SetActive", curSrc ~= "all")
+        f.myProgressSourceBtn:SetText(lbl)
+    end
+
+    -- Render scrollable recipe + How-to-Get rows
+    local items = data.items or {}
+    local total = #items
+    local maxOff = math.max(0, total - MY_PROGRESS_ROWS)
+    local off = math.max(0, math.min(tonumber(uiState.myProgressScrollOffset) or 0, maxOff))
+    uiState.myProgressScrollOffset = off
+    local hasBar = (call(f.myProgressScrollbar, "UpdateState", total, MY_PROGRESS_ROWS, off) == true)
+    local rowW = hasBar and 434 or 444
+    call(f.myProgressEmptyText, total == 0 and "Show" or "Hide")
+    if total == 0 then
+        call(f.myProgressEmptyText, "SetText", mode == "missing" and "|cff22c55eNo missing recipes matching this filter!|r" or "|cff94a3b8No recipes matching this filter.|r")
+    end
+
+    local visCnt = math.max(0, math.min(MY_PROGRESS_ROWS, total - off))
+    for s = 1, MY_PROGRESS_ROWS do
+        local row = f.myProgressRows[s]
+        if s <= visCnt and row then
+            local it = items[off + s]
+            row._entry = it
+            row:SetWidth(rowW)
+            local qHex = (NS.GetQualityHex and NS.GetQualityHex(it.quality)) or "ffffff"
+            local specIcon = (it.spec and NS.GetSpecializationLucideIcon and NS.FormatLucideInlineIcon and (" " .. NS.FormatLucideInlineIcon(NS.GetSpecializationLucideIcon(it.spec), 12))) or ""
+            row.titleText:SetText("|cff" .. qHex .. it.name .. "|r" .. specIcon .. " |cff64748bLv " .. tostring(it.effectiveLevel or 1) .. "|r")
+            local badge = it.learned and "|cff22c55eLearned|r" or "|cfff59e0bMissing|r"
+            if it.ahCopper and not it.learned and type(NS.FormatCopper) == "function" then
+                badge = "|cff7dd3fcAH " .. NS.FormatCopper(it.ahCopper) .. "|r  " .. badge
+            end
+            row.rightText:SetText(badge)
+            local src = it.source or { color = "cbd5e1", text = "Profession Trainer" }
+            row.sourceText:SetText("|cff" .. tostring(src.color or "cbd5e1") .. tostring(src.text or "") .. "|r")
+            row:Show()
+        elseif row then
+            row._entry = nil; row:Hide()
+        end
+    end
+    return data
+end
+
+function NS.ToggleMyProgressPanel(force, profName)
+    if type(profName) == "string" and profName ~= "" then
+        local np = (NS.NormalizeProfession and NS.NormalizeProfession(profName)) or profName
+        if uiState.myProgressProf ~= np then
+            uiState.myProgressProf = np
+            uiState.myProgressQuality = nil
+            uiState.myProgressScrollOffset = 0
+        end
+    end
+    return toggleOverlay("myProgressOpen", "myProgressPanel", true, force, function()
+        uiState.myProgressScrollOffset = 0
+        NS.RefreshMyProgressPanel()
+    end)
+end
+
+function NS.ScrollMyProgress(delta)
+    local total = #((NS.MainFrame and NS.MainFrame.myProgressData and NS.MainFrame.myProgressData.items) or {})
+    local maxOff = math.max(0, total - MY_PROGRESS_ROWS)
+    uiState.myProgressScrollOffset = math.max(0, math.min((uiState.myProgressScrollOffset or 0) + (tonumber(delta) or 0), maxOff))
+    NS.RefreshMyProgressPanel()
+    return uiState.myProgressScrollOffset
+end
+
+-- Overlay Panel Builders (Settings, Tips, MyProgress, Linker, Admin, SpotPaste Modal)
 local function createOverlayShell(parent, w, h, rel, relPt, yOff, titleText, onClose)
     local p = place(NS.CreateElevatedCard(parent, w, h, "top"), "TOPLEFT", rel, relPt, 0, yOff); p:Hide()
     local title = place(addText(p, "GameFontNormal", titleText), "TOPLEFT", p, "TOPLEFT", 12, -12)
@@ -636,8 +838,160 @@ local function buildServiceLinkerPanel(f)
     end
 end
 
+local function buildMyProgressPanel(f)
+    local mp, titleText = createOverlayShell(f.centerColumn, 468, 482, f.centerColumn, "TOPLEFT", 0,
+        "|cffffd100My Profession Progress|r", function() NS.ToggleMyProgressPanel(false) end)
+    f.myProgressPanel, f.myProgressTitle = mp, titleText
+
+    f.myProgressOpenProfBtn = place(makeBtn(mp, 74, 22, "pill", "Open Prof", function(self)
+        if self._skillLineID and type(C_TradeSkillUI) == "table" and type(C_TradeSkillUI.OpenTradeSkill) == "function" then
+            pcall(C_TradeSkillUI.OpenTradeSkill, self._skillLineID)
+        end
+    end), "TOPRIGHT", mp, "TOPRIGHT", -74, -10)
+
+    f.myProgressTabs = {}
+    for i = 1, 4 do
+        local tb = makeBtn(mp, 108, 20, "pill", "", function(self)
+            if self._profName then
+                uiState.myProgressProf = self._profName
+                uiState.myProgressQuality = nil
+                uiState.myProgressScrollOffset = 0
+                NS.RefreshMyProgressPanel()
+            end
+        end)
+        tb:Hide()
+        f.myProgressTabs[i] = tb
+    end
+
+    -- Interactive 5-tier stacked bar (click any segment to filter missing/learned recipes by rarity)
+    f.myProgressBarTrack = place(makeBox(mp, 448, 22, THEME.searchBg, THEME.insetBorder), "TOPLEFT", mp, "TOPLEFT", 10, -65)
+    f.myProgressBarSegs = {}
+    local tiers = NS._CHAR_PROGRESS_TIERS or {}
+    for i = 1, 5 do
+        local td = tiers[i] or { bright = { 1, 1, 1, 1 }, shadow = { 1, 1, 1, 0.16 }, border = { 1, 1, 1, 0.35 } }
+        local seg = makeBox(f.myProgressBarTrack, 84, 18, td.shadow, td.border, "Button")
+        seg.shadowLabel = place(addText(seg, "GameFontHighlightSmall", "", "CENTER", true), "CENTER", seg, "CENTER", 0, 0)
+        seg.fillClip = makeBox(seg, 0, 18)
+        seg.fillClip:SetPoint("TOPLEFT", seg, "TOPLEFT", 0, 0)
+        seg.fillClip:SetPoint("BOTTOMLEFT", seg, "BOTTOMLEFT", 0, 0)
+        call(seg.fillClip, "SetClipsChildren", true)
+        if type(seg.GetFrameLevel) == "function" then call(seg.fillClip, "SetFrameLevel", (tonumber(seg:GetFrameLevel()) or 1) + 2) end
+        seg.fillTex = createColorBar(seg.fillClip, "BACKGROUND", td.bright)
+        if seg.fillTex then call(seg.fillTex, "SetAllPoints", seg.fillClip) end
+        seg.solidLabel = seg.fillClip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        seg.solidLabel:SetPoint("CENTER", seg, "CENTER", 0, 0)
+        call(seg.solidLabel, "SetJustifyH", "CENTER"); call(seg.solidLabel, "SetWordWrap", false); call(seg.solidLabel, "SetMaxLines", 1); call(seg.solidLabel, "SetShadowOffset", 0, 0)
+        seg.fillClip:Hide()
+        seg:SetScript("OnClick", function(self)
+            if not self._tierData then return end
+            local q = self._tierData.quality
+            if uiState.myProgressQuality == q then uiState.myProgressQuality = nil else uiState.myProgressQuality = q end
+            uiState.myProgressScrollOffset = 0
+            NS.RefreshMyProgressPanel()
+        end)
+        seg:SetScript("OnEnter", function(self)
+            if self._tierData and type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
+                local t = self._tierData
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                GameTooltip:AddLine(string.format("|cff%s%s - %s|r", t.hex or "ffffff", tostring(self._profName or ""), tostring(t.key or "")))
+                GameTooltip:AddLine(string.format("Learned: %d / %d (%.0f%%)  |  Missing: %d", t.learned, t.total, t.pct or 0, t.missing), 0.90, 0.94, 0.98)
+                GameTooltip:AddLine("Click to filter list by " .. tostring(t.key or "rarity"), 0.45, 0.85, 0.60)
+                GameTooltip:Show()
+            end
+        end)
+        seg:SetScript("OnLeave", U.hideTooltip)
+        seg:Hide()
+        f.myProgressBarSegs[i] = seg
+    end
+
+    -- Filter bar: Missing / Learned / All + Source cycle + Search
+    f.myProgressMissingBtn = place(makeBtn(mp, 82, 20, "pill", "Missing (0)", function()
+        uiState.myProgressMode = "missing"; uiState.myProgressScrollOffset = 0; NS.RefreshMyProgressPanel()
+    end), "TOPLEFT", mp, "TOPLEFT", 10, -93)
+    f.myProgressLearnedBtn = place(makeBtn(mp, 82, 20, "pill", "Learned (0)", function()
+        uiState.myProgressMode = "learned"; uiState.myProgressScrollOffset = 0; NS.RefreshMyProgressPanel()
+    end), "LEFT", f.myProgressMissingBtn, "RIGHT", 4, 0)
+    f.myProgressAllBtn = place(makeBtn(mp, 62, 20, "pill", "All (0)", function()
+        uiState.myProgressMode = "all"; uiState.myProgressScrollOffset = 0; NS.RefreshMyProgressPanel()
+    end), "LEFT", f.myProgressLearnedBtn, "RIGHT", 4, 0)
+    f.myProgressSourceBtn = place(makeBtn(mp, 102, 20, "pill", "Source: All", function()
+        local cur, nextIdx = uiState.myProgressSource or "all", 1
+        for i = 1, #MY_PROGRESS_SOURCES do if MY_PROGRESS_SOURCES[i].key == cur then nextIdx = (i % #MY_PROGRESS_SOURCES) + 1; break end end
+        uiState.myProgressSource = MY_PROGRESS_SOURCES[nextIdx].key
+        uiState.myProgressScrollOffset = 0
+        NS.RefreshMyProgressPanel()
+    end), "LEFT", f.myProgressAllBtn, "RIGHT", 4, 0)
+    f.myProgressSearchBox = place(NS.CreateModernInput(mp, 106, 20, "Search..."), "LEFT", f.myProgressSourceBtn, "RIGHT", 4, 0)
+    f.myProgressSearchBox._onTextChanged = function() uiState.myProgressScrollOffset = 0; NS.RefreshMyProgressPanel() end
+
+    -- Scrollable Recipe + How-to-Get List (8 visible rows x 42px)
+    local sc = place(makeBox(mp, 448, 350, THEME.insetBg, THEME.insetBorder), "TOPLEFT", mp, "TOPLEFT", 10, -120)
+    call(sc, "EnableMouseWheel", true)
+    sc:SetScript("OnMouseWheel", function(_, d) NS.ScrollMyProgress(-(d or 0) * 2) end)
+    f.myProgressScroll = sc
+    f.myProgressScrollbar = NS.CreateSleekScrollbar(sc, function(off) uiState.myProgressScrollOffset = off; NS.RefreshMyProgressPanel() end)
+    f.myProgressEmptyText = place(addText(sc, "GameFontHighlightSmall", "", "CENTER"), "CENTER", sc, "CENTER", 0, 0)
+    f.myProgressEmptyText:Hide()
+
+    f.myProgressRows = {}
+    for s = 1, MY_PROGRESS_ROWS do
+        local row = place(makeBox(sc, 434, 40, (s % 2 == 0) and THEME.rowEvenBg or THEME.rowOddBg, THEME.btnGhostBorder, "Button"), "TOPLEFT", sc, "TOPLEFT", 4, -(4 + (s - 1) * 43))
+        row._rowIndex = s
+        row.rightText = place(addText(row, "GameFontHighlightSmall", "", "RIGHT", true), "TOPRIGHT", row, "TOPRIGHT", -6, -4); row.rightText:SetSize(134, 14)
+        row.titleText = place(addText(row, "GameFontNormalSmall", "", "LEFT", true), "TOPLEFT", row, "TOPLEFT", 8, -4, "TOPRIGHT", row, "TOPRIGHT", -144, -4); row.titleText:SetHeight(14)
+        row.sourceText = place(addText(row, "GameFontHighlightSmall", "", "LEFT", true), "BOTTOMLEFT", row, "BOTTOMLEFT", 8, 5, "BOTTOMRIGHT", row, "BOTTOMRIGHT", -8, 5); row.sourceText:SetHeight(14)
+        row:SetScript("OnEnter", function(self)
+            U.updateBackdropColors(self, THEME.rowHoverBg, THEME.cardBorder)
+            local e = self._entry
+            if e and type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                if e.recipeItemID and type(GameTooltip.SetItemByID) == "function" then
+                    pcall(GameTooltip.SetItemByID, GameTooltip, e.recipeItemID)
+                elseif e.itemID and e.itemID > 0 and type(GameTooltip.SetItemByID) == "function" then
+                    pcall(GameTooltip.SetItemByID, GameTooltip, e.itemID)
+                elseif e.spellID and e.spellID > 0 and type(GameTooltip.SetSpellByID) == "function" then
+                    pcall(GameTooltip.SetSpellByID, GameTooltip, e.spellID)
+                else
+                    GameTooltip:AddLine("|cffffd100" .. tostring(e.name) .. "|r")
+                end
+                GameTooltip:AddLine(" ")
+                local src = e.source or { text = "Profession Trainer" }
+                GameTooltip:AddLine("How to Get: " .. tostring(src.text), 1.0, 0.85, 0.25)
+                if e.specName then GameTooltip:AddLine("Specialization: " .. tostring(e.specName), 0.96, 0.62, 0.04) end
+                if e.ahCopper and type(NS.FormatCopper) == "function" then
+                    GameTooltip:AddLine("Recipe AH Price: " .. NS.FormatCopper(e.ahCopper), 0.49, 0.83, 0.99)
+                end
+                GameTooltip:AddLine("Click to view in directory  |  Shift-click to link in chat", 0.45, 0.85, 0.60)
+                GameTooltip:Show()
+            end
+        end)
+        row:SetScript("OnLeave", function(self)
+            U.updateBackdropColors(self, ((self._rowIndex or 1) % 2 == 0) and THEME.rowEvenBg or THEME.rowOddBg, THEME.btnGhostBorder)
+            U.hideTooltip()
+        end)
+        row:SetScript("OnClick", function(self)
+            local e = self._entry; if not e then return end
+            if type(IsShiftKeyDown) == "function" and IsShiftKeyDown() and type(NS.InsertLinkIntoChat) == "function" then
+                local lnk = nil
+                if e.recipeItemID and type(NS.GetReagentHyperlink) == "function" then
+                    lnk = NS.GetReagentHyperlink({ itemID = e.recipeItemID, name = (e.source and e.source.detail) or e.name })
+                elseif type(NS.GetRecipeHyperlink) == "function" then
+                    lnk = NS.GetRecipeHyperlink(e)
+                end
+                if lnk then NS.InsertLinkIntoChat(lnk) end
+                return
+            end
+            NS.ToggleMyProgressPanel(false)
+            NS.SelectProfession(e.profession)
+            NS.SelectRecipe(e.name)
+        end)
+        row:Hide()
+        f.myProgressRows[s] = row
+    end
+end
+
 function NS.BuildOverlayPanels(f, shardLabel)
-    buildSettingsPanel(f); buildTipsPanel(f, shardLabel); buildLinkerPanel(f); buildServiceLinkerPanel(f); buildAdminPanel(f, shardLabel); buildSpotPasteModal(f)
+    buildSettingsPanel(f); buildTipsPanel(f, shardLabel); buildMyProgressPanel(f); buildLinkerPanel(f); buildServiceLinkerPanel(f); buildAdminPanel(f, shardLabel); buildSpotPasteModal(f)
 end
 
 -- Modal Controls, ToggleUI, Slash Commands & UIInitFrame
@@ -729,6 +1083,8 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
         return ok
     elseif cmd == "tips" or cmd == "tip" then
         local f = NS.BuildUI(false); if not f:IsShown() then f:Show() end; NS.ToggleTipsPanel(true); return true
+    elseif cmd == "progress" or cmd == "missing" or cmd == "myprofs" then
+        local f = NS.BuildUI(false); if not f:IsShown() then f:Show() end; NS.ToggleMyProgressPanel(true, trim(rest or "")); return true
     elseif cmd == "spotpaste" then local m = NS.OpenSpotPasteModal(pubKeyHexOverride); return m ~= nil, m
     elseif cmd == "join" then
         local chId, ok = NS.JoinDirectoryChannel()

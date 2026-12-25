@@ -88,6 +88,8 @@ NS.UIState = {
     minLevel = 1, maxLevel = 60, qualityFilter = nil, onlineOnly = false,
     sortMode = "online_first", linkerOpen = false, adminOpen = false,
     settingsOpen = false, tipsOpen = false, tipsSubTab = "mine",
+    myProgressOpen = false, myProgressProf = nil, myProgressMode = "missing",
+    myProgressQuality = nil, myProgressSource = "all", myProgressQuery = "", myProgressScrollOffset = 0,
     tipsScrollOffset = 0, tipsAdminScrollOffset = 0, linkerRecipeFocused = false,
     _updatingLevelBoxes = false, recipeScrollOffset = 0, crafterScrollOffset = 0,
     recipeVisibleRows = NS.RECIPE_VISIBLE_ROWS, charProgressNorm = nil, selectedCharProgressProf = nil,

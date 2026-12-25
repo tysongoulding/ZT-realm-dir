@@ -59,8 +59,8 @@ function NS.CompareSemVer(a, b)
     return 0
 end
 
-function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.1.8" end
-function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.1.8") > 0 end
+function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.2.0" end
+function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.2.0") > 0 end
 
 local function sanitizeRecipeName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~;]", "-") end
 local function sanitizeReagentName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~*;]", "-") end
@@ -496,6 +496,86 @@ function NS.GetPlayerCraftingProfessions()
     return result
 end
 
+function NS.GetPlayerRankedProfessions()
+    local all = NS.GetPlayerCraftingProfessions()
+    local ranked = {}
+    for i = 1, #all do
+        if (tonumber(all[i].rank) or 0) > 0 then
+            ranked[#ranked + 1] = all[i]
+        end
+    end
+    return ranked
+end
+
+function NS.DetectLocalProfessionSpec(profName)
+    local normProf = (NS.NormalizeProfession and NS.NormalizeProfession(profName)) or profName
+    local prio = type(NS.SPECIALIZATION_PRIORITY) == "table" and NS.SPECIALIZATION_PRIORITY[normProf] or nil
+    if type(prio) ~= "table" or #prio == 0 then return nil end
+
+    local function knowsSpellId(id)
+        if type(id) ~= "number" or id <= 0 then return false end
+        if type(C_SpellBook) == "table" and type(C_SpellBook.IsSpellKnown) == "function" then
+            local ok, v = pcall(C_SpellBook.IsSpellKnown, id); if ok and v == true then return true end
+        end
+        if type(IsPlayerSpell) == "function" then
+            local ok, v = pcall(IsPlayerSpell, id); if ok and v == true then return true end
+        end
+        if type(IsSpellKnown) == "function" then
+            local ok, v = pcall(IsSpellKnown, id); if ok and v == true then return true end
+        end
+        return false
+    end
+
+    local function knowsSpecName(specName)
+        if type(specName) ~= "string" or specName == "" then return false end
+        local lower = specName:lower()
+        if type(GetNumSkillLines) == "function" and type(GetSkillLineInfo) == "function" then
+            local n = tonumber(GetNumSkillLines()) or 0
+            for i = 1, n do
+                local ok, name, isHdr = pcall(GetSkillLineInfo, i)
+                if ok and not isHdr and type(name) == "string" and name:lower() == lower then return true end
+            end
+        end
+        if type(C_Spell) == "table" and type(C_Spell.GetSpellInfo) == "function" then
+            local ok, info = pcall(C_Spell.GetSpellInfo, specName)
+            if ok and type(info) == "table" and knowsSpellId(info.spellID) then return true end
+        end
+        if type(GetSpellInfo) == "function" then
+            local ok, n, _, _, _, _, _, sID = pcall(GetSpellInfo, specName)
+            if ok and type(n) == "string" and n ~= "" and knowsSpellId(sID) then return true end
+        end
+        return false
+    end
+
+    local detected = nil
+    for i = 1, #prio do
+        local code = prio[i]
+        local ids = NS.SPECIALIZATION_SPELL_IDS and NS.SPECIALIZATION_SPELL_IDS[code]
+        if type(ids) == "table" then
+            for j = 1, #ids do
+                if knowsSpellId(ids[j]) then detected = code; break end
+            end
+        end
+        if not detected then
+            local meta = NS.SPECIALIZATION_META and NS.SPECIALIZATION_META[code]
+            if meta and knowsSpecName(meta.name) then detected = code end
+        end
+        if detected then break end
+    end
+
+    if detected then
+        if type(ZTRealmDirCharDB) == "table" and type(ZTRealmDirCharDB.professions) == "table" and type(ZTRealmDirCharDB.professions[normProf]) == "table" then
+            ZTRealmDirCharDB.professions[normProf].spec = detected
+        end
+        return detected
+    end
+    local charProf = type(ZTRealmDirCharDB) == "table" and type(ZTRealmDirCharDB.professions) == "table" and ZTRealmDirCharDB.professions[normProf] or nil
+    if type(charProf) == "table" and type(charProf.spec) == "string" and NS.IsProfessionExclusiveSpec(normProf, charProf.spec) then
+        return charProf.spec
+    end
+    return nil
+end
+
 -- Crafter/Recipe Helpers, Reagents, Local Catalog & Hydration
 local function ensureCrafterRecord(normName, shardKey)
     local shard = NS.GetActiveShard(shardKey)
@@ -827,7 +907,7 @@ end
 
 local function formatHB(hash, rev)
     local mapID, x, y = NS.GetPlayerLocation()
-    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.1.8"))
+    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.2.0"))
 end
 
 function NS.SendHeartbeat(immediate)

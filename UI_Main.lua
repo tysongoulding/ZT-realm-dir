@@ -24,6 +24,7 @@ local CHAR_PROGRESS_TIERS = {
     { quality = 4, key = "Epic",      hex = "b854fa", bright = { 0.72, 0.33, 0.98, 1.00 }, shadow = { 0.64, 0.21, 0.93, 0.22 }, border = { 0.72, 0.33, 0.98, 0.50 } },
     { quality = 5, key = "Legendary", hex = "ff8000", bright = { 1.00, 0.50, 0.00, 1.00 }, shadow = { 1.00, 0.50, 0.00, 0.24 }, border = { 1.00, 0.50, 0.00, 0.50 } },
 }
+NS._CHAR_PROGRESS_TIERS = CHAR_PROGRESS_TIERS
 local mainFrame, recipeRows, crafterRows, serviceRows, serviceCatRows, pendingMyProfRefresh = nil, {}, {}, {}, {}, false
 
 -- Zero-GC Cached Search Index & Unified Directory Query Engine
@@ -73,10 +74,21 @@ local function getSearchIndex(shard)
         end
     end
 
+    local meKey = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey() or ""
+    local localSpecSig = ""
+    if type(NS.DetectLocalProfessionSpec) == "function" then
+        local sp = {}
+        for _, pName in ipairs({ "Blacksmithing", "Leatherworking", "Engineering" }) do
+            sp[#sp + 1] = tostring(NS.DetectLocalProfessionSpec(pName) or "")
+        end
+        localSpecSig = table.concat(sp, ",")
+    end
+
     if idxCache.mergedList and idxCache.shardRef == shard and idxCache.shardKey == shardKey and idxCache.dataRev == dataRev
         and idxCache.catCount == catCount and idxCache.liveRecCnt == liveRecCnt and idxCache.cCnt == cCnt and idxCache.cRecCnt == cRecCnt
+        and idxCache.meKey == meKey and idxCache.localSpecSig == localSpecSig
     then
-        return idxCache.mergedList, idxCache.craftersByRecipeLower, idxCache.byKey, idxCache.profTotals, idxCache.crafterProfCounts
+        return idxCache.mergedList, idxCache.craftersByRecipeLower, idxCache.byKey, idxCache.profTotals, idxCache.crafterProfCounts, idxCache.profSpecTotals, idxCache.crafterProfSpecs, idxCache.profsByKey
     end
 
     local byRecipe, extraRecs, liveByLower = {}, {}, {}
@@ -101,8 +113,16 @@ local function getSearchIndex(shard)
         end
     end
 
-    local merged, byKey = {}, {}
-    local function push(entry) merged[#merged + 1] = entry; byKey[entry.key] = entry end
+    local merged, byKey, profsByKey = {}, {}, {}
+    local function push(entry)
+        merged[#merged + 1] = entry
+        byKey[entry.key] = entry
+        if type(entry.profession) == "string" and entry.profession ~= "" then
+            local pb = profsByKey[entry.key]
+            if not pb then pb = {}; profsByKey[entry.key] = pb end
+            pb[entry.profession] = entry
+        end
+    end
     if type(NS.BuildCatalogIndex) == "function" then
         local _, catList = NS.BuildCatalogIndex()
         for i = 1, #catList do
@@ -118,54 +138,193 @@ local function getSearchIndex(shard)
         if not byKey[rk] then push(makeIndexEntry(rk, ex.name, ex.profession or "", nil, nil, false, ex.addedAt)) end
     end
 
-    local profTotals, crafterProfCounts = {}, {}
+    local profTotals, profSpecTotals, crafterProfCounts, crafterProfSpecs = {}, {}, {}, {}
     for i = 1, #merged do
-        local p = merged[i].profession
-        if type(p) == "string" and p ~= "" then profTotals[p] = (profTotals[p] or 0) + 1 end
+        local m = merged[i]
+        local p = m.profession
+        if type(p) == "string" and p ~= "" then
+            profTotals[p] = (profTotals[p] or 0) + 1
+            local st = profSpecTotals[p]
+            if not st then st = { BASE = 0 }; profSpecTotals[p] = st end
+            if NS.IsProfessionExclusiveSpec and NS.IsProfessionExclusiveSpec(p, m.spec) then
+                st[m.spec] = (st[m.spec] or 0) + 1
+            else
+                st.BASE = st.BASE + 1
+            end
+        end
     end
+
+    local function inferSpecFromRecipes(prof, recipesTbl, explicitSpecs, isSelf)
+        local prio = type(NS.SPECIALIZATION_PRIORITY) == "table" and NS.SPECIALIZATION_PRIORITY[prof] or nil
+        if type(prio) ~= "table" or #prio == 0 then return nil end
+        if isSelf and type(NS.DetectLocalProfessionSpec) == "function" then
+            local live = NS.DetectLocalProfessionSpec(prof)
+            if live then return live end
+        end
+        if type(explicitSpecs) == "table" and type(explicitSpecs[prof]) == "string" and NS.IsProfessionExclusiveSpec and NS.IsProfessionExclusiveSpec(prof, explicitSpecs[prof]) then
+            return explicitSpecs[prof]
+        end
+        local counts = {}
+        if type(recipesTbl) == "table" then
+            for rName, on in pairs(recipesTbl) do
+                if on then
+                    local rk = tostring(rName):lower()
+                    local meta = (profsByKey[rk] and profsByKey[rk][prof]) or byKey[rk]
+                    if meta and meta.profession == prof and NS.IsProfessionExclusiveSpec and NS.IsProfessionExclusiveSpec(prof, meta.spec) then
+                        counts[meta.spec] = (counts[meta.spec] or 0) + 1
+                    end
+                end
+            end
+        end
+        -- Check master sub-specs before parent Weaponsmith so e.g. AXE+WS resolves to AXE
+        for i = 1, #prio do
+            local code = prio[i]
+            if (counts[code] or 0) > 0 then
+                -- If multiple mutually exclusive branches exist in stale data, pick the highest count within same tier
+                local bestCode, bestCnt = code, counts[code]
+                if code == "AXE" or code == "HAM" or code == "SWD" then
+                    for _, sub in ipairs({ "AXE", "HAM", "SWD" }) do
+                        if (counts[sub] or 0) > bestCnt then bestCode, bestCnt = sub, counts[sub] end
+                    end
+                elseif code == "AS" or code == "WS" then
+                    if (counts.WS or 0) > (counts.AS or 0) then bestCode = "WS" else bestCode = "AS" end
+                else
+                    for j = i + 1, #prio do
+                        if (counts[prio[j]] or 0) > bestCnt then bestCode, bestCnt = prio[j], counts[prio[j]] end
+                    end
+                end
+                return bestCode
+            end
+        end
+        return nil
+    end
+
     for normName, cr in pairs(shard.crafters or {}) do
         if type(cr) == "table" and type(cr.recipes) == "table" then
-            local pCounts, seenKeys = {}, {}
+            local pSpecs, pCounts, hasP, seenKeys = {}, {}, {}, {}
+            local isSelf = (meKey ~= "" and normName == meKey)
+            if type(cr.profession) == "string" and cr.profession ~= "" then hasP[cr.profession] = true end
+            if type(cr.professions) == "table" then
+                for k, v in pairs(cr.professions) do
+                    if type(v) == "string" and v ~= "" then hasP[v] = true elseif v then hasP[k] = true end
+                end
+            end
+            for rName, on in pairs(cr.recipes) do
+                if on then
+                    local rk = tostring(rName):lower()
+                    local pb = profsByKey[rk]
+                    if pb then
+                        local firstP, cnt = nil, 0
+                        for p in pairs(pb) do cnt = cnt + 1; firstP = p end
+                        if cnt == 1 and firstP then hasP[firstP] = true end
+                    end
+                end
+            end
+            for _, pName in ipairs({ "Blacksmithing", "Leatherworking", "Engineering" }) do
+                local sp = inferSpecFromRecipes(pName, cr.recipes, cr.specs, isSelf)
+                if sp then pSpecs[pName] = sp end
+            end
             for rName, on in pairs(cr.recipes) do
                 if on then
                     local rk = tostring(rName):lower()
                     if not seenKeys[rk] then
                         seenKeys[rk] = true
-                        local meta = byKey[rk]
-                        local p = (meta and meta.profession and meta.profession ~= "" and meta.profession) or cr.profession
-                        if type(p) == "string" and p ~= "" then pCounts[p] = (pCounts[p] or 0) + 1 end
+                        local pb = profsByKey[rk]
+                        if pb then
+                            local matched = false
+                            for p, meta in pairs(pb) do
+                                if hasP[p] then
+                                    matched = true
+                                    if (not NS.IsRecipeCraftableBySpec) or NS.IsRecipeCraftableBySpec(meta, pSpecs[p]) then
+                                        pCounts[p] = (pCounts[p] or 0) + 1
+                                    end
+                                end
+                            end
+                            if not matched then
+                                local meta = byKey[rk]
+                                local p = (meta and meta.profession and meta.profession ~= "" and meta.profession) or cr.profession
+                                if type(p) == "string" and p ~= "" then
+                                    if (not meta) or (not NS.IsRecipeCraftableBySpec) or NS.IsRecipeCraftableBySpec(meta, pSpecs[p]) then
+                                        pCounts[p] = (pCounts[p] or 0) + 1
+                                    end
+                                end
+                            end
+                        else
+                            local p = cr.profession
+                            if type(p) == "string" and p ~= "" then pCounts[p] = (pCounts[p] or 0) + 1 end
+                        end
                     end
                 end
             end
+            crafterProfSpecs[normName] = pSpecs
             crafterProfCounts[normName] = pCounts
         end
     end
 
     idxCache.shardRef, idxCache.shardKey, idxCache.dataRev, idxCache.catCount = shard, shardKey, dataRev, catCount
     idxCache.liveRecCnt, idxCache.cCnt, idxCache.cRecCnt = liveRecCnt, cCnt, cRecCnt
+    idxCache.meKey, idxCache.localSpecSig = meKey, localSpecSig
     idxCache.mergedList, idxCache.craftersByRecipeLower, idxCache.byKey = merged, byRecipe, byKey
     idxCache.profTotals, idxCache.crafterProfCounts = profTotals, crafterProfCounts
-    return merged, byRecipe, byKey, profTotals, crafterProfCounts
+    idxCache.profSpecTotals, idxCache.crafterProfSpecs, idxCache.profsByKey = profSpecTotals, crafterProfSpecs, profsByKey
+    return merged, byRecipe, byKey, profTotals, crafterProfCounts, profSpecTotals, crafterProfSpecs, profsByKey
 end
 
-local function computeCrafterProfProgress(normName, targetProf, crafterProfCounts, profTotals)
+local function getCraftableTotalForSpec(profSpecTotals, profTotals, prof, specCode)
+    local st = profSpecTotals and profSpecTotals[prof]
+    if type(st) ~= "table" then return (profTotals and profTotals[prof]) or 0 end
+    local total = st.BASE or 0
+    if type(specCode) == "string" and specCode ~= "" and type(NS.SPECIALIZATION_ALLOWED) == "table" then
+        local allowed = NS.SPECIALIZATION_ALLOWED[specCode]
+        if type(allowed) == "table" then
+            for code in pairs(allowed) do total = total + (st[code] or 0) end
+        end
+    end
+    return total
+end
+
+function NS.GetCharacterProfessionSpec(nameOrCrafter, profName)
+    local normProf = (NS.NormalizeProfession and NS.NormalizeProfession(profName)) or profName
+    if type(normProf) ~= "string" or normProf == "" then return nil end
+    local shard = NS.GetActiveShard and NS.GetActiveShard() or { crafters = {}, recipes = {} }
+    local _, _, _, _, _, _, crafterProfSpecs = getSearchIndex(shard)
+    local norm = nil
+    if type(nameOrCrafter) == "table" then norm = nameOrCrafter.name
+    elseif type(nameOrCrafter) == "string" and nameOrCrafter ~= "" then
+        norm = (NS.NormalizeName and NS.NormalizeName(nameOrCrafter)) or nameOrCrafter:lower()
+    end
+    local me = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey() or nil
+    if norm and me and norm == me and type(NS.DetectLocalProfessionSpec) == "function" then
+        local live = NS.DetectLocalProfessionSpec(normProf)
+        if live then return live end
+    end
+    if norm and crafterProfSpecs and crafterProfSpecs[norm] and crafterProfSpecs[norm][normProf] then
+        return crafterProfSpecs[norm][normProf]
+    end
+    return nil
+end
+
+local function computeCrafterProfProgress(normName, targetProf, crafterProfCounts, profTotals, profSpecTotals, crafterProfSpecs)
     local pCounts = crafterProfCounts and crafterProfCounts[normName]
-    if type(pCounts) ~= "table" then return 0, 0, 0, targetProf or "" end
+    local pSpecs = crafterProfSpecs and crafterProfSpecs[normName]
+    if type(pCounts) ~= "table" then return 0, 0, 0, targetProf or "", nil end
     local normP = (type(targetProf) == "string" and targetProf ~= "") and ((NS.NormalizeProfession and NS.NormalizeProfession(targetProf)) or targetProf) or nil
     if normP and normP ~= "" then
         local learned = pCounts[normP] or 0
-        local total = math.max(learned, (profTotals and profTotals[normP]) or 0)
-        return (total > 0 and ((learned / total) * 100) or 0), learned, total, normP
+        local spec = pSpecs and pSpecs[normP] or nil
+        local total = math.max(learned, getCraftableTotalForSpec(profSpecTotals, profTotals, normP, spec))
+        return (total > 0 and ((learned / total) * 100) or 0), learned, total, normP, spec
     end
-    local bestPct, bestL, bestT, bestP = 0, 0, 0, ""
+    local bestPct, bestL, bestT, bestP, bestSpec = 0, 0, 0, "", nil
     for p, learned in pairs(pCounts) do
-        local total = math.max(learned, (profTotals and profTotals[p]) or 0)
+        local spec = pSpecs and pSpecs[p] or nil
+        local total = math.max(learned, getCraftableTotalForSpec(profSpecTotals, profTotals, p, spec))
         local pct = total > 0 and ((learned / total) * 100) or 0
         if pct > bestPct or (pct == bestPct and learned > bestL) then
-            bestPct, bestL, bestT, bestP = pct, learned, total, p
+            bestPct, bestL, bestT, bestP, bestSpec = pct, learned, total, p, spec
         end
     end
-    return bestPct, bestL, bestT, bestP
+    return bestPct, bestL, bestT, bestP, bestSpec
 end
 
 local function sortCrafterRows(rows, sortMode)
@@ -194,9 +353,10 @@ local function sortCrafterRows(rows, sortMode)
     return rows
 end
 
-local function buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt, profPct, profLearned, profTotal, progProf)
+local function buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt, profPct, profLearned, profTotal, progProf, progSpec)
     local isOff = (st == "offline")
     local isTrOff = isOff and (id.crafter.source == "trade")
+    local specMeta = progSpec and NS.SPECIALIZATION_META and NS.SPECIALIZATION_META[progSpec] or nil
     local row = {
         name = id.name, displayName = id.displayName, crafter = id.crafter, status = st, statusRank = rk,
         isOnline = (st == "online"), isTrade = (st == "trade"), isTradeOffline = isTrOff, isOffline = isOff,
@@ -209,6 +369,8 @@ local function buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt, prof
         profLearnedCount = tonumber(profLearned) or 0,
         profTotalCount = tonumber(profTotal) or 0,
         progressProfession = progProf or "",
+        progressSpec = progSpec,
+        progressSpecName = specMeta and specMeta.name or nil,
         sameZone = sz, distance = d, canWhisper = not isOff,
         locationText = isOff and (isTrOff and "Offline (Trade)" or "Offline") or loc,
         colorPrefix = isOff and "|cff777777" or "|cffffffff",
@@ -238,9 +400,10 @@ function NS.GetCharacterRecipeProgress(nameOrNorm, opts)
     end
     if type(cr) ~= "table" then return nil end
 
-    local mergedList, _, byKey = getSearchIndex(shard)
+    local mergedList, _, byKey, _, _, _, _, profsByKey = getSearchIndex(shard)
     local hasProf = {}
     local learnedByProfTier = {}
+    local specByProf = {}
 
     local function ensureProf(pName)
         local np = (NS.NormalizeProfession and NS.NormalizeProfession(pName)) or nil
@@ -256,34 +419,40 @@ function NS.GetCharacterRecipeProgress(nameOrNorm, opts)
             if type(v) == "string" then ensureProf(v) elseif v then ensureProf(k) end
         end
     end
-
-    local seenLearnedKey = {}
+    local learnedKeys = {}
     if type(cr.recipes) == "table" then
         for rName, on in pairs(cr.recipes) do
             if on then
                 local rk = tostring(rName):lower()
-                if not seenLearnedKey[rk] then
-                    seenLearnedKey[rk] = true
+                learnedKeys[rk] = true
+                local pb = profsByKey and profsByKey[rk]
+                if pb then
+                    local firstP, cnt = nil, 0
+                    for p in pairs(pb) do cnt = cnt + 1; firstP = p end
+                    if cnt == 1 and firstP then ensureProf(firstP) end
+                else
                     local meta = byKey[rk]
-                    local np = ensureProf((meta and meta.profession) or cr.profession)
-                    if np then
-                        local q = math.max(1, math.min(5, math.floor(tonumber(meta and meta.quality) or 1)))
-                        learnedByProfTier[np][q] = (learnedByProfTier[np][q] or 0) + 1
-                    end
+                    ensureProf((meta and meta.profession) or cr.profession)
                 end
             end
         end
+    end
+    for p in pairs(hasProf) do
+        specByProf[p] = NS.GetCharacterProfessionSpec(norm, p)
     end
 
     local totalByProfTier = {}
     for i = 1, #mergedList do
         local m = mergedList[i]
         local p = m.profession
-        if p and hasProf[p] then
+        if p and hasProf[p] and ((not NS.IsRecipeCraftableBySpec) or NS.IsRecipeCraftableBySpec(m, specByProf[p])) then
             local b = totalByProfTier[p]
             if not b then b = { 0, 0, 0, 0, 0 }; totalByProfTier[p] = b end
             local q = math.max(1, math.min(5, math.floor(tonumber(m.quality) or 1)))
             b[q] = (b[q] or 0) + 1
+            if learnedKeys[m.key] then
+                learnedByProfTier[p][q] = (learnedByProfTier[p][q] or 0) + 1
+            end
         end
     end
 
@@ -294,6 +463,8 @@ function NS.GetCharacterRecipeProgress(nameOrNorm, opts)
         if hasProf[p] then
             local lArr = learnedByProfTier[p] or { 0, 0, 0, 0, 0 }
             local tArr = totalByProfTier[p] or { 0, 0, 0, 0, 0 }
+            local sp = specByProf[p]
+            local spMeta = sp and NS.SPECIALIZATION_META and NS.SPECIALIZATION_META[sp] or nil
             local tiers, sumL, sumT = {}, 0, 0
             for qi = 1, #CHAR_PROGRESS_TIERS do
                 local td = CHAR_PROGRESS_TIERS[qi]
@@ -313,6 +484,8 @@ function NS.GetCharacterRecipeProgress(nameOrNorm, opts)
             end
             professions[#professions + 1] = {
                 profession = p,
+                spec = sp,
+                specName = spMeta and spMeta.name or nil,
                 learned = sumL,
                 total = sumT,
                 missing = math.max(0, sumT - sumL),
@@ -331,12 +504,126 @@ function NS.GetCharacterRecipeProgress(nameOrNorm, opts)
     }
 end
 
+function NS.GetMyProfessionRecipes(profName, opts)
+    opts = type(opts) == "table" and opts or {}
+    local normProf = (NS.NormalizeProfession and NS.NormalizeProfession(profName)) or profName
+    if type(normProf) ~= "string" or normProf == "" then
+        return { profession = "", learnedCount = 0, missingCount = 0, totalCount = 0, pct = 0, tiers = {}, items = {} }
+    end
+
+    local shard = NS.GetActiveShard and NS.GetActiveShard() or { crafters = {}, recipes = {} }
+    local mergedList = getSearchIndex(shard)
+    local me = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey() or nil
+    local myCrafter = me and shard.crafters and shard.crafters[me] or nil
+
+    local learnedKeys = {}
+    if type(myCrafter) == "table" and type(myCrafter.recipes) == "table" then
+        for rName, on in pairs(myCrafter.recipes) do
+            if on then learnedKeys[tostring(rName):lower()] = true end
+        end
+    end
+    local charProf = type(ZTRealmDirCharDB) == "table" and type(ZTRealmDirCharDB.professions) == "table" and ZTRealmDirCharDB.professions[normProf] or nil
+    if type(charProf) == "table" and type(charProf.recipes) == "table" then
+        for rName, entry in pairs(charProf.recipes) do
+            if entry then learnedKeys[tostring(rName):lower()] = true end
+        end
+    end
+
+    local mySpec = NS.GetCharacterProfessionSpec(me, normProf)
+    local mySpecMeta = mySpec and NS.SPECIALIZATION_META and NS.SPECIALIZATION_META[mySpec] or nil
+    local mode = tostring(opts.mode or "missing"):lower()
+    local qFilter = tonumber(opts.quality)
+    local srcFilter = tostring(opts.source or "all"):lower()
+    local q = trim(tostring(opts.query or "")):lower()
+
+    local lByTier, tByTier = { 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0 }
+    local learnedCount, totalCount = 0, 0
+    local items = {}
+
+    for i = 1, #mergedList do
+        local m = mergedList[i]
+        if m.profession == normProf and ((not NS.IsRecipeCraftableBySpec) or NS.IsRecipeCraftableBySpec(m, mySpec)) then
+            local qual = math.max(1, math.min(5, math.floor(tonumber(m.quality) or 1)))
+            local isLearned = (learnedKeys[m.key] == true)
+            tByTier[qual] = tByTier[qual] + 1
+            totalCount = totalCount + 1
+            if isLearned then
+                lByTier[qual] = lByTier[qual] + 1
+                learnedCount = learnedCount + 1
+            end
+
+            local modeMatch = (mode == "all") or (mode == "missing" and not isLearned) or (mode == "learned" and isLearned)
+            if modeMatch and (not qFilter or qual == qFilter) then
+                local src = (type(NS.GetCatalogRecipeSource) == "function" and NS.GetCatalogRecipeSource(m)) or { code = "T", key = "trainer", label = "Trainer", detail = normProf .. " Trainer", text = normProf .. " Trainer", color = "cbd5e1", recipeItemID = nil }
+                local srcMatch = (srcFilter == "all")
+                    or (srcFilter == "boss" and (src.code == "B" or src.code == "N"))
+                    or (srcFilter == "vendor" and src.code == "V")
+                    or (srcFilter == "quest" and src.code == "Q")
+                    or (srcFilter == "world" and src.code == "D")
+                    or (srcFilter == "rep" and src.code == "R")
+                    or (srcFilter == "trainer" and src.code == "T")
+                if srcMatch then
+                    local textMatch = (q == "")
+                        or m.key:find(q, 1, true)
+                        or (type(src.text) == "string" and src.text:lower():find(q, 1, true))
+                        or (type(m.specName) == "string" and m.specName:lower():find(q, 1, true))
+                    if textMatch then
+                        local ahCopper = nil
+                        if src.recipeItemID and (src.code == "D" or src.code == "B" or src.code == "N") and type(NS.GetItemMarketPrice) == "function" then
+                            local p = NS.GetItemMarketPrice(src.recipeItemID)
+                            if type(p) == "number" and p > 0 then ahCopper = p end
+                        end
+                        items[#items + 1] = {
+                            name = m.name, profession = normProf, spec = m.spec, specName = m.specName,
+                            spellID = m.spellID, itemID = m.itemID, recipeItemID = src.recipeItemID,
+                            effectiveLevel = m.effectiveLevel, reqLevel = m.reqLevel, minSkill = m.minSkill,
+                            quality = qual, reagents = m.reagents, learned = isLearned,
+                            source = src, ahCopper = ahCopper,
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    table.sort(items, function(a, b)
+        if a.learned ~= b.learned then return not a.learned end
+        if a.quality ~= b.quality then return a.quality > b.quality end
+        local al, bl = tonumber(a.effectiveLevel) or 1, tonumber(b.effectiveLevel) or 1
+        if al ~= bl then return al > bl end
+        return a.name < b.name
+    end)
+
+    local tiers = {}
+    for qi = 1, #CHAR_PROGRESS_TIERS do
+        local td = CHAR_PROGRESS_TIERS[qi]
+        local lCnt, tCnt = lByTier[qi] or 0, tByTier[qi] or 0
+        tiers[qi] = {
+            quality = td.quality, key = td.key, hex = td.hex,
+            learned = lCnt, total = tCnt, missing = math.max(0, tCnt - lCnt),
+            pct = tCnt > 0 and ((lCnt / tCnt) * 100) or 0,
+        }
+    end
+
+    return {
+        profession = normProf,
+        spec = mySpec,
+        specName = mySpecMeta and mySpecMeta.name or nil,
+        learnedCount = learnedCount,
+        missingCount = math.max(0, totalCount - learnedCount),
+        totalCount = totalCount,
+        pct = totalCount > 0 and ((learnedCount / totalCount) * 100) or 0,
+        tiers = tiers,
+        items = items,
+    }
+end
+
 function NS.GetRecipeCrafters(recipeName, opts)
     opts = type(opts) == "table" and opts or {}
     local shard, now = NS.GetActiveShard and NS.GetActiveShard() or { crafters = {}, recipes = {} }, opts.now or nowTime()
     if NS.PruneExpiredTradeCrafters then NS.PruneExpiredTradeCrafters(now) end
     local target = trim(tostring(recipeName or "")); if target == "" then return {} end
-    local _, byRecipe, byKey, profTotals, crafterProfCounts = getSearchIndex(shard)
+    local _, byRecipe, byKey, profTotals, crafterProfCounts, profSpecTotals, crafterProfSpecs = getSearchIndex(shard)
     local bucket = byRecipe[target:lower()]; if not bucket or #bucket == 0 then return {} end
     local meta = byKey[target:lower()]; local rProf = meta and meta.profession or nil
     local filterProf = (type(opts.profession) == "string" and trim(opts.profession) ~= "" and opts.profession:lower() ~= "all") and ((NS.NormalizeProfession and NS.NormalizeProfession(opts.profession)) or opts.profession) or nil
@@ -352,8 +639,8 @@ function NS.GetRecipeCrafters(recipeName, opts)
             local isP, pEnt = false, nil
             if NS.GetPreferredEntry then isP, pEnt = NS.GetPreferredEntry(id.name, { meta and meta.name or target, rProf or id.crafter.profession, "*" }, now) end
             local sz, d, loc = NS.GetCrafterLocationInfo(id.crafter, pMap, pX, pY)
-            local pPct, pL, pT, pP = computeCrafterProfProgress(id.name, progressProf or id.crafter.profession, crafterProfCounts, profTotals)
-            rows[#rows + 1] = buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt, pPct, pL, pT, pP)
+            local pPct, pL, pT, pP, pSp = computeCrafterProfProgress(id.name, progressProf or id.crafter.profession, crafterProfCounts, profTotals, profSpecTotals, crafterProfSpecs)
+            rows[#rows + 1] = buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt, pPct, pL, pT, pP, pSp)
         end
     end
     return sortCrafterRows(rows, sortMode)
@@ -382,7 +669,7 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
     local qFilter = opts.quality ~= nil and normalizeQualityFilter(opts.quality) or (opts.qualityFilter ~= nil and normalizeQualityFilter(opts.qualityFilter) or uiState.qualityFilter)
     local pMap, pX, pY = 0, 0, 0; if NS.GetPlayerLocation then pMap, pX, pY = NS.GetPlayerLocation() end
 
-    local mergedList, byRecipe, _, profTotals, crafterProfCounts = getSearchIndex(shard)
+    local mergedList, byRecipe, _, profTotals, crafterProfCounts, profSpecTotals, crafterProfSpecs = getSearchIndex(shard)
     local liveCache, spotCache = {}, {}
     local function getLive(id)
         local c = liveCache[id.name]; if c then return c end
@@ -440,8 +727,8 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                                 local isS, ent = getSpot(id.name, profForCheck)
                                 local isP, pEnt = false, nil
                                 if NS.GetPreferredEntry then isP, pEnt = NS.GetPreferredEntry(id.name, { m.name, profForCheck, "*" }, now) end
-                                local pPct, pL, pT, pP = computeCrafterProfProgress(id.name, profForCheck, crafterProfCounts, profTotals)
-                                local row = buildCrafterRow(id, lc.status, lc.rank, lc.sameZone, lc.dist, lc.loc, isS, ent, isP, pEnt, pPct, pL, pT, pP)
+                                local pPct, pL, pT, pP, pSp = computeCrafterProfProgress(id.name, profForCheck, crafterProfCounts, profTotals, profSpecTotals, crafterProfSpecs)
+                                local row = buildCrafterRow(id, lc.status, lc.rank, lc.sameZone, lc.dist, lc.loc, isS, ent, isP, pEnt, pPct, pL, pT, pP, pSp)
                                 allCrafters[#allCrafters + 1] = row
                                 if row.isOnline then
                                     onCnt = onCnt + 1
@@ -498,68 +785,70 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
     return { recipes = results, matchedPlayers = matchedPlayers, totalRecipes = #results, scope = scope, minLevel = minLvl, maxLevel = maxLvl }
 end
 
--- Top-Header "My Profs" Secure Quick-Launch Pills (Combat-Lockdown Safe)
+-- Top-Header "My Profs" Compact Icon Pills (Ranked Professions Only + Mouseover + My Progress Modal)
 local function createMyProfPillButton(parent, slotIndex)
-    local ok, btn = pcall(CreateFrame, "Button", nil, parent, getSecureBackdropTemplate())
-    local isSecure = (ok and btn ~= nil)
-    if not isSecure then btn = CreateFrame("Button", nil, parent, getBackdropTemplate()) end
-    btn:SetSize(110, 22)
-    btn._slotIndex, btn._hovered, btn._labelText, btn._profRank, btn._profMaxRank, btn._isSecure = slotIndex, false, "", 0, 0, isSecure
+    local btn = makeBox(parent, 26, 22, THEME.btnPillBg, THEME.btnPillBorder, "Button")
+    btn._slotIndex, btn._hovered, btn._labelText, btn._profRank, btn._profMaxRank = slotIndex, false, "", 0, 0
     btn._profLearned, btn._profTotal, btn._profPct = 0, 0, 0
     if type(parent.GetFrameLevel) == "function" then pcall(call, btn, "SetFrameLevel", (tonumber(parent:GetFrameLevel()) or 1) + 4) end
-    pcall(NS.ApplyBackdrop, btn, THEME.btnPillBg, THEME.btnPillBorder)
-    pcall(call, btn, "RegisterForClicks", "AnyUp")
-    btn.icon = makeIcon(btn, 14, nil, true, "LEFT", btn, "LEFT", 5, 0)
-    btn.label = place(addText(btn, "GameFontHighlightSmall", "", "LEFT"), "LEFT", btn.icon or btn, btn.icon and "RIGHT" or "LEFT", btn.icon and 4 or 23, 0, "RIGHT", btn, "RIGHT", -6, 0)
-    call(btn.label, "SetWordWrap", false); call(btn.label, "SetShadowOffset", 1, -1)
+    pcall(call, btn, "RegisterForClicks", "LeftButtonUp", "RightButtonUp")
+    btn.icon = makeIcon(btn, 15, nil, false, "CENTER", btn, "CENTER", 0, 0)
+    btn.label = addText(btn, "GameFontHighlightSmall", "", "CENTER")
+    btn.label:Hide()
     U.attachLabelHelpers(btn)
-    local function handleMyProfClick(self, mb)
+    function btn:SetIcon(p, crop)
+        if self.icon then
+            call(self.icon, "SetTexture", p)
+            if crop then call(self.icon, "SetTexCoord", 0.08, 0.92, 0.08, 0.92)
+            else call(self.icon, "SetTexCoord", 0, 1, 0, 1) end
+        end
+        self._iconTexture = p
+    end
+    btn:SetScript("OnClick", function(self, mb)
         if not self._profName then return end
         if mb == "RightButton" then
-            local me = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey()
-            local dn = (me and NS.FormatDisplayName and NS.FormatDisplayName(me)) or (type(UnitName) == "function" and UnitName("player")) or nil
-            if dn and dn ~= "" then
-                NS.SetActiveMode("professions")
-                uiState.searchScope, uiState.query = "players", dn
-                uiState.selectedCharProgressProf, uiState.selectedProfession = self._profName, self._profName
-                call(mainFrame and mainFrame.searchBox, "SetText", dn)
-                NS.RefreshDirectory()
+            if self._skillLineID and type(C_TradeSkillUI) == "table" and type(C_TradeSkillUI.OpenTradeSkill) == "function" then
+                pcall(C_TradeSkillUI.OpenTradeSkill, self._skillLineID)
             end
             return
         end
-        if self._skillLineID and type(C_TradeSkillUI) == "table" and type(C_TradeSkillUI.OpenTradeSkill) == "function" then
-            if type(ProfessionsFrame) ~= "table" or not ProfessionsFrame:IsShown() then
-                pcall(C_TradeSkillUI.OpenTradeSkill, self._skillLineID)
+        if type(NS.ToggleMyProgressPanel) == "function" then
+            if uiState.myProgressOpen and uiState.myProgressProf == self._profName then
+                NS.ToggleMyProgressPanel(false)
+            else
+                NS.ToggleMyProgressPanel(true, self._profName)
             end
         end
-    end
+    end)
     btn:SetScript("OnEnter", function(self)
-        self._hovered = true; updateBackdropColors(self, THEME.btnPillHoverBg, THEME.goldBorder)
+        self._hovered = true
+        updateBackdropColors(self, THEME.btnPillHoverBg, THEME.goldBorder)
         if self._profName and type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
-            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); GameTooltip:AddLine("|cffffd100Open " .. tostring(self._profName) .. "|r")
-            local skillLine = nil
-            if self._profRank and self._profRank > 0 then
-                skillLine = (self._profMaxRank and self._profMaxRank > 0) and string.format("Skill: %d / %d", self._profRank, self._profMaxRank) or string.format("Skill: %d", self._profRank)
+            local pIcon = (NS.GetProfessionLucideIcon and NS.FormatLucideInlineIcon and NS.FormatLucideInlineIcon(NS.GetProfessionLucideIcon(self._profName), 14) .. " ") or ""
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            local rankStr = (self._profRank and self._profRank > 0)
+                and ((self._profMaxRank and self._profMaxRank > 0) and string.format(" (%d / %d)", self._profRank, self._profMaxRank) or string.format(" (%d)", self._profRank))
+                or ""
+            GameTooltip:AddLine(pIcon .. "|cffffd100" .. tostring(self._profName) .. "|r|cff94a3b8" .. rankStr .. "|r")
+            if self._profSpecName then
+                local spIcon = (self._profSpec and NS.GetSpecializationLucideIcon and NS.FormatLucideInlineIcon and NS.FormatLucideInlineIcon(NS.GetSpecializationLucideIcon(self._profSpec), 13) .. " ") or ""
+                GameTooltip:AddLine(spIcon .. "|cfff59e0b" .. tostring(self._profSpecName) .. "|r")
             end
-            local progLine = (tonumber(self._profTotal) or 0) > 0 and string.format("Progress: %d / %d (%.1f%%)", tonumber(self._profLearned) or 0, tonumber(self._profTotal) or 0, tonumber(self._profPct) or 0) or nil
-            if skillLine and progLine then
-                GameTooltip:AddLine(skillLine .. "  |  " .. progLine, 0.80, 0.84, 0.90)
-            elseif skillLine then
-                GameTooltip:AddLine(skillLine, 0.80, 0.84, 0.90)
-            elseif progLine then
-                GameTooltip:AddLine(progLine, 0.49, 0.83, 0.99)
+            if (tonumber(self._profTotal) or 0) > 0 then
+                local miss = math.max(0, (tonumber(self._profTotal) or 0) - (tonumber(self._profLearned) or 0))
+                GameTooltip:AddLine(string.format("Progress: %d / %d (%.1f%%)  |  %d missing", tonumber(self._profLearned) or 0, tonumber(self._profTotal) or 0, tonumber(self._profPct) or 0, miss), 0.49, 0.83, 0.99)
             end
-            GameTooltip:AddLine("Click to open your profession window & auto-scan recipes", 0.45, 0.85, 0.60)
-            GameTooltip:AddLine("Right-click to view 5-tier progress breakdown", 0.65, 0.75, 0.85)
+            GameTooltip:AddLine("Click to view progress & how to get missing recipes", 0.45, 0.85, 0.60)
+            GameTooltip:AddLine("Right-click to open in-game profession window", 0.65, 0.75, 0.85)
             GameTooltip:Show()
         end
     end)
-    btn:SetScript("OnLeave", function(self) self._hovered = false; updateBackdropColors(self, THEME.btnPillBg, THEME.btnPillBorder); hideTooltip() end)
-    if isSecure then
-        pcall(btn.SetScript, btn, "PostClick", handleMyProfClick)
-    else
-        pcall(btn.SetScript, btn, "OnClick", handleMyProfClick)
-    end
+    btn:SetScript("OnLeave", function(self)
+        self._hovered = false
+        local isAct = (uiState.myProgressOpen == true and uiState.myProgressProf == self._profName)
+        updateBackdropColors(self, isAct and THEME.rowSelectedBg or THEME.btnPillBg, isAct and THEME.goldBorder or THEME.btnPillBorder)
+        hideTooltip()
+    end)
     btn:Hide(); return btn
 end
 
@@ -573,7 +862,8 @@ function NS.RefreshMyProfessionButtons()
     pendingMyProfRefresh, uiState.pendingMyProfRefresh = false, false
     NS._lastMyProfError = nil
 
-    local profs = (type(NS.GetPlayerCraftingProfessions) == "function" and NS.GetPlayerCraftingProfessions()) or {}
+    -- Strictly show only ranked crafting professions (rank > 0)
+    local profs = (type(NS.GetPlayerRankedProfessions) == "function" and NS.GetPlayerRankedProfessions()) or {}
     local count = math.min(#profs, MAX_MY_PROF_SLOTS)
     mainFrame.myProfButtons = type(mainFrame.myProfButtons) == "table" and mainFrame.myProfButtons or {}
     local container = mainFrame.myProfsContainer or mainFrame.headerBar
@@ -590,59 +880,37 @@ function NS.RefreshMyProfessionButtons()
         if not b then return end
         b._profName, b._profRank, b._profMaxRank, b._skillLineID = nil, 0, 0, nil
         b._profLearned, b._profTotal, b._profPct = 0, 0, 0
-        pcall(call, b, "SetAttribute", "type", nil); pcall(call, b, "SetAttribute", "spell", nil); b:Hide()
+        b:Hide()
     end
     if count == 0 then for s = 1, MAX_MY_PROF_SLOTS do clearSlot(mainFrame.myProfButtons[s]) end; call(mainFrame.myProfEmptyText, "Show"); return true, profs end
     call(mainFrame.myProfEmptyText, "Hide")
 
-    -- Compute local player's live recipe progress per profession
     local myProgByProf = {}
     local meKey = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey() or nil
     local myProg = meKey and NS.GetCharacterRecipeProgress and NS.GetCharacterRecipeProgress(meKey) or nil
     if myProg and type(myProg.professions) == "table" then
-        for i = 1, #myProg.professions do
-            local mp = myProg.professions[i]
-            myProgByProf[mp.profession] = mp
-        end
+        for i = 1, #myProg.professions do myProgByProf[myProg.professions[i].profession] = myProg.professions[i] end
     end
     local shard = NS.GetActiveShard and NS.GetActiveShard() or { crafters = {}, recipes = {} }
-    local _, _, _, profTotals = getSearchIndex(shard)
+    local _, _, _, profTotals, _, profSpecTotals = getSearchIndex(shard)
 
-    local gap, fullW, compW, totalF, totalC = 6, {}, {}, 0, 0
-    local progInfo = {}
-    for i = 1, count do
-        local p, r = profs[i], tonumber(profs[i].rank) or 0
-        local mp = myProgByProf[p.name]
-        local learned = mp and (tonumber(mp.learned) or 0) or 0
-        local total = (mp and (tonumber(mp.total) or 0)) or (profTotals and tonumber(profTotals[p.name])) or 0
-        local pct = total > 0 and ((learned / total) * 100) or 0
-        progInfo[i] = { learned = learned, total = total, pct = pct, hasPct = (total > 0 and learned > 0) }
-        local pctStr = progInfo[i].hasPct and string.format(" %.1f%%", pct) or ""
-        local fl = (r > 0 and string.format("%s (%d)%s", p.name, r, pctStr)) or (p.name .. pctStr)
-        local cl = p.name .. pctStr
-        fullW[i], compW[i] = math.max(60, math.floor((#fl * 5.5) + 0.5) + 28), math.max(60, math.floor((#cl * 5.5) + 0.5) + 28)
-        totalF, totalC = totalF + fullW[i], totalC + compW[i]
-    end
-    local gaps = (count - 1) * gap
-    local useCompact = (totalF + gaps) > MY_PROF_MAX_TOTAL_WIDTH
-    local chosenW, maxEach = useCompact and compW or fullW, nil
-    if ((useCompact and totalC or totalF) + gaps) > MY_PROF_MAX_TOTAL_WIDTH then
-        gap = 4; maxEach = math.max(54, math.floor((MY_PROF_MAX_TOTAL_WIDTH - ((count - 1) * gap)) / count))
-    end
+    local gap = 5
     for s = 1, MAX_MY_PROF_SLOTS do
         local btn = mainFrame.myProfButtons[s]
         if s <= count then
             local p = profs[s]; local r, mr = tonumber(p.rank) or 0, tonumber(p.maxRank) or 0
-            local pi = progInfo[s] or { learned = 0, total = 0, pct = 0, hasPct = false }
+            local mp = myProgByProf[p.name]
+            local sp = (mp and mp.spec) or (meKey and NS.GetCharacterProfessionSpec and NS.GetCharacterProfessionSpec(meKey, p.name)) or nil
+            local spMeta = sp and NS.SPECIALIZATION_META and NS.SPECIALIZATION_META[sp] or nil
+            local learned = mp and (tonumber(mp.learned) or 0) or 0
+            local total = (mp and (tonumber(mp.total) or 0)) or getCraftableTotalForSpec(profSpecTotals, profTotals, p.name, sp)
+            local pct = total > 0 and ((learned / total) * 100) or 0
             btn._profName, btn._profRank, btn._profMaxRank, btn._skillLineID = p.name, r, mr, p.skillLineID
-            btn._profLearned, btn._profTotal, btn._profPct = pi.learned, pi.total, pi.pct
-            btn:SetIcon(PROFESSION_ICONS[p.name] or PROFESSION_ICONS.All)
-            local pctTag = pi.hasPct and string.format(" |cfff5c43d%.1f%%|r", pi.pct) or ""
-            btn:SetText(((not useCompact) and r > 0) and ("|cfff1f5f9" .. p.name .. "|r |cff94a3b8(" .. r .. ")|r" .. pctTag) or ("|cfff1f5f9" .. p.name .. "|r" .. pctTag))
-            local w, meas = chosenW[s], tonumber(call(btn.label, "GetStringWidth")) or 0
-            if meas > 0 then w = math.max(w, math.ceil(meas) + 30) end
-            if maxEach and w > maxEach then w = maxEach end
-            btn:SetSize(math.max(54, w), 22)
+            btn._profSpec, btn._profSpecName = sp, spMeta and spMeta.name or nil
+            btn._profLearned, btn._profTotal, btn._profPct = learned, total, pct
+            local lucidePath = NS.GetProfessionLucideIcon and NS.GetProfessionLucideIcon(p.name) or nil
+            if lucidePath then btn:SetIcon(lucidePath, false) else btn:SetIcon(PROFESSION_ICONS[p.name] or PROFESSION_ICONS.All, true) end
+            btn:SetSize(26, 22)
             if type(mainFrame.headerBar.GetFrameLevel) == "function" then pcall(call, btn, "SetFrameLevel", (tonumber(mainFrame.headerBar:GetFrameLevel()) or 1) + 4) end
             call(btn, "ClearAllPoints")
             if s == 1 then
@@ -650,8 +918,9 @@ function NS.RefreshMyProfessionButtons()
             else
                 btn:SetPoint("LEFT", mainFrame.myProfButtons[s - 1], "RIGHT", gap, 0)
             end
-            pcall(call, btn, "SetAttribute", "type", "spell"); pcall(call, btn, "SetAttribute", "spell", p.name)
-            updateBackdropColors(btn, btn._hovered and THEME.btnPillHoverBg or THEME.btnPillBg, btn._hovered and THEME.goldBorder or THEME.btnPillBorder)
+            local isAct = (uiState.myProgressOpen == true and uiState.myProgressProf == p.name)
+            updateBackdropColors(btn, btn._hovered and THEME.btnPillHoverBg or (isAct and THEME.rowSelectedBg or THEME.btnPillBg),
+                (btn._hovered or isAct) and THEME.goldBorder or THEME.btnPillBorder)
             btn:Show()
         else clearSlot(btn) end
     end
@@ -724,7 +993,9 @@ local function createCrafterRow(parent, idx)
                     GameTooltip:AddLine(star .. "|cfff5c43dRecommended (#" .. tostring(e.preferredRank or 1) .. ")|r" .. noteSuffix)
                 end
                 if (tonumber(e.profTotalCount) or 0) > 0 and (tonumber(e.profLearnedCount) or 0) > 0 then
-                    GameTooltip:AddLine(string.format("%s Progress: %d / %d (%.1f%%)", tostring(e.progressProfession ~= "" and e.progressProfession or "Profession"), e.profLearnedCount, e.profTotalCount, e.profProgressPct or 0), 0.49, 0.83, 0.99)
+                    local pLbl = tostring(e.progressProfession ~= "" and e.progressProfession or "Profession")
+                    if e.progressSpecName then pLbl = pLbl .. " (" .. tostring(e.progressSpecName) .. ")" end
+                    GameTooltip:AddLine(string.format("%s Progress: %d / %d (%.1f%%)", pLbl, e.profLearnedCount, e.profTotalCount, e.profProgressPct or 0), 0.49, 0.83, 0.99)
                 end
                 if e.locationText and e.locationText ~= "" then GameTooltip:AddLine(e.locationText, 0.65, 0.75, 0.85) end
                 GameTooltip:AddLine("Right-click to whisper", 0.10, 0.85, 0.42)
@@ -1228,12 +1499,13 @@ function NS.RefreshCharacterProgressCard(query, scope, res)
             local isAct = (p.profession == activeProf.profession)
             local w = maxPerTab and math.min(rawTabW[i], maxPerTab) or rawTabW[i]
             local pIconTag = (NS.GetProfessionLucideIcon and NS.FormatLucideInlineIcon and NS.FormatLucideInlineIcon(NS.GetProfessionLucideIcon(p.profession), 12) .. " ") or ""
+            local spIconTag = (p.spec and NS.GetSpecializationLucideIcon and NS.FormatLucideInlineIcon and NS.FormatLucideInlineIcon(NS.GetSpecializationLucideIcon(p.spec), 11) .. " ") or ""
             tab._profName = p.profession
             tab._profData = p
             tab:SetSize(w, 18)
             call(tab, "SetActive", isAct)
             updateBackdropColors(tab, isAct and THEME.rowSelectedBg or THEME.insetBg, isAct and THEME.goldBorder or THEME.btnDefaultBorder)
-            tab:SetText(string.format("%s%s%s|r %s%.1f%%|r", pIconTag, isAct and "|cffffffff" or "|cff94a3b8", p.profession, isAct and "|cfff5c43d" or "|cff7dd3fc", p.pct))
+            tab:SetText(string.format("%s%s%s%s|r %s%.1f%%|r", pIconTag, spIconTag, isAct and "|cffffffff" or "|cff94a3b8", p.profession, isAct and "|cfff5c43d" or "|cff7dd3fc", p.pct))
             call(tab, "ClearAllPoints")
             if i == 1 then
                 tab:SetPoint("TOPRIGHT", card, "TOPRIGHT", -8, -5)
@@ -1493,7 +1765,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.1.8")
+    local cur = tostring(NS.VERSION or "1.2.0")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end
@@ -1520,7 +1792,7 @@ function NS.ApplyActiveModeLayout()
     call(mainFrame.sidebarCard, isSvc and "Hide" or "Show")
     call(mainFrame.servicesSidebarCard, isSvc and "Show" or "Hide")
 
-    local anyOverlay = uiState.settingsOpen or uiState.tipsOpen or uiState.linkerOpen or uiState.adminOpen or uiState.serviceLinkerOpen
+    local anyOverlay = uiState.settingsOpen or uiState.tipsOpen or uiState.myProgressOpen or uiState.linkerOpen or uiState.adminOpen or uiState.serviceLinkerOpen
     if not anyOverlay then
         call(mainFrame.searchBarContainer, isSvc and "Hide" or "Show")
         call(mainFrame.filterBar, isSvc and "Hide" or "Show")
@@ -1534,8 +1806,8 @@ function NS.SetActiveMode(mode)
     local nextMode = (tostring(mode or ""):lower() == "services") and "services" or "professions"
     uiState.activeMode = nextMode
     if mainFrame then
-        uiState.settingsOpen, uiState.tipsOpen, uiState.linkerOpen, uiState.adminOpen, uiState.serviceLinkerOpen = false, false, false, false, false
-        call(mainFrame.settingsPanel, "Hide"); call(mainFrame.tipsPanel, "Hide"); call(mainFrame.linkerPanel, "Hide")
+        uiState.settingsOpen, uiState.tipsOpen, uiState.myProgressOpen, uiState.linkerOpen, uiState.adminOpen, uiState.serviceLinkerOpen = false, false, false, false, false, false
+        call(mainFrame.settingsPanel, "Hide"); call(mainFrame.tipsPanel, "Hide"); call(mainFrame.myProgressPanel, "Hide"); call(mainFrame.linkerPanel, "Hide")
         call(mainFrame.adminPanel, "Hide"); call(mainFrame.serviceLinkerPanel, "Hide")
         call(mainFrame.searchScopeMenu, "Hide"); call(mainFrame.qualityFilterMenu, "Hide")
         NS.ApplyActiveModeLayout()
@@ -1586,6 +1858,7 @@ function NS.SelectServiceCategory(cat)
     uiState.activeMode = "services"
     if uiState.settingsOpen and NS.ToggleSettingsPanel then NS.ToggleSettingsPanel(false) end
     if uiState.tipsOpen and NS.ToggleTipsPanel then NS.ToggleTipsPanel(false) end
+    if uiState.myProgressOpen and NS.ToggleMyProgressPanel then NS.ToggleMyProgressPanel(false) end
     if uiState.serviceLinkerOpen and NS.ToggleServiceLinkerPanel then NS.ToggleServiceLinkerPanel(false) end
     NS.ApplyActiveModeLayout()
     return NS.RefreshDirectory()
@@ -1629,6 +1902,7 @@ function NS.RefreshDirectory()
     call(mainFrame.linkerToggleBtn, "SetActive", uiState.linkerOpen == true); call(mainFrame.adminToggleBtn, "SetActive", uiState.adminOpen == true)
     call(mainFrame.settingsBtn, "SetActive", uiState.settingsOpen == true); call(mainFrame.tipsBtn, "SetActive", uiState.tipsOpen == true)
     if uiState.tipsOpen and type(NS.RefreshTipsPanel) == "function" then NS.RefreshTipsPanel() end
+    if uiState.myProgressOpen and type(NS.RefreshMyProgressPanel) == "function" then NS.RefreshMyProgressPanel() end
     if uiState.serviceLinkerOpen and type(NS.RefreshServiceLinkerPanel) == "function" then NS.RefreshServiceLinkerPanel() end
     updateLevelQualityResetButton()
 
@@ -1697,6 +1971,7 @@ function NS.SelectProfession(prof)
     uiState.selectedRecipe = nil
     if uiState.settingsOpen and NS.ToggleSettingsPanel then NS.ToggleSettingsPanel(false) end
     if uiState.tipsOpen and NS.ToggleTipsPanel then NS.ToggleTipsPanel(false) end
+    if uiState.myProgressOpen and NS.ToggleMyProgressPanel then NS.ToggleMyProgressPanel(false) end
     return NS.RefreshDirectory()
 end
 function NS.SelectRecipe(name) local c = trim(tostring(name or "")); uiState.selectedRecipe = c ~= "" and c or nil; return NS.RefreshDirectory() end
@@ -2066,7 +2341,7 @@ end
 function NS.BuildUI(forceRebuild)
     if mainFrame and not forceRebuild then return mainFrame end
     recipeRows, crafterRows, serviceRows, serviceCatRows = {}, {}, {}, {}
-    uiState.linkerOpen, uiState.adminOpen, uiState.settingsOpen, uiState.tipsOpen, uiState.serviceLinkerOpen = false, false, false, false, false
+    uiState.linkerOpen, uiState.adminOpen, uiState.settingsOpen, uiState.tipsOpen, uiState.myProgressOpen, uiState.serviceLinkerOpen = false, false, false, false, false, false
     uiState.tipsSubTab, uiState.tipsScrollOffset, uiState.tipsAdminScrollOffset = "mine", 0, 0
     uiState.minLevel, uiState.maxLevel, uiState.linkerRecipeFocused = 1, 60, false
     uiState.recipeScrollOffset, uiState.crafterScrollOffset, uiState.lastFilterSig, uiState.lastStatusRecipe = 0, 0, nil, nil

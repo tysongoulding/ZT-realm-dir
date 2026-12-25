@@ -761,6 +761,13 @@ local function resetAddonState()
         NS.UIState.maxLevel = 60
         NS.UIState.settingsOpen = false
         NS.UIState.tipsOpen = false
+        NS.UIState.myProgressOpen = false
+        NS.UIState.myProgressProf = nil
+        NS.UIState.myProgressMode = "missing"
+        NS.UIState.myProgressQuality = nil
+        NS.UIState.myProgressSource = "all"
+        NS.UIState.myProgressQuery = ""
+        NS.UIState.myProgressScrollOffset = 0
         NS.UIState.tipsSubTab = "mine"
         NS.UIState.activeMode = "professions"
         NS.UIState.selectedServiceCategory = nil
@@ -2164,15 +2171,15 @@ runTest("13. Top-Header 'My Profs' Secure Quick-Launch Pills, Non-Gathering Filt
         { name = "First Aid", isHeader = false, rank = 300, maxRank = 300 },
     }
 
-    -- 2. Verify top-header f.myProfButtons pool, SecureActionButtonTemplate, visibility & attributes
+    -- 2. Verify top-header f.myProfButtons pool: compact icon-only Lucide pills (ranked only), hover tooltip & My Progress modal
     local f = NS.BuildUI(true)
     f:Show()
 
     assertTrue(f.myProfsLabel ~= nil, "f.myProfsLabel created")
     assertEqual(f.myProfsLabel._points[1][2], f.versionText, "myProfsLabel anchored to versionText")
     assertTrue(f.myProfEmptyText ~= nil, "f.myProfEmptyText created")
-    assertEqual(f.myProfEmptyText:IsShown(), false, "myProfEmptyText hidden when crafting profs learned")
-    assertEqual(#f.myProfButtons, 7, "7-slot secure pill pool created")
+    assertEqual(f.myProfEmptyText:IsShown(), false, "myProfEmptyText hidden when ranked crafting profs learned")
+    assertEqual(#f.myProfButtons, 7, "7-slot icon pill pool created")
 
     local expected = {
         { name = "Blacksmithing", rank = 300 },
@@ -2181,21 +2188,18 @@ runTest("13. Top-Header 'My Profs' Secure Quick-Launch Pills, Non-Gathering Filt
     }
     for i = 1, 7 do
         local btn = f.myProfButtons[i]
-        assertTrue(btn._template:find("SecureActionButtonTemplate", 1, true) ~= nil, "pill " .. i .. " uses SecureActionButtonTemplate")
-        assertTrue(btn._clicks ~= nil and btn._clicks[1] == "AnyUp", "pill " .. i .. " registers AnyUp")
+        assertTrue(btn._clicks ~= nil and btn._clicks[1] == "LeftButtonUp", "pill " .. i .. " registers LeftButtonUp")
         if i <= 3 then
             assertEqual(btn:IsShown(), true, "pill " .. i .. " visible")
-            assertEqual(btn:GetAttribute("type"), "spell", "pill " .. i .. " type='spell'")
-            assertEqual(btn:GetAttribute("spell"), expected[i].name, "pill " .. i .. " spell=" .. expected[i].name)
-            assertEqual(btn._iconTexture, NS.PROFESSION_ICONS[expected[i].name], "pill " .. i .. " profession icon")
-            assertTrue(btn.icon._texCoord[1] == 0.08, "pill " .. i .. " icon cropped 0.08..0.92")
+            assertEqual(btn._profName, expected[i].name, "pill " .. i .. " prof=" .. expected[i].name)
+            assertEqual(btn._profRank, expected[i].rank, "pill " .. i .. " rank=" .. expected[i].rank)
+            assertEqual(btn._iconTexture, NS.GetProfessionLucideIcon(expected[i].name), "pill " .. i .. " Lucide icon")
+            assertEqual(btn:GetWidth(), 26, "pill " .. i .. " compact icon width 26px")
             assertEqual(btn:GetHeight(), 22, "pill " .. i .. " height 22px")
-            assertTrue(btn:GetText():find(expected[i].name, 1, true) ~= nil, "pill " .. i .. " label contains profession name")
-            assertTrue(btn:GetText():find("(" .. tostring(expected[i].rank) .. ")", 1, true) ~= nil, "pill " .. i .. " label contains rank")
+            assertEqual(btn.label:IsShown(), false, "pill " .. i .. " icon-only (text label hidden)")
         else
             assertEqual(btn:IsShown(), false, "unused pill slot " .. i .. " hidden")
-            assertEqual(btn:GetAttribute("type"), nil, "unused pill slot " .. i .. " cleared type attr")
-            assertEqual(btn:GetAttribute("spell"), nil, "unused pill slot " .. i .. " cleared spell attr")
+            assertEqual(btn._profName, nil, "unused pill slot " .. i .. " cleared _profName")
         end
     end
 
@@ -2205,9 +2209,10 @@ runTest("13. Top-Header 'My Profs' Secure Quick-Launch Pills, Non-Gathering Filt
     pill1:GetScript("OnEnter")(pill1)
     assertEqual(pill1._borderColor[1], NS.Theme.goldBorder[1], "pill hover highlights warm gold border")
     assertEqual(_G.GameTooltip.shown, true, "pill OnEnter shows GameTooltip")
-    assertTrue(_G.GameTooltip.lines[1]:find("Open Blacksmithing", 1, true) ~= nil, "tooltip header says Open Blacksmithing")
-    assertTrue(_G.GameTooltip.lines[2]:find("300 / 300", 1, true) ~= nil, "tooltip shows skill rank 300 / 300")
-    assertTrue(_G.GameTooltip.lines[3]:find("Click to open your profession window & auto-scan recipes", 1, true) ~= nil, "tooltip hint matches")
+    local p1Tip = table.concat(_G.GameTooltip.lines, "\n")
+    assertTrue(p1Tip:find("Blacksmithing", 1, true) ~= nil, "tooltip header says Blacksmithing")
+    assertTrue(p1Tip:find("(300 / 300)", 1, true) ~= nil, "tooltip shows skill rank (300 / 300)")
+    assertTrue(p1Tip:find("Click to view progress & how to get missing recipes", 1, true) ~= nil, "tooltip hint matches")
     pill1:GetScript("OnLeave")(pill1)
     assertEqual(pill1._borderColor[1], NS.Theme.btnPillBorder[1], "pill OnLeave restores default border")
     assertEqual(_G.GameTooltip.shown, false, "pill OnLeave hides GameTooltip")
@@ -2227,28 +2232,28 @@ runTest("13. Top-Header 'My Profs' Secure Quick-Launch Pills, Non-Gathering Filt
     assertEqual(okCombat, false, "RefreshMyProfessionButtons defers in combat")
     assertEqual(reasonCombat, "combat_lockdown", "reason is combat_lockdown")
     assertEqual(NS.IsMyProfRefreshPending(), true, "pendingMyProfRefresh marked true")
-    -- Previous secure attributes untouched during combat
-    assertEqual(f.myProfButtons[1]:GetAttribute("spell"), "Blacksmithing", "secure attr untouched during combat")
+    -- Previous state untouched during combat
+    assertEqual(f.myProfButtons[1]._profName, "Blacksmithing", "pill state untouched during combat")
 
     -- Exit combat and fire PLAYER_REGEN_ENABLED -> deferred refresh applies cleanly!
     mockState.inCombat = false
     NS.UIInitFrame:FireEvent("PLAYER_REGEN_ENABLED")
     assertEqual(NS.IsMyProfRefreshPending(), false, "pendingMyProfRefresh cleared after PLAYER_REGEN_ENABLED")
     assertEqual(f.myProfButtons[1]:IsShown(), true, "slot 1 shown after regen")
-    assertEqual(f.myProfButtons[1]:GetAttribute("spell"), "Alchemy", "slot 1 updated to Alchemy")
+    assertEqual(f.myProfButtons[1]._profName, "Alchemy", "slot 1 updated to Alchemy")
     assertEqual(f.myProfButtons[2]:IsShown(), true, "slot 2 shown after regen")
-    assertEqual(f.myProfButtons[2]:GetAttribute("spell"), "Tailoring", "slot 2 updated to Tailoring")
+    assertEqual(f.myProfButtons[2]._profName, "Tailoring", "slot 2 updated to Tailoring")
     assertEqual(f.myProfButtons[3]:IsShown(), false, "slot 3 hidden after dropping from 3 to 2 profs")
 
-    -- 4. SKILL_LINES_CHANGED dynamically adds/removes pills, and 0 crafting profs shows f.myProfEmptyText
+    -- 4. SKILL_LINES_CHANGED dynamically adds/removes pills, and 0 ranked crafting profs shows f.myProfEmptyText
     mockState.skillLines = {
         { name = "Engineering", isHeader = false, rank = 300, maxRank = 300 },
     }
     NS.UIInitFrame:FireEvent("SKILL_LINES_CHANGED")
     assertEqual(f.myProfButtons[1]:IsShown(), true, "SKILL_LINES_CHANGED shows Engineering")
-    assertEqual(f.myProfButtons[1]:GetAttribute("spell"), "Engineering", "slot 1 spell updated to Engineering")
+    assertEqual(f.myProfButtons[1]._profName, "Engineering", "slot 1 updated to Engineering")
     assertEqual(f.myProfButtons[2]:IsShown(), false, "slot 2 hidden after SKILL_LINES_CHANGED")
-    assertEqual(f.myProfEmptyText:IsShown(), false, "empty text hidden when 1 crafting prof learned")
+    assertEqual(f.myProfEmptyText:IsShown(), false, "empty text hidden when 1 ranked crafting prof learned")
 
     -- Character with ONLY gathering/secondary professions (0 crafting profs)
     mockState.skillLines = {
@@ -2264,7 +2269,7 @@ runTest("13. Top-Header 'My Profs' Secure Quick-Launch Pills, Non-Gathering Filt
     assertEqual(f.myProfEmptyText:IsShown(), true, "f.myProfEmptyText shown when 0 crafting profs")
     assertTrue(f.myProfEmptyText:GetText():find("No crafting profs", 1, true) ~= nil, "empty text says No crafting profs")
 
-    -- Verify compact width fallback when 4 long professions are learned (never overflows header budget)
+    -- Verify compact icon layout fits 4 ranked professions easily with plenty of room before Tips/Settings
     mockState.skillLines = {
         { name = "Blacksmithing", isHeader = false, rank = 300, maxRank = 300 },
         { name = "Enchanting", isHeader = false, rank = 300, maxRank = 300 },
@@ -2274,10 +2279,10 @@ runTest("13. Top-Header 'My Profs' Secure Quick-Launch Pills, Non-Gathering Filt
     NS.UIInitFrame:FireEvent("SPELLS_CHANGED")
     local totalW = 0
     for i = 1, 4 do
-        assertEqual(f.myProfButtons[i]:IsShown(), true, "4-prof pill " .. i .. " shown")
+        assertEqual(f.myProfButtons[i]:IsShown(), true, "4-prof icon pill " .. i .. " shown")
         totalW = totalW + f.myProfButtons[i]:GetWidth()
     end
-    assertTrue(totalW + (3 * 6) <= 504, "4 long pills fit within header width budget without overlapping X close button (totalW=" .. tostring(totalW) .. ")")
+    assertTrue(totalW + (3 * 5) <= 260, "4 compact icon pills stay well clear of Tips/Settings (totalW=" .. tostring(totalW) .. ")")
 end)
 
 runTest("14. v0.4.2 Fixes: Non-Overlapping Rows, Sleek Yellow Auto-Hiding Scrollbars, ExpandSkillHeader/C_SpellBook & C_TradeSkillUI", function()
@@ -2458,7 +2463,7 @@ runTest("14. v0.4.2 Fixes: Non-Overlapping Rows, Sleek Yellow Auto-Hiding Scroll
     f = NS.BuildUI(true)
     f:Show()
     assertTrue(f.myProfButtons[1]:IsShown(), "pill 1 shown")
-    assertTrue(f.myProfButtons[1]:GetWidth() >= 54, "pill 1 has non-zero width")
+    assertTrue(f.myProfButtons[1]:GetWidth() >= 24, "pill 1 has non-zero compact icon width")
     assertTrue(f.myProfButtons[1]:GetFrameLevel() > f.headerBar:GetFrameLevel(), "pill frameLevel > headerBar frameLevel")
 
     -- 4. Verify C_TradeSkillUI modern profession scanning + TRADE_SKILL_UPDATE / CRAFT_UPDATE / 0.25s retry & TriggerManualSync status
@@ -4767,13 +4772,13 @@ runTest("24. v1.1.0: Character Search 5-Tier Stacked Progress Bar, Inverse #/# L
     local _, catList = NS.BuildCatalogIndex()
     for i = 1, #catList do
         local c = catList[i]
-        if c.profession == "Blacksmithing" then
+        if c.profession == "Blacksmithing" and NS.IsRecipeCraftableBySpec(c, nil) then
             bsCatTotal = bsCatTotal + 1
             if c.quality == 1 and not bsCommon then bsCommon = c.name
             elseif c.quality == 2 and not bsUncommon then bsUncommon = c.name
             elseif c.quality == 3 and not bsRare then bsRare = c.name
             elseif c.quality == 4 and not bsEpic then bsEpic = c.name end
-        elseif c.profession == "Engineering" then
+        elseif c.profession == "Engineering" and NS.IsRecipeCraftableBySpec(c, nil) then
             engCatTotal = engCatTotal + 1
             if c.quality == 1 and not engCommon then engCommon = c.name
             elseif c.quality == 3 and not engRare then engRare = c.name
@@ -4971,13 +4976,13 @@ runTest("26. v1.1.6: Default Sort Order (Online -> Closest -> Highest Progress -
     resetAddonState()
     local shard = NS.GetActiveShard()
 
-    -- Collect real Blacksmithing & Engineering recipes from the catalog
+    -- Collect real base (unspecialized) Blacksmithing & Engineering recipes from the catalog
     local bsList, engList = {}, {}
     local _, catList = NS.BuildCatalogIndex()
     for i = 1, #catList do
         local c = catList[i]
-        if c.profession == "Blacksmithing" and #bsList < 12 then bsList[#bsList + 1] = c.name
-        elseif c.profession == "Engineering" and #engList < 12 then engList[#engList + 1] = c.name end
+        if c.profession == "Blacksmithing" and NS.IsRecipeCraftableBySpec(c, nil) and #bsList < 12 then bsList[#bsList + 1] = c.name
+        elseif c.profession == "Engineering" and NS.IsRecipeCraftableBySpec(c, nil) and #engList < 12 then engList[#engList + 1] = c.name end
     end
     assertEqual(#bsList, 12, "12 catalog Blacksmithing recipes collected")
     assertEqual(#engList, 12, "12 catalog Engineering recipes collected")
@@ -5060,20 +5065,23 @@ runTest("26. v1.1.6: Default Sort Order (Online -> Closest -> Highest Progress -
     assertTrue(tip:find("Blacksmithing Progress: 11 /", 1, true) ~= nil, "crafter tooltip displays Blacksmithing Progress: 11 / ...")
 end)
 
-runTest("27. v1.1.7: My Profs Header Shard Fallback, Live Progress % & Right-Click 5-Tier Breakdown", function()
+runTest("27. v1.1.7-v1.2.0: My Profs Ranked-Only Filtering, Compact Icon Pills, Frame-Only Anchors & Phantom Guard", function()
     resetAddonState()
     mockState.playerName = "Xerotier"
     local shard = NS.GetActiveShard()
 
-    -- Simulate WoW: Forever 1.60.1 where GetProfessions/skillLines/CharDB are empty,
-    -- but shard.crafters[me] already holds Xerotier's synced Blacksmithing recipes!
+    -- Seed Xerotier's synced base Blacksmithing recipes in shard (unspecialized -> craftable total = 428)
     local bsNames = {}
+    local bsBaseTotal = 0
     local _, catList = NS.BuildCatalogIndex()
     for i = 1, #catList do
-        if catList[i].profession == "Blacksmithing" and #bsNames < 110 then
-            bsNames[#bsNames + 1] = catList[i].name
+        if catList[i].profession == "Blacksmithing" and NS.IsRecipeCraftableBySpec(catList[i], nil) then
+            bsBaseTotal = bsBaseTotal + 1
+            if #bsNames < 110 then bsNames[#bsNames + 1] = catList[i].name end
         end
     end
+    local expectedPctStr = string.format("%.1f%%", (110 / bsBaseTotal) * 100)
+    local expectedMiss = bsBaseTotal - 110
     local recMap = {}
     for i = 1, #bsNames do recMap[bsNames[i]] = true end
     local me = NS.NormalizeName("Xerotier-ForeverNormal")
@@ -5083,39 +5091,58 @@ runTest("27. v1.1.7: My Profs Header Shard Fallback, Live Progress % & Right-Cli
     }
     NS.TouchShardData(shard)
 
-    -- 1. GetPlayerCraftingProfessions detects Blacksmithing from shard fallback with canonical skillLineID=164
+    -- 1. GetPlayerCraftingProfessions still detects Blacksmithing from shard fallback with canonical skillLineID=164
     local profs = NS.GetPlayerCraftingProfessions()
     assertEqual(#profs, 1, "detected 1 profession from shard fallback")
     assertEqual(profs[1].name, "Blacksmithing", "detected Blacksmithing")
     assertEqual(profs[1].skillLineID, 164, "canonical Blacksmithing skillLineID=164 attached")
 
-    -- 2. Header My Profs pill renders Blacksmithing + live warm-gold recipe progress % (22.6%)
+    -- 2. Ranked-only filter: Blacksmithing (300/300) + Cooking (300/300) shown, unranked Tailoring (rank=0) EXCLUDED!
+    mockState.skillLines = {
+        { name = "Blacksmithing", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Tailoring", isHeader = false, rank = 0, maxRank = 0 },
+        { name = "Cooking", isHeader = false, rank = 300, maxRank = 300 },
+    }
+    local ranked = NS.GetPlayerRankedProfessions()
+    assertEqual(#ranked, 2, "GetPlayerRankedProfessions returns strictly ranked (rank > 0) profs")
+    assertEqual(ranked[1].name, "Blacksmithing", "ranked[1] == Blacksmithing")
+    assertEqual(ranked[2].name, "Cooking", "ranked[2] == Cooking (unranked Tailoring excluded)")
+
+    -- 3. Header My Profs renders compact 26x22 Lucide icon pills with live progress mouseover tooltip
     local f = NS.BuildUI(true)
     f:Show()
-    local b1 = f.myProfButtons[1]
-    assertEqual(b1:IsShown(), true, "My Profs pill 1 visible")
+    local b1, b2, b3 = f.myProfButtons[1], f.myProfButtons[2], f.myProfButtons[3]
+    assertEqual(b1:IsShown(), true, "My Profs icon pill 1 visible")
+    assertEqual(b2:IsShown(), true, "My Profs icon pill 2 visible")
+    assertEqual(b3:IsShown(), false, "unranked Tailoring NOT shown in header")
     assertEqual(f.myProfEmptyText:IsShown(), false, "No crafting profs hidden")
-    assertTrue(b1:GetText():find("Blacksmithing", 1, true) ~= nil, "pill displays Blacksmithing")
-    assertTrue(b1:GetText():find("22%.6%%") ~= nil, "pill displays live recipe progress 22.6%")
+    assertEqual(b1:GetWidth(), 26, "pill 1 compact 26px icon width")
+    assertEqual(b1._iconTexture, NS.GetProfessionLucideIcon("Blacksmithing"), "pill 1 uses Blacksmithing Lucide icon")
     assertEqual(b1._profLearned, 110, "pill tracks learned == 110")
-    assertEqual(b1._profTotal, 487, "pill tracks total == 487")
+    assertEqual(b1._profTotal, bsBaseTotal, "pill tracks craftable base total == " .. tostring(bsBaseTotal))
 
-    -- Hover tooltip includes live recipe progress + right-click breakdown hint
     _G.GameTooltip.lines = {}
     b1:GetScript("OnEnter")(b1)
     local pTip = table.concat(_G.GameTooltip.lines, "\n")
-    assertTrue(pTip:find("Progress: 110 / 487 (22.6%)", 1, true) ~= nil, "pill tooltip shows Progress: 110 / 487 (22.6%)")
-    assertTrue(pTip:find("Right-click to view 5-tier progress breakdown", 1, true) ~= nil, "pill tooltip shows right-click breakdown hint")
+    assertTrue(pTip:find("Blacksmithing", 1, true) ~= nil, "pill tooltip shows Blacksmithing")
+    assertTrue(pTip:find("(300 / 300)", 1, true) ~= nil, "pill tooltip shows (300 / 300)")
+    assertTrue(pTip:find(string.format("Progress: 110 / %d (%s)", bsBaseTotal, expectedPctStr), 1, true) ~= nil, "pill tooltip shows craftable Progress %")
+    assertTrue(pTip:find(tostring(expectedMiss) .. " missing", 1, true) ~= nil, "pill tooltip shows missing count")
+    assertTrue(pTip:find("Click to view progress & how to get missing recipes", 1, true) ~= nil, "pill tooltip shows click hint")
 
-    -- 3. Right-clicking My Profs pill opens Xerotier's 5-tier stacked progress bar directly!
-    local postFn = b1:GetScript("PostClick") or b1:GetScript("OnClick")
-    assertTrue(type(postFn) == "function", "pill has click handler")
-    postFn(b1, "RightButton")
-    assertEqual(f.charProgressCard:IsShown(), true, "right-clicking My Profs pill opens 5-tier charProgressCard")
-    assertTrue(f.charProgressCard.nameText:GetText():find("Xerotier", 1, true) ~= nil, "charProgressCard shows Xerotier")
-    assertEqual(NS.UIState.selectedCharProgressProf, "Blacksmithing", "charProgressCard focuses Blacksmithing")
+    -- 4. Left-clicking My Profs icon pill opens My Progress modal directly on Blacksmithing!
+    local clickFn = b1:GetScript("OnClick")
+    assertTrue(type(clickFn) == "function", "pill has OnClick handler")
+    clickFn(b1, "LeftButton")
+    assertEqual(f.myProgressPanel:IsShown(), true, "clicking My Profs icon opens f.myProgressPanel modal")
+    assertEqual(f.centerDirPanel:IsShown(), false, "center directory hidden while My Progress modal is open")
+    assertEqual(NS.UIState.myProgressProf, "Blacksmithing", "My Progress modal focuses Blacksmithing")
+    -- Clicking the same icon again toggles the modal closed
+    clickFn(b1, "LeftButton")
+    assertEqual(f.myProgressPanel:IsShown(), false, "clicking active My Profs icon closes modal")
+    assertEqual(f.centerDirPanel:IsShown(), true, "center directory restored after closing modal")
 
-    -- 4. Regression guard: protected My Profs container & buttons MUST NOT anchor to any FontString/Texture Region
+    -- 5. Regression guard: My Profs container & buttons MUST NOT anchor to any FontString/Texture Region
     local function assertFrameOnlyAnchorChain(widget, label)
         local cur = widget
         local hops = 0
@@ -5131,11 +5158,283 @@ runTest("27. v1.1.7: My Profs Header Shard Fallback, Live Progress % & Right-Cli
     assertFrameOnlyAnchorChain(f.myProfsContainer, "myProfsContainer")
     assertFrameOnlyAnchorChain(b1, "myProfButtons[1]")
 
-    -- 5. Regression guard: unlearned C_Spell.GetSpellInfo with nil spellID must NOT add phantom Tailoring(0)
+    -- 6. Regression guard: unlearned C_Spell.GetSpellInfo with nil spellID must NOT add phantom Tailoring(0)
     mockState.modernSpellInfo["Tailoring"] = { name = "Tailoring", spellID = nil }
-    local profsNoPhantom = NS.GetPlayerCraftingProfessions()
-    assertEqual(#profsNoPhantom, 1, "unlearned Tailoring with nil spellID is not falsely detected")
+    local profsNoPhantom = NS.GetPlayerRankedProfessions()
+    assertEqual(#profsNoPhantom, 2, "unlearned Tailoring with nil spellID is not falsely included")
     mockState.modernSpellInfo["Tailoring"] = nil
+end)
+
+runTest("28. v1.2.0: My Profession Progress Modal, Missing Recipes, Interactive 5-Tier Filter & WoW Forever Sources", function()
+    resetAddonState()
+    mockState.playerName = "Xerotier"
+    mockState.skillLines = {
+        { name = "Alchemy", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Blacksmithing", isHeader = false, rank = 300, maxRank = 300 },
+    }
+    local shard = NS.GetActiveShard()
+    local me = NS.NormalizeName("Xerotier-ForeverNormal")
+
+    -- Seed a handful of learned Alchemy + Blacksmithing recipes so most are missing
+    shard.crafters[me] = {
+        name = me, profession = "Alchemy", zoneID = 1454, x = 0.50, y = 0.50,
+        lastSeen = mockState.now, online = true,
+        recipes = {
+            ["Minor Healing Potion"] = true,
+            ["Swiftness Potion"] = true,
+            ["Rough Sharpening Stone"] = true,
+        },
+    }
+    NS.TouchShardData(shard)
+
+    -- 1. Verify WoW: Forever embedded SRC acquisition data across source categories
+    local sBoss = NS.GetCatalogRecipeSource("Major Mana Potion")
+    assertTrue(sBoss ~= nil and sBoss.code == "B", "Major Mana Potion source code == B (Boss Drop)")
+    assertTrue(sBoss.text:find("Darkmaster Gandling", 1, true) ~= nil, "Major Mana Potion drops from Darkmaster Gandling")
+    assertTrue((tonumber(sBoss.recipeItemID) or 0) > 0, "Major Mana Potion has recipeItemID")
+
+    local sVend = NS.GetCatalogRecipeSource("Free Action Potion")
+    assertTrue(sVend ~= nil and sVend.code == "V", "Free Action Potion source code == V (Vendor)")
+    assertTrue(sVend.text:find("Vendor:", 1, true) ~= nil, "Free Action Potion shows Vendor source")
+
+    local sQuest = NS.GetCatalogRecipeSource("Lesser Stoneshield Potion")
+    assertTrue(sQuest ~= nil and sQuest.code == "Q", "Lesser Stoneshield Potion source code == Q (Quest)")
+    assertTrue(sQuest.text:find("Liquid Stone", 1, true) ~= nil, "Lesser Stoneshield Potion cites Liquid Stone quest")
+
+    local sTrain = NS.GetCatalogRecipeSource("Minor Healing Potion")
+    assertTrue(sTrain ~= nil and sTrain.code == "T", "Minor Healing Potion source code == T (Trainer)")
+
+    -- 2. Seed Auctionator pricing for Major Mana Potion recipe scroll to verify AH price badge
+    _G.Auctionator = {
+        API = {
+            v1 = {
+                GetAuctionPriceByItemID = function(_, itemID)
+                    if itemID == sBoss.recipeItemID then return 250000 end -- 25g
+                    return nil
+                end,
+            },
+        },
+    }
+
+    -- 3. Open My Progress modal via slash command (/ztrd progress)
+    local f = NS.BuildUI(true)
+    f:Show()
+    NS.HandleSlashCommand("progress")
+    assertEqual(f.myProgressPanel:IsShown(), true, "/ztrd progress opens f.myProgressPanel")
+    assertEqual(NS.UIState.myProgressProf, "Alchemy", "defaults to first ranked profession (Alchemy)")
+    assertEqual(f.myProgressTabs[1]:IsShown(), true, "Alchemy tab visible")
+    assertEqual(f.myProgressTabs[2]:IsShown(), true, "Blacksmithing tab visible")
+    assertEqual(f.myProgressTabs[3]:IsShown(), false, "unused tab 3 hidden")
+
+    -- Default mode is Missing, sorted by quality DESC
+    assertEqual(NS.UIState.myProgressMode, "missing", "default mode is missing")
+    local d = f.myProgressData
+    assertTrue(d ~= nil and d.learnedCount == 2 and d.missingCount > 100, "Alchemy shows 2 learned and >100 missing recipes")
+    assertEqual(f.myProgressRows[1]:IsShown(), true, "row 1 visible")
+    assertTrue(f.myProgressRows[1]._entry.learned == false, "row 1 is a missing recipe")
+    assertTrue(f.myProgressRows[1].sourceText:GetText() ~= "", "row 1 renders How to Get source line")
+
+    -- 4. Clicking a 5-tier stacked bar segment filters missing recipes strictly to that rarity
+    local filterSeg = nil
+    for i = 5, 1, -1 do
+        if f.myProgressBarSegs[i]:IsShown() and f.myProgressBarSegs[i]._tierData and f.myProgressBarSegs[i]._tierData.total > 0 then
+            filterSeg = f.myProgressBarSegs[i]; break
+        end
+    end
+    assertTrue(filterSeg ~= nil, "highest-rarity visible segment present in Alchemy 5-tier stacked bar")
+    local targetQ = filterSeg._tierData.quality
+    assertTrue(filterSeg._labelText:find("/", 1, true) ~= nil and filterSeg._labelText:find("%", 1, true) ~= nil, "segment uses '#/# #%' format")
+    filterSeg:GetScript("OnClick")(filterSeg)
+    assertEqual(NS.UIState.myProgressQuality, targetQ, "clicking rarity segment filters quality == " .. tostring(targetQ))
+    assertTrue(#f.myProgressData.items > 0, "rarity filter returns matching missing recipes")
+    for i = 1, #f.myProgressData.items do
+        assertEqual(f.myProgressData.items[i].quality, targetQ, "all filtered items match selected rarity (item " .. i .. ")")
+    end
+    -- Clicking same segment again clears rarity filter
+    filterSeg:GetScript("OnClick")(filterSeg)
+    assertEqual(NS.UIState.myProgressQuality, nil, "clicking rarity segment again clears quality filter")
+
+    -- 5. Mode toggle (Learned -> Missing) and Source filter (Boss/Drop) + Search ("Major Mana Potion")
+    f.myProgressLearnedBtn:GetScript("OnClick")(f.myProgressLearnedBtn)
+    assertEqual(NS.UIState.myProgressMode, "learned", "Learned filter active")
+    assertEqual(#f.myProgressData.items, 2, "2 learned Alchemy recipes shown")
+
+    f.myProgressMissingBtn:GetScript("OnClick")(f.myProgressMissingBtn)
+    assertEqual(NS.UIState.myProgressMode, "missing", "Missing filter restored")
+    -- Cycle Source button once -> "boss" (Boss/Drop)
+    f.myProgressSourceBtn:GetScript("OnClick")(f.myProgressSourceBtn)
+    assertEqual(NS.UIState.myProgressSource, "boss", "Source cycled to boss (Boss/Drop)")
+    assertTrue(f.myProgressSourceBtn:GetText():find("Boss/Drop", 1, true) ~= nil, "Source button label shows Boss/Drop")
+    assertTrue(#f.myProgressData.items > 0, "Boss/Drop filter returns missing Alchemy boss drops")
+    for i = 1, #f.myProgressData.items do
+        local sc = f.myProgressData.items[i].source.code
+        assertTrue(sc == "B" or sc == "D", "Boss/Drop item " .. i .. " has code B or D")
+    end
+
+    -- Search for "Major Mana Potion" and inspect row tooltip + AH price + Left-click jump to directory
+    f.myProgressSearchBox:SetText("Major Mana Potion")
+    f.myProgressSearchBox._onTextChanged(f.myProgressSearchBox)
+    assertEqual(#f.myProgressData.items, 1, "search narrows to Major Mana Potion")
+    assertEqual(f.myProgressRows[1]._entry.name, "Major Mana Potion", "row 1 is Major Mana Potion")
+    assertTrue(f.myProgressRows[1].rightText:GetText():find("AH ", 1, true) ~= nil, "row 1 displays Auctionator recipe AH price")
+    assertTrue(f.myProgressRows[1].sourceText:GetText():find("Darkmaster Gandling", 1, true) ~= nil, "row 1 displays Boss Drop source")
+
+    _G.GameTooltip.lines = {}
+    f.myProgressRows[1]:GetScript("OnEnter")(f.myProgressRows[1])
+    local rTip = table.concat(_G.GameTooltip.lines, "\n")
+    assertTrue(rTip:find("How to Get:", 1, true) ~= nil, "row tooltip includes How to Get line")
+    assertTrue(rTip:find("Darkmaster Gandling", 1, true) ~= nil, "row tooltip names Darkmaster Gandling")
+    assertTrue(rTip:find("Recipe AH Price:", 1, true) ~= nil, "row tooltip includes Recipe AH Price")
+
+    -- Switch tab to Blacksmithing inside modal and reset source filter to verify Epic segment + row jump
+    f.myProgressSearchBox:SetText("")
+    f.myProgressSearchBox._onTextChanged(f.myProgressSearchBox)
+    NS.UIState.myProgressSource = "all"
+    f.myProgressTabs[2]:GetScript("OnClick")(f.myProgressTabs[2])
+    assertEqual(NS.UIState.myProgressProf, "Blacksmithing", "tab 2 switches modal to Blacksmithing")
+    assertEqual(f.myProgressData.learnedCount, 1, "Blacksmithing shows 1 learned recipe")
+    local bsEpic = nil
+    for i = 1, 5 do
+        if f.myProgressBarSegs[i]:IsShown() and f.myProgressBarSegs[i]._tierData and f.myProgressBarSegs[i]._tierData.quality == 4 then
+            bsEpic = f.myProgressBarSegs[i]; break
+        end
+    end
+    assertTrue(bsEpic ~= nil, "Blacksmithing 5-tier stacked bar includes Epic segment")
+
+    -- Clicking a recipe row jumps straight to that recipe in the main directory
+    local targetName = f.myProgressRows[1]._entry.name
+    f.myProgressRows[1]:GetScript("OnClick")(f.myProgressRows[1])
+    assertEqual(f.myProgressPanel:IsShown(), false, "clicking recipe row closes My Progress modal")
+    assertEqual(f.centerDirPanel:IsShown(), true, "clicking recipe row reveals main directory")
+    assertEqual(NS.UIState.selectedRecipe, targetName, "main directory selects clicked recipe")
+
+    _G.Auctionator = nil
+end)
+
+runTest("29. v1.2.0: Specialization-Aware Completion % (100% Achievable per Spec: BS, LW, Engineering)", function()
+    resetAddonState()
+    local shard = NS.GetActiveShard()
+    local _, catList = NS.BuildCatalogIndex()
+
+    -- Helper: collect all recipes craftable by (prof, spec)
+    local function collectCraftable(prof, spec)
+        local out, map = {}, {}
+        for i = 1, #catList do
+            local c = catList[i]
+            if c.profession == prof and NS.IsRecipeCraftableBySpec(c, spec) then
+                out[#out + 1] = c
+                map[c.name] = true
+            end
+        end
+        return out, map
+    end
+
+    -- 1. Verify exact specialization craftable counts and cross-profession immunity
+    assertEqual(NS.IsRecipeCraftableBySpec({ profession = "Blacksmithing", spec = "GN" }, "AS"), true, "Armorsmith can craft Inlaid Mithril Cylinder (cross-prof GN)")
+    assertEqual(NS.IsRecipeCraftableBySpec({ profession = "Alchemy", spec = "GB" }, nil), true, "Any Alchemist can craft Goblin Rocket Fuel (cross-prof GB)")
+    assertEqual(NS.IsRecipeCraftableBySpec({ profession = "Blacksmithing", spec = "WS" }, "AS"), false, "Armorsmith CANNOT craft Weaponsmith pattern")
+    assertEqual(NS.IsRecipeCraftableBySpec({ profession = "Blacksmithing", spec = "SWD" }, "AS"), false, "Armorsmith CANNOT craft Swordsmith pattern")
+    assertEqual(NS.IsRecipeCraftableBySpec({ profession = "Blacksmithing", spec = "WS" }, "SWD"), true, "Master Swordsmith CAN craft Weaponsmith base patterns")
+    assertEqual(NS.IsRecipeCraftableBySpec({ profession = "Blacksmithing", spec = "SWD" }, "SWD"), true, "Master Swordsmith CAN craft Swordsmith patterns")
+    assertEqual(NS.IsRecipeCraftableBySpec({ profession = "Blacksmithing", spec = "AXE" }, "SWD"), false, "Master Swordsmith CANNOT craft Axesmith patterns")
+
+    local bsBase, _ = collectCraftable("Blacksmithing", nil)
+    local bsAS, bsASMap = collectCraftable("Blacksmithing", "AS")
+    local bsWS, _ = collectCraftable("Blacksmithing", "WS")
+    local bsAXE, _ = collectCraftable("Blacksmithing", "AXE")
+    local bsHAM, _ = collectCraftable("Blacksmithing", "HAM")
+    local bsSWD, bsSWDMap = collectCraftable("Blacksmithing", "SWD")
+    local lwDS, lwDSMap = collectCraftable("Leatherworking", "DS")
+    local lwEL, _ = collectCraftable("Leatherworking", "EL")
+    local lwTR, _ = collectCraftable("Leatherworking", "TR")
+    local engGN, engGNMap = collectCraftable("Engineering", "GN")
+    local engGB, _ = collectCraftable("Engineering", "GB")
+
+    assertEqual(#bsBase, 428, "Unspecialized BS craftable == 428")
+    assertEqual(#bsAS, 454, "Armorsmith craftable == 454 (428 + 26)")
+    assertEqual(#bsWS, 437, "Weaponsmith craftable == 437 (428 + 9)")
+    assertEqual(#bsAXE, 443, "Axesmith craftable == 443 (428 + 9 + 6)")
+    assertEqual(#bsHAM, 445, "Hammersmith craftable == 445 (428 + 9 + 8)")
+    assertEqual(#bsSWD, 447, "Swordsmith craftable == 447 (428 + 9 + 10)")
+    assertEqual(#lwDS, 527, "Dragonscale LW craftable == 527 (505 + 22)")
+    assertEqual(#lwEL, 526, "Elemental LW craftable == 526 (505 + 21)")
+    assertEqual(#lwTR, 528, "Tribal LW craftable == 528 (505 + 23)")
+    assertEqual(#engGN, 265, "Gnomish Eng craftable == 265 (254 + 11)")
+    assertEqual(#engGB, 265, "Goblin Eng craftable == 265 (254 + 11)")
+
+    -- 2. Armorsmith with all 454 craftable recipes reaches 100.0% (never penalized by Weaponsmith patterns!)
+    local armorNorm = NS.NormalizeName("Armorgod-ForeverNormal")
+    shard.crafters[armorNorm] = {
+        name = armorNorm, profession = "Blacksmithing", zoneID = 1454, x = 0.50, y = 0.50,
+        lastSeen = mockState.now, online = true, recipes = bsASMap,
+    }
+    -- Master Swordsmith with all 447 craftable recipes ALSO reaches 100.0%!
+    local swordNorm = NS.NormalizeName("Swordgod-ForeverNormal")
+    shard.crafters[swordNorm] = {
+        name = swordNorm, profession = "Blacksmithing", zoneID = 1454, x = 0.50, y = 0.50,
+        lastSeen = mockState.now, online = true, recipes = bsSWDMap,
+    }
+    -- Dragonscale LW + Gnomish Engineer with full sets reach 100.0% on BOTH professions!
+    local dualMap = {}
+    for k in pairs(lwDSMap) do dualMap[k] = true end
+    for k in pairs(engGNMap) do dualMap[k] = true end
+    local dualNorm = NS.NormalizeName("Dualgod-ForeverNormal")
+    shard.crafters[dualNorm] = {
+        name = dualNorm, profession = "Leatherworking", zoneID = 1454, x = 0.50, y = 0.50,
+        lastSeen = mockState.now, online = true, recipes = dualMap,
+    }
+    NS.TouchShardData(shard)
+
+    local armorProg = NS.GetCharacterRecipeProgress(armorNorm, { now = mockState.now })
+    assertEqual(armorProg.professions[1].spec, "AS", "Armorgod inferred as Armorsmith (AS)")
+    assertEqual(armorProg.professions[1].learned, 454, "Armorgod learned == 454")
+    assertEqual(armorProg.professions[1].total, 454, "Armorgod total == 454")
+    assertEqual(armorProg.professions[1].missing, 0, "Armorgod missing == 0")
+    assertEqual(math.floor(armorProg.professions[1].pct + 0.5), 100, "Armorgod reaches 100% completion!")
+
+    local swordProg = NS.GetCharacterRecipeProgress(swordNorm, { now = mockState.now })
+    assertEqual(swordProg.professions[1].spec, "SWD", "Swordgod inferred as Master Swordsmith (SWD)")
+    assertEqual(swordProg.professions[1].learned, 447, "Swordgod learned == 447")
+    assertEqual(swordProg.professions[1].total, 447, "Swordgod total == 447")
+    assertEqual(swordProg.professions[1].missing, 0, "Swordgod missing == 0")
+    assertEqual(math.floor(swordProg.professions[1].pct + 0.5), 100, "Swordgod reaches 100% completion!")
+
+    local dualProg = NS.GetCharacterRecipeProgress(dualNorm, { now = mockState.now })
+    assertEqual(#dualProg.professions, 2, "Dualgod has Engineering + Leatherworking")
+    assertEqual(dualProg.professions[1].profession, "Engineering", "Dualgod prof 1 Engineering")
+    assertEqual(dualProg.professions[1].spec, "GN", "Dualgod Engineering inferred GN")
+    assertEqual(math.floor(dualProg.professions[1].pct + 0.5), 100, "Dualgod Gnomish Engineering == 100%")
+    assertEqual(dualProg.professions[2].profession, "Leatherworking", "Dualgod prof 2 Leatherworking")
+    assertEqual(dualProg.professions[2].spec, "DS", "Dualgod LW inferred DS")
+    assertEqual(math.floor(dualProg.professions[2].pct + 0.5), 100, "Dualgod Dragonscale LW == 100%")
+
+    -- 3. Local player live spell detection (Armorsmith spell 9788) works EVEN BEFORE learning any AS recipe!
+    mockState.playerName = "Xerotier"
+    mockState.skillLines = { { name = "Blacksmithing", isHeader = false, rank = 300, maxRank = 300 } }
+    mockState.modernSpellKnown[9788] = true -- Armorsmith
+    assertEqual(NS.DetectLocalProfessionSpec("Blacksmithing"), "AS", "live spell 9788 detects Armorsmith")
+
+    local myData = NS.GetMyProfessionRecipes("Blacksmithing", { mode = "missing" })
+    assertEqual(myData.spec, "AS", "GetMyProfessionRecipes detects Armorsmith")
+    assertEqual(myData.specName, "Armorsmith", "specName == Armorsmith")
+    assertEqual(myData.totalCount, 454, "My Progress total for Armorsmith == 454")
+    for i = 1, #myData.items do
+        local sp = myData.items[i].spec
+        assertTrue(sp ~= "WS" and sp ~= "AXE" and sp ~= "HAM" and sp ~= "SWD",
+            "Armorsmith missing list excludes Weaponsmith/Axe/Hammer/Sword pattern: " .. tostring(myData.items[i].name))
+    end
+
+    -- Verify UI header tooltip + My Progress modal title display Armorsmith spec!
+    local f = NS.BuildUI(true)
+    f:Show()
+    local b1 = f.myProfButtons[1]
+    assertEqual(b1._profSpec, "AS", "header icon tracks AS spec")
+    assertEqual(b1._profTotal, 454, "header icon tracks 454 craftable total")
+    _G.GameTooltip.lines = {}
+    b1:GetScript("OnEnter")(b1)
+    assertTrue(table.concat(_G.GameTooltip.lines, "\n"):find("Armorsmith", 1, true) ~= nil, "My Profs tooltip shows Armorsmith")
+    b1:GetScript("OnClick")(b1, "LeftButton")
+    assertTrue(f.myProgressTitle:GetText():find("Armorsmith", 1, true) ~= nil, "My Progress modal title displays Armorsmith")
 end)
 
 -- ============================================================================
