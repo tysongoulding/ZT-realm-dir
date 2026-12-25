@@ -4,7 +4,7 @@ if type(NS) ~= "table" then NS = {} end
 local trim, nowTime, MAX_PACKET_LEN = NS.Trim, NS.Now, NS.MAX_PACKET_LEN or 200
 
 -- Lucide Sky-Blue & Gold 64x64 RGBA TGA Icons & Curated 1-Click Service Presets
-local ICON_BASE = NS.LUCIDE_ICON_BASE or "Interface\\AddOns\\ZT-realm-dir\\Media\\Icons\\"
+local ICON_BASE = NS.LUCIDE_ICON_BASE or "Interface\\AddOns\\ZT-yellowpages\\Media\\Icons\\"
 NS.SERVICE_ICONS = {
     All = ICON_BASE .. "layout-grid",
     ["Dungeons & Raids"] = ICON_BASE .. "castle",
@@ -187,8 +187,8 @@ function NS.EnsureServicesDB(shardKey)
     if NS.EnsureDB then NS.EnsureDB() end
     local shard = NS.GetActiveShard and NS.GetActiveShard(shardKey) or { services = {} }
     if type(shard.services) ~= "table" then shard.services = {} end
-    local charDB = NS.EnsureCharDB and NS.EnsureCharDB() or (type(ZTRealmDirCharDB) == "table" and ZTRealmDirCharDB or {})
-    ZTRealmDirCharDB = charDB
+    local charDB = NS.EnsureCharDB and NS.EnsureCharDB() or (type(ZTYellowPagesCharDB) == "table" and ZTYellowPagesCharDB or {})
+    ZTYellowPagesCharDB = charDB
     if type(charDB.myServices) ~= "table" then charDB.myServices = {} end
     return shard, charDB
 end
@@ -621,7 +621,7 @@ end
 function NS.BuildServiceWhisperText(providerName, serviceTitle)
     local target = (type(NS.FormatWhisperTarget) == "function" and NS.FormatWhisperTarget(providerName)) or tostring(providerName or "")
     local title = (type(serviceTitle) == "string" and trim(serviceTitle) ~= "") and trim(serviceTitle) or "listed"
-    return string.format("/w %s Hey, interested in your %s service (via ZT-realm-dir)", target, title)
+    return string.format("/w %s Hey, interested in your %s service (via ZT-yellowpages)", target, title)
 end
 
 function NS.PrefillServiceWhisper(providerName, serviceTitle)
@@ -639,7 +639,7 @@ end
 function NS.BuildServiceContactAdminWhisper(shardKey)
     local adminKey = type(NS.GetPrimaryShardAdmin) == "function" and NS.GetPrimaryShardAdmin(shardKey) or nil
     local target = (adminKey and type(NS.FormatWhisperTarget) == "function" and NS.FormatWhisperTarget(adminKey)) or tostring(adminKey or "Admin")
-    return string.format("/w %s Hey, I'd like to unlock 1+ service listings (or Preferred/Spotlight) on ZT-realm-dir", target)
+    return string.format("/w %s Hey, I'd like to unlock 1+ service listings (or Preferred/Spotlight) on ZT-yellowpages", target)
 end
 
 function NS.PrefillAdminContactWhisper(shardKey)

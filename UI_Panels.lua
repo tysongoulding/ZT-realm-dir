@@ -50,7 +50,7 @@ end
 
 function NS.RefreshSettingsPanel()
     local f = NS.MainFrame; if not f or not f.settingsPanel then return false end
-    local s = (type(NS.GetSettings) == "function" and NS.GetSettings()) or (type(ZTRealmDirDB) == "table" and ZTRealmDirDB.settings) or {}
+    local s = (type(NS.GetSettings) == "function" and NS.GetSettings()) or (type(ZTYellowPagesDB) == "table" and ZTYellowPagesDB.settings) or {}
     local st = (type(NS.GetAuctionatorStatus) == "function" and NS.GetAuctionatorStatus()) or { available = false, enabled = false, label = "Not Detected" }
     call(f.optAuctionatorStatusText, "SetText", (st.enabled and "|cff22c55e" or (st.available and "|cff94a3b8" or "|cfff59e0b")) .. tostring(st.label) .. "|r")
     for _, t in ipairs({
@@ -58,13 +58,13 @@ function NS.RefreshSettingsPanel()
         { f.optShowPrices, "Show Active Pricing", s.showAuctionatorPrices ~= false },
         { f.optEnableTooltips, "Item/Spell Tooltips", s.enableTooltips ~= false },
         { f.optShowMinimap, "Minimap Button", s.showMinimap ~= false },
-        { f.optAutoJoin, "Auto-Join ZTRealmDir", s.autoJoinChannel ~= false },
+        { f.optAutoJoin, "Auto-Join ZTYellowPages", s.autoJoinChannel ~= false },
         { f.optParseTrade, "Passive Trade Parser", s.parseTradeChat ~= false },
     }) do
         if t[1] then call(t[1], "SetActive", t[3]); t[1]:SetText(t[2] .. ": " .. (t[3] and "ON" or "OFF")) end
     end
     if f.optListPrefixBox and type(f.optListPrefixBox.SetText) == "function" then
-        local desired = type(s.shoppingListPrefix) == "string" and s.shoppingListPrefix or "ZT-realm-dir: "
+        local desired = type(s.shoppingListPrefix) == "string" and s.shoppingListPrefix or "ZT-yellowpages: "
         if f.optListPrefixBox:GetText() ~= desired then
             f.optListPrefixBox._syncing = true; f.optListPrefixBox:SetText(desired); f.optListPrefixBox._syncing = false
         end
@@ -249,12 +249,12 @@ function NS.RefreshTipsPanel()
         }
         f.lastAdminTipSummary = sum
         call(f.tipsAdminTotalsText, "SetText", string.format("|cff94a3b8Today:|r %s   |cff94a3b87d:|r %s   |cff94a3b8All:|r %s", formatTipCoin(sum.todayCopper), formatTipCoin(sum.weekCopper), formatTipCoin(sum.allTimeCopper)))
-        call(f.tipsAdminProfDirText, "SetText", string.format("|cff22c55evia ZT-realm-dir:|r %s (%d%%)   |cff94a3b8Crafters:|r |cfff1f5f9%d|r   |cff94a3b8Tips:|r |cfff1f5f9%d|r", formatTipCoin(sum.viaProfDirCopper), tonumber(sum.viaProfDirPct) or 0, tonumber(sum.uniqueCrafters) or 0, tonumber(sum.totalCount) or 0))
+        call(f.tipsAdminProfDirText, "SetText", string.format("|cff22c55evia ZT-yellowpages:|r %s (%d%%)   |cff94a3b8Crafters:|r |cfff1f5f9%d|r   |cff94a3b8Tips:|r |cfff1f5f9%d|r", formatTipCoin(sum.viaProfDirCopper), tonumber(sum.viaProfDirPct) or 0, tonumber(sum.uniqueCrafters) or 0, tonumber(sum.totalCount) or 0))
         call(f.tipsAdminKindText, "SetText", formatKindLine(sum.byKind, "Craft", "Ench", "Spike"))
         renderTextLines(f.tipsAdminCrafterLines, sum.topCrafters, function(i, e) return string.format("|cffffd100%d.|r |cfff1f5f9%s|r  %s |cff94a3b8(%d, avg %s)|r", i, e.name, formatTipCoin(e.totalCopper), e.count, formatTipCoin(e.avgCopper)) end, "|cff64748bNo shard crafter tips reported yet.|r")
         renderTextLines(f.tipsAdminRecipeLines, sum.topRecipes, function(i, e) return string.format("|cffffd100%d.|r |cfff1f5f9%s|r  avg %s |cff94a3b8(%dx, %s)|r", i, e.recipe, formatTipCoin(e.avgCopper), e.count, formatTipCoin(e.totalCopper)) end, "|cff64748bNo recipe tip data yet.|r")
         local total = renderFeedRows(f.tipsAdminRows, sum.recent or {}, TIPS_ADMIN_ROWS, "tipsAdminScrollOffset", f.tipsAdminScrollbar, f.tipsAdminEmptyText, function(r, it)
-            r.leftText:SetText(string.format("%s |cfff1f5f9%s|r |cff94a3b8-|r |cffcbd5e1%s|r%s", formatKindBadge(it.kind), tostring(it.crafterName or ""), tostring(it.recipe or ""), it.viaProfDir and " |cff22c55e[ZT-realm-dir]|r" or ""))
+            r.leftText:SetText(string.format("%s |cfff1f5f9%s|r |cff94a3b8-|r |cffcbd5e1%s|r%s", formatKindBadge(it.kind), tostring(it.crafterName or ""), tostring(it.recipe or ""), it.viaProfDir and " |cff22c55e[ZT-yellowpages]|r" or ""))
             r.rightText:SetText(formatTipCoin(it.tipCopper))
         end)
         call(f.tipsAdminFeedHeader, "SetText", string.format("|cffffd100RECENT SHARD TIP FEED|r |cff94a3b8(%d)|r", total)); return true
@@ -265,7 +265,7 @@ function NS.RefreshTipsPanel()
     local cr = (type(NS.GetLocalCraftedSummary) == "function" and NS.GetLocalCraftedSummary()) or { totalCreated = 0, totalTipped = 0, recipes = {} }
     f.lastLocalTipSummary, f.lastLocalCraftedSummary = sum, cr
     call(f.tipsMineEarningsText, "SetText", string.format("|cff94a3b8Today:|r %s   |cff94a3b87d:|r %s   |cff94a3b8All-Time:|r %s", formatTipCoin(sum.todayCopper), formatTipCoin(sum.weekCopper), formatTipCoin(sum.allTimeCopper)))
-    call(f.tipsMineProfDirText, "SetText", string.format("|cff22c55evia ZT-realm-dir:|r %s (%d)   |cff94a3b8Items Created:|r |cfff1f5f9%d|r |cff94a3b8(%d tipped)|r", formatTipCoin(sum.viaProfDirCopper), tonumber(sum.viaProfDirCount) or 0, tonumber(cr.totalCreated) or 0, tonumber(cr.totalTipped) or 0))
+    call(f.tipsMineProfDirText, "SetText", string.format("|cff22c55evia ZT-yellowpages:|r %s (%d)   |cff94a3b8Items Created:|r |cfff1f5f9%d|r |cff94a3b8(%d tipped)|r", formatTipCoin(sum.viaProfDirCopper), tonumber(sum.viaProfDirCount) or 0, tonumber(cr.totalCreated) or 0, tonumber(cr.totalTipped) or 0))
     call(f.tipsMineKindText, "SetText", formatKindLine(sum.byKind, "Crafts", "Enchants", "Spikes/Kits"))
     renderTextLines(f.tipsMineTopLines, cr.recipes, function(_, e)
         local tip = e.tippedCount > 0 and string.format("  |cff94a3b8Tips:|r %s (%d, avg %s)", formatTipCoin(e.totalTipCopper), e.tippedCount, formatTipCoin(e.avgTipCopper)) or "  |cff64748bNo tips yet|r"
@@ -274,7 +274,7 @@ function NS.RefreshTipsPanel()
     local total = renderFeedRows(f.tipsMineRows, sum.recent or {}, TIPS_LEDGER_ROWS, "tipsScrollOffset", f.tipsMineScrollbar, f.tipsMineEmptyText, function(r, it)
         r._tipId = it.id
         local cust = (type(it.customer) == "string" and it.customer ~= "") and (" |cff94a3b8(" .. it.customer .. ")|r") or ""
-        r.leftText:SetText(formatKindBadge(it.kind) .. " |cfff1f5f9" .. tostring(it.recipe or "") .. "|r" .. cust .. (it.viaProfDir and " |cff22c55e[ZT-realm-dir]|r" or "") .. (it.source == "mail" and " |cff7dd3fc[Mail]|r" or ""))
+        r.leftText:SetText(formatKindBadge(it.kind) .. " |cfff1f5f9" .. tostring(it.recipe or "") .. "|r" .. cust .. (it.viaProfDir and " |cff22c55e[ZT-yellowpages]|r" or "") .. (it.source == "mail" and " |cff7dd3fc[Mail]|r" or ""))
         r.rightText:SetText(formatTipCoin(it.tipCopper))
     end)
     call(f.tipsMineLedgerHeader, "SetText", string.format("|cffffd100RECENT TIP LEDGER|r |cff94a3b8(%d)|r", total)); return true
@@ -502,7 +502,7 @@ end
 
 local function buildSettingsPanel(f)
     local sp, _, closeBtn = createOverlayShell(f.centerColumn, 468, 482, f.centerColumn, "TOPLEFT", 0,
-        "|cffffd100Settings|r |cff94a3b8(ZT-realm-dir v" .. tostring(NS.VERSION or "1.0.0") .. ")|r", function() NS.ToggleSettingsPanel(false) end)
+        "|cffffd100Settings|r |cff94a3b8(ZT-yellowpages v" .. tostring(NS.VERSION or "1.0.0") .. ")|r", function() NS.ToggleSettingsPanel(false) end)
     f.settingsPanel, f.settingsCloseBtn = sp, closeBtn
 
     local ac = place(NS.CreateElevatedCard(sp, 444, 192, "left"), "TOPLEFT", sp, "TOPLEFT", 12, -48); f.settingsAuctionatorCard = ac
@@ -519,8 +519,8 @@ local function buildSettingsPanel(f)
 
     local pLbl = place(addText(ac, "GameFontNormalSmall", "|cffcbd5e1Shopping List Prefix:|r"), "TOPLEFT", f.optEnableAuctionator, "BOTTOMLEFT", 0, -14)
     local function savePrefix() if f.optListPrefixBox and not f.optListPrefixBox._syncing then local v = f.optListPrefixBox:GetText(); if type(v) == "string" then NS.GetSettings().shoppingListPrefix = v end end end
-    f.optListPrefixBox = place(NS.CreateModernInput(ac, 220, 24, "ZT-realm-dir: "), "TOPLEFT", pLbl, "BOTTOMLEFT", 0, -6)
-    f.optListPrefixBox:SetText("ZT-realm-dir: "); f.optListPrefixBox._onFocusLost = savePrefix
+    f.optListPrefixBox = place(NS.CreateModernInput(ac, 220, 24, "ZT-yellowpages: "), "TOPLEFT", pLbl, "BOTTOMLEFT", 0, -6)
+    f.optListPrefixBox:SetText("ZT-yellowpages: "); f.optListPrefixBox._onFocusLost = savePrefix
     f.optListPrefixBox:SetScript("OnEnterPressed", function(self) savePrefix(); call(self, "ClearFocus") end)
     f.optSavePrefixBtn = place(makeBtn(ac, 66, 24, "default", "Save", function() savePrefix(); call(f.optTestResultText, "SetText", "|cff22c55ePrefix saved.|r") end), "LEFT", f.optListPrefixBox, "RIGHT", 8, 0)
 
@@ -537,9 +537,9 @@ local function buildSettingsPanel(f)
     local function syncShard(key) return function(nv) local sh = NS.GetActiveShard and NS.GetActiveShard(); if sh and type(sh.settings) == "table" then sh.settings[key] = nv end end end
     f.optEnableTooltips = place(makeBtn(gc, 206, 26, "pill", "Item/Spell Tooltips: ON", function() toggleOpt("enableTooltips", false) end), "TOPLEFT", gc, "TOPLEFT", 12, -36)
     f.optShowMinimap = place(makeBtn(gc, 206, 26, "pill", "Minimap Button: ON", function() toggleOpt("showMinimap", false, NS.ApplyMinimapVisibility) end), "LEFT", f.optEnableTooltips, "RIGHT", 8, 0)
-    f.optAutoJoin = place(makeBtn(gc, 206, 26, "pill", "Auto-Join ZTRealmDir: ON", function() toggleOpt("autoJoinChannel", false, syncShard("autoJoinChannel")) end), "TOPLEFT", f.optEnableTooltips, "BOTTOMLEFT", 0, -10)
+    f.optAutoJoin = place(makeBtn(gc, 206, 26, "pill", "Auto-Join ZTYellowPages: ON", function() toggleOpt("autoJoinChannel", false, syncShard("autoJoinChannel")) end), "TOPLEFT", f.optEnableTooltips, "BOTTOMLEFT", 0, -10)
     f.optParseTrade = place(makeBtn(gc, 206, 26, "pill", "Passive Trade Parser: ON", function() toggleOpt("parseTradeChat", false, syncShard("parseTradeChat")) end), "LEFT", f.optAutoJoin, "RIGHT", 8, 0)
-    place(addText(gc, "GameFontHighlightSmall", "|cff64748bAll preferences save automatically to ZTRealmDirDB.settings.|r"), "BOTTOMLEFT", gc, "BOTTOMLEFT", 12, 12)
+    place(addText(gc, "GameFontHighlightSmall", "|cff64748bAll preferences save automatically to ZTYellowPagesDB.settings.|r"), "BOTTOMLEFT", gc, "BOTTOMLEFT", 12, 12)
 end
 
 local function buildTipFeedBox(parent, cardH, listH, titleText, emptyMsg, rowCount, withDelete, onWheel, onScroll)
@@ -691,7 +691,7 @@ local function buildAdminPanel(f, shardLabel)
 end
 
 local function buildSpotPasteModal(f)
-    local m = makeBox(UIParent, 560, 260, THEME.windowBg, THEME.goldBorder, "Frame", "ZTRealmDirSpotPasteModal")
+    local m = makeBox(UIParent, 560, 260, THEME.windowBg, THEME.goldBorder, "Frame", "ZTYellowPagesSpotPasteModal")
     m:SetPoint("CENTER", UIParent, "CENTER", 0, 20); call(m, "SetFrameStrata", "DIALOG"); call(m, "SetFrameLevel", 80)
     m:SetMovable(true); m:EnableMouse(true); m:SetClampedToScreen(true); m:RegisterForDrag("LeftButton")
     m:SetScript("OnDragStart", m.StartMoving); m:SetScript("OnDragStop", m.StopMovingOrSizing)
@@ -699,7 +699,7 @@ local function buildSpotPasteModal(f)
     local hdr = place(makeBox(m, nil, 32, THEME.headerBg, THEME.headerBorder), "TOPLEFT", m, "TOPLEFT", 1, -1, "TOPRIGHT", m, "TOPRIGHT", -1, -1)
     local acc = createColorBar(hdr, "OVERLAY", THEME.goldBar)
     if acc then acc:SetHeight(2); place(acc, "TOPLEFT", hdr, "TOPLEFT", 0, 0, "TOPRIGHT", hdr, "TOPRIGHT", 0, 0) end
-    place(addText(hdr, "GameFontNormal", "|cffffd100ZT-realm-dir|r |cffcbd5e1- Paste Signed Spotlight Blob (NIST SP 800-208 PQC)|r"), "LEFT", hdr, "LEFT", 12, 0)
+    place(addText(hdr, "GameFontNormal", "|cffffd100ZT-yellowpages|r |cffcbd5e1- Paste Signed Spotlight Blob (NIST SP 800-208 PQC)|r"), "LEFT", hdr, "LEFT", 12, 0)
     local closeBtn = place(makeBtn(hdr, 24, 22, "close", "X", function() m:Hide() end), "RIGHT", hdr, "RIGHT", -6, 0)
     local hint = place(addText(m, "GameFontHighlightSmall", "|cff94a3b8Press Ctrl+V to paste the full <ver>|<expires>|<sigB64>|<entries> blob (supports 10,000+ chars):|r"), "TOPLEFT", hdr, "BOTTOMLEFT", 12, -8)
 
@@ -1015,7 +1015,7 @@ end
 local function handleSpotSlash(rest, pubKeyHexOverride)
     local sub, subRest = trim(rest or ""):match("^(%S+)%s*(.*)$"); sub = (sub or ""):lower()
     if sub == "signed" then
-        if trim(subRest or "") == "" then printMsg("Usage: /ztrd spot signed <version>|<expires>|<sigB64>|<entries>"); return false end
+        if trim(subRest or "") == "" then printMsg("Usage: /yp spot signed <version>|<expires>|<sigB64>|<entries>"); return false end
         local ok, vOrE, pkts = NS.ApplySignedSpotlightBlob(subRest, true, nil, pubKeyHexOverride)
         if ok then
             printMsg("Applied NIST PQC signed spotlights v" .. tostring(vOrE) .. " (" .. tostring(pkts or 0) .. " SPOTSC packet(s) queued).")
@@ -1024,7 +1024,7 @@ local function handleSpotSlash(rest, pubKeyHexOverride)
         end
         printMsg("Signed spotlight rejected: " .. tostring(vOrE or "invalid_signature") .. "."); return false, vOrE
     end
-    if not (NS.IsLocalAdmin and NS.IsLocalAdmin()) then printMsg("Unauthorized: only ZT-realm-dir admins for this shard can manage spotlights."); return false end
+    if not (NS.IsLocalAdmin and NS.IsLocalAdmin()) then printMsg("Unauthorized: only ZT-yellowpages admins for this shard can manage spotlights."); return false end
     local function finishSpot(ok, label, err)
         if ok then local bOk, ver = NS.BroadcastAllSpotlights(); printMsg(label .. " updated" .. (bOk and (" and broadcasted (v" .. tostring(ver) .. ").") or ".")); return true end
         printMsg(err or ("Failed to set " .. label .. ".")); return false
@@ -1033,13 +1033,13 @@ local function handleSpotSlash(rest, pubKeyHexOverride)
         local ok, ver = NS.BroadcastAllSpotlights(); printMsg(ok and ("Spotlights v" .. tostring(ver) .. " broadcasted.") or (ver or "Failed to broadcast spotlights.")); return ok
     elseif sub == "main" then
         local slotStr, pl, prof, tail = (subRest or ""):match("^(%d)%s+(%S+)%s+(%S+)%s*(.*)$")
-        if not slotStr then printMsg("Usage: /ztrd spot main <1-3> <Player-Realm> <Profession> [Top1,Top2 | Note]"); return false end
+        if not slotStr then printMsg("Usage: /yp spot main <1-3> <Player-Realm> <Profession> [Top1,Top2 | Note]"); return false end
         local topP, noteP = (tail or ""):match("^(.-)%s*|%s*(.*)$")
         local ok, err = NS.SetMainSpotlight(tonumber(slotStr), { player = pl, profession = prof, topRecipes = topP or tail or "", note = noteP or "" })
         return finishSpot(ok, "Main Spotlight #" .. slotStr, err)
     elseif sub == "prof" then
         local prof, pl, note = (subRest or ""):match("^(%S+)%s+(%S+)%s*(.*)$")
-        if not prof or not pl then printMsg("Usage: /ztrd spot prof <Profession> <Player-Realm> [Note]"); return false end
+        if not prof or not pl then printMsg("Usage: /yp spot prof <Profession> <Player-Realm> [Note]"); return false end
         local ok, err = NS.SetProfessionSpotlight(prof, { player = pl, note = note or "" })
         return finishSpot(ok, prof .. " Spotlight", err)
     elseif sub == "new" then
@@ -1047,7 +1047,7 @@ local function handleSpotSlash(rest, pubKeyHexOverride)
         local ok, err = NS.SetNewRecipesSpotlight(list)
         return finishSpot(ok, "New Recipes Spotlight", err)
     end
-    printMsg("Usage: /ztrd spot signed <ver>|<exp>|<sigB64>|<entries> | main <1-3> <player> <prof> [top | note] | prof <prof> <player> [note] | new <r1, r2> | broadcast")
+    printMsg("Usage: /yp spot signed <ver>|<exp>|<sigB64>|<entries> | main <1-3> <player> <prof> [top | note] | prof <prof> <player> [note] | new <r1, r2> | broadcast")
     return false
 end
 
@@ -1075,7 +1075,7 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
             printMsg("Service listing limit reached (" .. tostring(lim) .. " max). Remove an existing service or contact a shard admin to unlock 1+ slots.")
             return false, "limit_reached", meta
         end
-        printMsg(res or "Usage: /ztrd service <category> | <title> [| <role> | <fee> [| <note>]]")
+        printMsg(res or "Usage: /yp service <category> | <title> [| <role> | <fee> [| <note>]]")
         return false
     elseif cmd == "unservice" then
         local ok, res = NS.RemoveMyService(rest)
@@ -1102,7 +1102,7 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
         return false
     elseif cmd == "link" then
         local rec, prof, mats = parseLinkSlashArgs(rest)
-        if rec == "" then printMsg("Usage: /ztrd link <link or name> [prof: <Profession>] [mats: <mat1 xN, mat2 xM>]"); return false end
+        if rec == "" then printMsg("Usage: /yp link <link or name> [prof: <Profession>] [mats: <mat1 xN, mat2 xM>]"); return false end
         local ok, res = NS.LinkRecipe(rec, prof, mats)
         if ok then printMsg("Linked recipe '" .. tostring(res.name) .. "' (" .. tostring(res.profession) .. ")."); return true, res end
         printMsg(res or "Failed to link recipe."); return false
@@ -1110,13 +1110,13 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
         local ok, res = NS.UnlinkRecipe(rest)
         printMsg(ok and ("Unlinked recipe '" .. tostring(res) .. "'.") or "Recipe not found in linked recipes."); return ok
     elseif cmd == "spot" then return handleSpotSlash(rest, pubKeyHexOverride) end
-    printMsg("Commands: /ztrealmdir (/ztrd, /rd) | /ztrd services | /ztrd service <cat> | <title> [| <role> | <fee>] | /ztrd tips | /ztrd settings | /ztrd spotpaste | /ztrd link <link/name> [mats: ...] | /ztrd scan | /ztrd debug | /ztrd join | /ztrd spot ...")
+    printMsg("Commands: /ztyellowpages (/yellowpages, /ztyp, /yp) | /yp services | /yp service <cat> | <title> [| <role> | <fee>] | /yp tips | /yp settings | /yp spotpaste | /yp link <link/name> [mats: ...] | /yp scan | /yp debug | /yp join | /yp spot ...")
     return false
 end
 
-SLASH_ZTREALMDIR1, SLASH_ZTREALMDIR2, SLASH_ZTREALMDIR3, SLASH_ZTREALMDIR4, SLASH_ZTREALMDIR5 = "/ztrealmdir", "/ztrd", "/rd", "/profdir", "/pd"
+SLASH_ZTYELLOWPAGES1, SLASH_ZTYELLOWPAGES2, SLASH_ZTYELLOWPAGES3, SLASH_ZTYELLOWPAGES4, SLASH_ZTYELLOWPAGES5, SLASH_ZTYELLOWPAGES6 = "/ztyellowpages", "/yellowpages", "/ztyp", "/yp", "/ztrd", "/pd"
 SlashCmdList = type(SlashCmdList) == "table" and SlashCmdList or {}
-SlashCmdList["ZTREALMDIR"] = function(msg) NS.HandleSlashCommand(msg) end
+SlashCmdList["ZTYELLOWPAGES"] = function(msg) NS.HandleSlashCommand(msg) end
 
 local uiInitFrame = CreateFrame("Frame")
 for _, ev in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "SKILL_LINES_CHANGED", "SPELLS_CHANGED", "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "PLAYER_REGEN_ENABLED" }) do

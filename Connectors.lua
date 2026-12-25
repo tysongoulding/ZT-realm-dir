@@ -1,7 +1,7 @@
 local ADDON_NAME, NS = ...
 if type(NS) ~= "table" then NS = {} end
 
-local CALLER_ID = "ZT-realm-dir"
+local CALLER_ID = "ZT-yellowpages"
 local ICON_GOLD = "|TInterface\\MoneyFrame\\UI-GoldIcon:11:11:2:0|t"
 local ICON_SILVER = "|TInterface\\MoneyFrame\\UI-SilverIcon:11:11:2:0|t"
 local ICON_COPPER = "|TInterface\\MoneyFrame\\UI-CopperIcon:11:11:2:0|t"
@@ -9,14 +9,14 @@ local ICON_QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
 
 local DEFAULT_SETTINGS = {
     enableAuctionator = true, showAuctionatorPrices = true,
-    shoppingListPrefix = "ZT-realm-dir: ", enableTooltips = true,
+    shoppingListPrefix = "ZT-yellowpages: ", enableTooltips = true,
     showMinimap = true, autoJoinChannel = true, parseTradeChat = true,
 }
 
 function NS.GetSettings()
-    if type(ZTRealmDirDB) ~= "table" then ZTRealmDirDB = {} end
-    if type(ZTRealmDirDB.settings) ~= "table" then ZTRealmDirDB.settings = {} end
-    local s = ZTRealmDirDB.settings
+    if type(ZTYellowPagesDB) ~= "table" then ZTYellowPagesDB = {} end
+    if type(ZTYellowPagesDB.settings) ~= "table" then ZTYellowPagesDB.settings = {} end
+    local s = ZTYellowPagesDB.settings
     for k, v in pairs(DEFAULT_SETTINGS) do if s[k] == nil then s[k] = v end end
     return s
 end
@@ -166,7 +166,7 @@ function NS.CreateAuctionatorShoppingList(recipe)
         return false, "Auctionator shopping list API unavailable."
     end
     local s = NS.GetSettings()
-    local listName = (type(s.shoppingListPrefix) == "string" and s.shoppingListPrefix or "ZT-realm-dir: ") .. recipe.name
+    local listName = (type(s.shoppingListPrefix) == "string" and s.shoppingListPrefix or "ZT-yellowpages: ") .. recipe.name
     local terms = {}
     for i = 1, #rawMats do
         local r = rawMats[i]
@@ -278,7 +278,7 @@ function NS.ShowRecipeTooltip(owner, recipe, pricing)
         local tipBadge = (NS.FormatProfessionTooltipLine and NS.FormatProfessionTooltipLine(prof, spec, 14))
             or (NS.FormatProfessionFullLabel and NS.FormatProfessionFullLabel(prof, spec)) or prof
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(string.format("|cffffd100ZT-realm-dir:|r %s |cff94a3b8(Lv %d)|r", tipBadge, effLv), 0.80, 0.84, 0.90)
+        GameTooltip:AddLine(string.format("|cffffd100ZT-yellowpages:|r %s |cff94a3b8(Lv %d)|r", tipBadge, effLv), 0.80, 0.84, 0.90)
         if s.showAuctionatorPrices ~= false and NS.IsAuctionatorEnabled() then
             local p = pricing or NS.CalculateRecipePricing(recipe)
             if p and p.enabled then

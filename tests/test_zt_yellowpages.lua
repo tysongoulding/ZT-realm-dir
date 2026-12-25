@@ -1,4 +1,4 @@
--- Comprehensive Lua 5.1 simulation test suite for ZT-realm-dir v1.0.0 (WoW: Forever Interface 16001)
+-- Comprehensive Lua 5.1 simulation test suite for ZT-yellowpages v1.0.0 (WoW: Forever Interface 16001)
 
 local passed = 0
 local failed = 0
@@ -695,7 +695,7 @@ local function loadAddonFile(relPath)
     if not chunk then
         error("Failed to load " .. relPath .. ": " .. tostring(err))
     end
-    return chunk("ZT-realm-dir", NS)
+    return chunk("ZT-yellowpages", NS)
 end
 
 loadAddonFile("Config.lua")
@@ -711,16 +711,16 @@ loadAddonFile("UI_Main.lua")
 loadAddonFile("UI_Panels.lua")
 
 local function resetAddonState()
-    ZTRealmDirDB = nil
-    ZTRealmDirCharDB = nil
-    ZTRealmDirSnapshot = nil
+    ZTYellowPagesDB = nil
+    ZTYellowPagesCharDB = nil
+    ZTYellowPagesSnapshot = nil
     NS.ResetSyncRuntime()
     mockState.playerName = "Zertier"
     mockState.playerRealm = "Forever Normal"
     mockState.normalizedRealm = "ForeverNormal"
     mockState.playerFaction = "Horde"
     mockState.inGuild = true
-    mockState.channels = { ZTRealmDir = 4 }
+    mockState.channels = { ZTYellowPages = 4 }
     mockState.mapID = 1454
     mockState.posX = 0.50
     mockState.posY = 0.50
@@ -809,16 +809,16 @@ end
 -- ============================================================================
 
 runTest("1. Config constants, 7 exact professions, shard helpers & FNV-1a 32-bit vectors", function()
-    assertEqual(NS.ADDON_NAME, "ZT-realm-dir", "ADDON_NAME")
+    assertEqual(NS.ADDON_NAME, "ZT-yellowpages", "ADDON_NAME")
     assertTrue(type(NS.VERSION) == "string" and NS.VERSION:match("^%d+%.%d+%.%d+") ~= nil, "VERSION is valid SemVer")
-    local tocHandle = assert(io.open(baseDir .. "/ZT-realm-dir.toc", "r"), "ZT-realm-dir.toc readable")
+    local tocHandle = assert(io.open(baseDir .. "/ZT-yellowpages.toc", "r"), "ZT-yellowpages.toc readable")
     local tocContent = tocHandle:read("*a")
     tocHandle:close()
     local tocVer = tocContent:match("##%s*Version:%s*([^\r\n]+)")
-    assertEqual(NS.VERSION, tocVer, "Config NS.VERSION matches ZT-realm-dir.toc Version")
-    assertTrue(tocContent:find("## IconTexture: Interface\\AddOns\\ZT-realm-dir\\Media\\Icon", 1, true) ~= nil, "TOC declares minimal IconTexture")
-    assertEqual(NS.PREFIX, "ZTRDIR", "PREFIX")
-    assertEqual(NS.CUSTOM_CHANNEL_NAME, "ZTRealmDir", "CUSTOM_CHANNEL_NAME")
+    assertEqual(NS.VERSION, tocVer, "Config NS.VERSION matches ZT-yellowpages.toc Version")
+    assertTrue(tocContent:find("## IconTexture: Interface\\AddOns\\ZT-yellowpages\\Media\\Icon", 1, true) ~= nil, "TOC declares minimal IconTexture")
+    assertEqual(NS.PREFIX, "ZTYELP", "PREFIX")
+    assertEqual(NS.CUSTOM_CHANNEL_NAME, "ZTYellowPages", "CUSTOM_CHANNEL_NAME")
     assertEqual(NS.MAX_PACKET_LEN, 200, "MAX_PACKET_LEN")
     assertEqual(NS.REQUIRE_SIGNED_SPOTLIGHTS, true, "production default enforces NIST PQC signed spotlights")
     assertEqual(NS.MAX_SEND_QUEUE, 120, "MAX_SEND_QUEUE")
@@ -937,11 +937,11 @@ runTest("3. Snapshot.lua: checksum determinism, BuildShardSnapshotPayload, valid
     assertEqual(exported.shard, "normal:horde", "exported shard")
     assertEqual(exported.version, 5, "exported version")
     assertEqual(exported.checksum, NS.ComputeSnapshotChecksum(exported), "checksum matches")
-    assertEqual(ZTRealmDirDB.exportedSnapshots["normal:horde"], exported, "stored in exportedSnapshots")
+    assertEqual(ZTYellowPagesDB.exportedSnapshots["normal:horde"], exported, "stored in exportedSnapshots")
 
     -- Import into a fresh client DB that ALREADY has a fresher live online crafter
-    ZTRealmDirDB = nil
-    ZTRealmDirCharDB = nil
+    ZTYellowPagesDB = nil
+    ZTYellowPagesCharDB = nil
     NS.EnsureDB()
     local freshShard = NS.GetActiveShard("normal:horde")
     freshShard.crafters["zertier-forevernormal"] = {
@@ -1093,15 +1093,15 @@ runTest("5. Manual & Shift-click recipe linking (NS.LinkRecipe, UnlinkRecipe, /p
     assertEqual(mats2[2].count, 4, "shard count")
 
     -- Link via WoW hyperlink + materials
-    local prevRev = ZTRealmDirCharDB.catalogRev
+    local prevRev = ZTYellowPagesCharDB.catalogRev
     local linkStr = "|cffa335ee|Hitem:13510:0:0:0|h[Flask of the Titans]|h|r"
     local ok, entry = NS.LinkRecipe(linkStr, "Alchemy", "Gromsblood x30, Stonescale Oil x10, Black Lotus x1")
     assertEqual(ok, true, "LinkRecipe succeeded")
     assertEqual(entry.name, "Flask of the Titans", "extracted hyperlink name")
     assertEqual(entry.profession, "Alchemy", "profession normalized")
     assertEqual(#entry.reagents, 3, "3 reagents parsed")
-    assertTrue(ZTRealmDirCharDB.catalogRev > prevRev, "catalogRev bumped")
-    assertTrue(ZTRealmDirCharDB.linkedRecipes["Flask of the Titans"] ~= nil, "persisted in ZTRealmDirCharDB.linkedRecipes")
+    assertTrue(ZTYellowPagesCharDB.catalogRev > prevRev, "catalogRev bumped")
+    assertTrue(ZTYellowPagesCharDB.linkedRecipes["Flask of the Titans"] ~= nil, "persisted in ZTYellowPagesCharDB.linkedRecipes")
 
     -- Flush and verify delta packets <= 200B
     NS.FlushSendQueue()
@@ -1137,34 +1137,34 @@ runTest("5. Manual & Shift-click recipe linking (NS.LinkRecipe, UnlinkRecipe, /p
     assertEqual(frame.linkerRecipeBox:GetText(), "KeepMe", "unfocused Shift-click does not overwrite linker box")
     assertTrue(#mockState.insertedLinks >= 1, "unfocused Shift-click passes through to chat")
 
-    -- UnlinkRecipe removes from ZTRealmDirCharDB.linkedRecipes & crafters[me]
+    -- UnlinkRecipe removes from ZTYellowPagesCharDB.linkedRecipes & crafters[me]
     local unOk = NS.UnlinkRecipe("flask of the titans")
     assertEqual(unOk, true, "case-insensitive UnlinkRecipe succeeded")
-    assertEqual(ZTRealmDirCharDB.linkedRecipes["Flask of the Titans"], nil, "removed from linkedRecipes")
+    assertEqual(ZTYellowPagesCharDB.linkedRecipes["Flask of the Titans"], nil, "removed from linkedRecipes")
     assertEqual(shard.crafters["zertier-forevernormal"].recipes["Flask of the Titans"], nil, "removed from local crafter")
 end)
 
 runTest("6. Dynamic login refresh, HB hash-mismatch -> targeted WHISPER NEED -> REC/MAT sync, BYE & GUILD_ROSTER_UPDATE", function()
     resetAddonState()
 
-    -- Pre-populate ZTRealmDirCharDB (simulating returning character on login)
-    ZTRealmDirCharDB.linkedRecipes["Lionheart Helm"] = {
+    -- Pre-populate ZTYellowPagesCharDB (simulating returning character on login)
+    ZTYellowPagesCharDB.linkedRecipes["Lionheart Helm"] = {
         name = "Lionheart Helm",
         profession = "Blacksmithing",
         reagents = { { name = "Arcanite Bar", count = 12 } },
         addedAt = mockState.now - 100,
     }
-    ZTRealmDirCharDB.catalogRev = 2
+    ZTYellowPagesCharDB.catalogRev = 2
 
-    -- Fire PLAYER_ENTERING_WORLD: should hydrate ZTRealmDirCharDB immediately & send HB:<hash> + REQ:<spotVer>
+    -- Fire PLAYER_ENTERING_WORLD: should hydrate ZTYellowPagesCharDB immediately & send HB:<hash> + REQ:<spotVer>
     NS.SyncFrame:FireEvent("PLAYER_ENTERING_WORLD")
     local shard = NS.GetActiveShard()
-    assertTrue(shard.crafters["zertier-forevernormal"].recipes["Lionheart Helm"] == true, "hydrated ZTRealmDirCharDB on login")
-    assertTrue(ZTRealmDirCharDB.catalogHash ~= "", "computed catalogHash on login")
+    assertTrue(shard.crafters["zertier-forevernormal"].recipes["Lionheart Helm"] == true, "hydrated ZTYellowPagesCharDB on login")
+    assertTrue(ZTYellowPagesCharDB.catalogHash ~= "", "computed catalogHash on login")
 
     NS.FlushSendQueue()
     local sawHB, sawReq = false, false
-    local expectedHB = "HB:1454:0.5000:0.5000:" .. ZTRealmDirCharDB.catalogHash .. ":2:" .. tostring(NS.VERSION)
+    local expectedHB = "HB:1454:0.5000:0.5000:" .. ZTYellowPagesCharDB.catalogHash .. ":2:" .. tostring(NS.VERSION)
     for i = 1, #mockState.sentMessages do
         local p = mockState.sentMessages[i].payload
         if p == expectedHB then sawHB = true end
@@ -1175,7 +1175,7 @@ runTest("6. Dynamic login refresh, HB hash-mismatch -> targeted WHISPER NEED -> 
 
     -- Incoming HB from peer Kael with a new hash -> triggers targeted WHISPER NEED:kael-forevernormal
     resetMockEvents()
-    NS.HandleAddonMessage("ZTRDIR", "HB:1454:0.5200:0.5100:abcdef12:1", "GUILD", "Kael-ForeverNormal")
+    NS.HandleAddonMessage("ZTYELP", "HB:1454:0.5200:0.5100:abcdef12:1", "GUILD", "Kael-ForeverNormal")
     NS.FlushSendQueue()
     assertEqual(#mockState.sentMessages, 1, "exactly 1 targeted NEED whisper sent")
     assertEqual(mockState.sentMessages[1].chatType, "WHISPER", "NEED uses WHISPER")
@@ -1184,13 +1184,13 @@ runTest("6. Dynamic login refresh, HB hash-mismatch -> targeted WHISPER NEED -> 
 
     -- Duplicate HB with same hash does NOT re-send NEED
     resetMockEvents()
-    NS.HandleAddonMessage("ZTRDIR", "HB:1454:0.5200:0.5100:abcdef12:1", "GUILD", "Kael-ForeverNormal")
+    NS.HandleAddonMessage("ZTYELP", "HB:1454:0.5200:0.5100:abcdef12:1", "GUILD", "Kael-ForeverNormal")
     NS.FlushSendQueue()
     assertEqual(#mockState.sentMessages, 0, "no duplicate NEED spam for same hash")
 
     -- Peer receives NEED:<me> -> whispers back compact REC: and MAT: chunks
     resetMockEvents()
-    NS.HandleAddonMessage("ZTRDIR", "NEED:zertier-forevernormal", "WHISPER", "Kael-ForeverNormal")
+    NS.HandleAddonMessage("ZTYELP", "NEED:zertier-forevernormal", "WHISPER", "Kael-ForeverNormal")
     NS.FlushSendQueue()
     local whisperedRec, whisperedMat = false, false
     for i = 1, #mockState.sentMessages do
@@ -1205,14 +1205,14 @@ runTest("6. Dynamic login refresh, HB hash-mismatch -> targeted WHISPER NEED -> 
     assertTrue(whisperedMat, "whispered MAT chunk")
 
     -- Peer sends REC + MAT to us
-    NS.HandleAddonMessage("ZTRDIR", "REC:Alchemy^Flask of Supreme Power", "WHISPER", "Kael-ForeverNormal")
-    NS.HandleAddonMessage("ZTRDIR", "MAT:Flask of Supreme Power^Dreamfoil*30~Black Lotus*1", "WHISPER", "Kael-ForeverNormal")
+    NS.HandleAddonMessage("ZTYELP", "REC:Alchemy^Flask of Supreme Power", "WHISPER", "Kael-ForeverNormal")
+    NS.HandleAddonMessage("ZTYELP", "MAT:Flask of Supreme Power^Dreamfoil*30~Black Lotus*1", "WHISPER", "Kael-ForeverNormal")
     assertTrue(shard.crafters["kael-forevernormal"].recipes["Flask of Supreme Power"] == true, "peer recipe synced")
     assertEqual(#shard.recipes["Flask of Supreme Power"].reagents, 2, "peer reagents synced")
     assertEqual(NS.GetCrafterStatus(shard.crafters["kael-forevernormal"]), "online", "Kael currently online")
 
     -- Peer logs out (BYE:) -> immediately marked offline!
-    NS.HandleAddonMessage("ZTRDIR", "BYE:", "GUILD", "Kael-ForeverNormal")
+    NS.HandleAddonMessage("ZTYELP", "BYE:", "GUILD", "Kael-ForeverNormal")
     assertEqual(shard.crafters["kael-forevernormal"].online, false, "BYE marks offline immediately")
     assertEqual(NS.GetCrafterStatus(shard.crafters["kael-forevernormal"]), "offline", "status is offline after BYE")
 
@@ -1299,22 +1299,22 @@ runTest("7. Structured Spotlights (Main #1-#3, Per-Prof, New Recipes), chunked S
     assertEqual(#wirePackets, pktCount, "all spotlight packets emitted to GUILD")
 
     -- Fresh non-admin peer on normal:horde
-    ZTRealmDirDB = nil
+    ZTYellowPagesDB = nil
     NS.ResetSyncRuntime()
     mockState.playerName = "RegularPeer"
     NS.EnsureDB()
 
     -- 1. Spoofed non-admin sender MUST be rejected
-    local spoofOk = NS.HandleAddonMessage("ZTRDIR", "SPOT:99|M1~Hacker-ForeverNormal~Alchemy~Flask~Fake~0", "GUILD", "Hacker-ForeverNormal")
+    local spoofOk = NS.HandleAddonMessage("ZTYELP", "SPOT:99|M1~Hacker-ForeverNormal~Alchemy~Flask~Fake~0", "GUILD", "Hacker-ForeverNormal")
     assertEqual(spoofOk, false, "non-admin SPOT rejected")
 
     -- 2. Cross-shard admin (pvp:horde admin trying to alter normal:horde) MUST be rejected
-    local crossOk = NS.HandleAddonMessage("ZTRDIR", "SPOT:99|M1~Hacker-ForeverNormal~Alchemy~Flask~CrossShard~0", "GUILD", "AdminPvPH-ForeverPvP")
+    local crossOk = NS.HandleAddonMessage("ZTYELP", "SPOT:99|M1~Hacker-ForeverNormal~Alchemy~Flask~CrossShard~0", "GUILD", "AdminPvPH-ForeverPvP")
     assertEqual(crossOk, false, "cross-shard admin SPOT rejected")
 
     -- 3. Legitimate normal:horde admin chunked packets reassemble cleanly
     for i = 1, #wirePackets do
-        local rOk = NS.HandleAddonMessage("ZTRDIR", wirePackets[i], "GUILD", "Zertier-ForeverNormal")
+        local rOk = NS.HandleAddonMessage("ZTYELP", wirePackets[i], "GUILD", "Zertier-ForeverNormal")
         assertEqual(rOk, true, "accepted SPOTC chunk #" .. i)
     end
     local peerShard = NS.GetActiveShard()
@@ -1330,7 +1330,7 @@ runTest("7. Structured Spotlights (Main #1-#3, Per-Prof, New Recipes), chunked S
     assertEqual(newRecs[1].curated, true, "curated flag true")
 
     -- 4. Replay of stale version 1 rejected
-    local replayOk = NS.HandleAddonMessage("ZTRDIR", "SPOT:1|M1~Other-ForeverNormal~Alchemy~X~Y~0", "GUILD", "Zertier-ForeverNormal")
+    local replayOk = NS.HandleAddonMessage("ZTYELP", "SPOT:1|M1~Other-ForeverNormal~Alchemy~X~Y~0", "GUILD", "Zertier-ForeverNormal")
     assertEqual(replayOk, false, "stale version replay rejected")
 
     -- 5. Expiry pruning removes expired Alchemy spotlight after 120s while keeping permanent Blacksmithing
@@ -1434,7 +1434,7 @@ runTest("8. Wireframe 3-Column UI: Unified Search (Recipe/Material/Player), 7-Pr
     adminFrame:Show()
     assertEqual(adminFrame._width, 900, "frame width 900")
     assertEqual(adminFrame._height, 540, "frame height 540")
-    assertTrue(adminFrame.TitleText:GetText():find("ZT-realm-dir", 1, true) ~= nil, "title shows ZT-realm-dir")
+    assertTrue(adminFrame.TitleText:GetText():find("Yellow Pages", 1, true) ~= nil, "title shows Yellow Pages")
     assertTrue(adminFrame.shardBadgeText:GetText():find("Normal - Horde", 1, true) ~= nil, "shard badge shows active shard label")
     assertTrue(adminFrame.adminToggleBtn ~= nil, "Admin button exists for shard admin")
     assertTrue(adminFrame.adminPanel ~= nil, "Admin panel exists for shard admin")
@@ -1642,7 +1642,7 @@ runTest("9. Persistent, user-locked Trade chat parser, Offline (Trade) UI, zero 
     targetRowWidget:Click("RightButton")
     assertEqual(#mockState.openedChats, 0, "right-clicking Offline (Trade) crafter does NOT open whisper")
 
-    -- Clean upgrade: if Trader later installs ZT-realm-dir and sends HB:/REC:, upgrade to source="addon", localOnly=nil, tradeExpired=nil!
+    -- Clean upgrade: if Trader later installs ZT-yellowpages and sends HB:/REC:, upgrade to source="addon", localOnly=nil, tradeExpired=nil!
     NS.HandleAddonMessage(NS.PREFIX, "HB:1454:0.5100:0.4900:deadbeef:1:0.8.0", "CHANNEL", "Trader-ForeverNormal")
     local upgraded = shard.crafters["trader-forevernormal"]
     assertEqual(upgraded.source, "addon", "upgraded from trade to addon on HB:")
@@ -1784,13 +1784,14 @@ end)
 runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unicode, UISpecialFrames, /pd & Minimap Button", function()
     resetAddonState()
 
-    -- 1. Verify /ztrealmdir, /ztrd, /rd plus backward-compatible /profdir, /pd slash aliases
-    assertEqual(_G.SLASH_ZTREALMDIR1, "/ztrealmdir", "primary slash /ztrealmdir")
-    assertEqual(_G.SLASH_ZTREALMDIR2, "/ztrd", "short slash alias /ztrd")
-    assertEqual(_G.SLASH_ZTREALMDIR3, "/rd", "short slash alias /rd")
-    assertEqual(_G.SLASH_ZTREALMDIR4, "/profdir", "backward-compatible slash /profdir")
-    assertEqual(_G.SLASH_ZTREALMDIR5, "/pd", "backward-compatible slash /pd")
-    assertTrue(type(_G.SlashCmdList["ZTREALMDIR"]) == "function", "SlashCmdList.ZTREALMDIR registered")
+    -- 1. Verify /ztyellowpages, /yellowpages, /ztyp, /yp plus backward-compatible /ztrd, /pd slash aliases
+    assertEqual(_G.SLASH_ZTYELLOWPAGES1, "/ztyellowpages", "primary slash /ztyellowpages")
+    assertEqual(_G.SLASH_ZTYELLOWPAGES2, "/yellowpages", "slash alias /yellowpages")
+    assertEqual(_G.SLASH_ZTYELLOWPAGES3, "/ztyp", "short slash alias /ztyp")
+    assertEqual(_G.SLASH_ZTYELLOWPAGES4, "/yp", "short slash alias /yp")
+    assertEqual(_G.SLASH_ZTYELLOWPAGES5, "/ztrd", "backward-compatible slash /ztrd")
+    assertEqual(_G.SLASH_ZTYELLOWPAGES6, "/pd", "backward-compatible slash /pd")
+    assertTrue(type(_G.SlashCmdList["ZTYELLOWPAGES"]) == "function", "SlashCmdList.ZTYELLOWPAGES registered")
 
     -- 2. Verify modern styling helpers & headless fallback without SetBackdrop
     assertTrue(type(NS.ApplyBackdrop) == "function", "NS.ApplyBackdrop exposed")
@@ -1850,11 +1851,11 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
     NS.BuildUI(true)
     local specialCount = 0
     for i = 1, #_G.UISpecialFrames do
-        if _G.UISpecialFrames[i] == "ZTRealmDirFrame" then
+        if _G.UISpecialFrames[i] == "ZTYellowPagesFrame" then
             specialCount = specialCount + 1
         end
     end
-    assertEqual(specialCount, 1, "ZTRealmDirFrame registered exactly once in UISpecialFrames")
+    assertEqual(specialCount, 1, "ZTYellowPagesFrame registered exactly once in UISpecialFrames")
 
     -- 5. Verify real cropped WoW profession icons on sidebar buttons
     assertEqual(NS.MainFrame.professionsHeaderBtn._iconTexture, "Interface\\Icons\\INV_Misc_Book_09", "All Professions book icon")
@@ -1892,17 +1893,17 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
 
     -- 7. Verify Draggable Minimap Button creation, clicks, tooltip & angle persistence
     local mmBtn = NS.BuildMinimapButton(true)
-    assertTrue(mmBtn ~= nil, "ZTRealmDirMinimapButton created when Minimap exists")
-    assertEqual(mmBtn._name, "ZTRealmDirMinimapButton", "Minimap button name")
-    assertEqual(mmBtn.icon._texture[1], "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon", "Minimap button uses custom minimal ZT-realm-dir icon")
+    assertTrue(mmBtn ~= nil, "ZTYellowPagesMinimapButton created when Minimap exists")
+    assertEqual(mmBtn._name, "ZTYellowPagesMinimapButton", "Minimap button name")
+    assertEqual(mmBtn.icon._texture[1], "Interface\\AddOns\\ZT-yellowpages\\Media\\Icon", "Minimap button uses custom minimal ZT-yellowpages icon")
     assertEqual(mmBtn.border._texture[1], "Interface\\Minimap\\MiniMap-TrackingBorder", "Minimap button uses MiniMap-TrackingBorder")
 
     -- Left-click toggles UI
     NS.MainFrame:Hide()
     mmBtn:Click("LeftButton")
-    assertEqual(NS.MainFrame:IsShown(), true, "Minimap Left-Click opens ZTRealmDirFrame")
+    assertEqual(NS.MainFrame:IsShown(), true, "Minimap Left-Click opens ZTYellowPagesFrame")
     mmBtn:Click("LeftButton")
-    assertEqual(NS.MainFrame:IsShown(), false, "Minimap Left-Click hides ZTRealmDirFrame")
+    assertEqual(NS.MainFrame:IsShown(), false, "Minimap Left-Click hides ZTYellowPagesFrame")
 
     -- Right-click triggers manual sync
     resetMockEvents()
@@ -1911,7 +1912,7 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
     assertTrue(NS.GetSendQueueLength() > 0, "Minimap Right-Click triggers manual sync")
 
     -- Angle positioning & safe guard when Minimap is nil
-    ZTRealmDirDB.settings.minimapAngle = 135
+    ZTYellowPagesDB.settings.minimapAngle = 135
     NS.BuildMinimapButton(true)
     assertEqual(NS.MinimapButton._angle, 135, "Minimap button loads persisted minimapAngle")
 
@@ -1977,7 +1978,7 @@ runTest("12. Full WoW: Forever 2,376 Recipe Catalog, Material Search, Auto-Backf
 
     -- Verify REC: ingest and passive Trade chat parsing also backfill from catalog when missing
     local shard = NS.GetActiveShard()
-    NS.HandleAddonMessage("ZTRDIR", "REC:Flask of the Titans", "GUILD", "Alchpeer-ForeverNormal")
+    NS.HandleAddonMessage("ZTYELP", "REC:Flask of the Titans", "GUILD", "Alchpeer-ForeverNormal")
     assertEqual(shard.recipes["Flask of the Titans"].profession, "Alchemy", "REC: backfilled profession Alchemy")
     assertTrue(#shard.recipes["Flask of the Titans"].reagents > 0, "REC: backfilled catalog reagents")
     assertTrue(shard.recipes["Flask of the Titans"].spellID ~= nil, "REC: backfilled spellID")
@@ -2414,7 +2415,7 @@ runTest("14. v0.4.2 Fixes: Non-Overlapping Rows, Sleek Yellow Auto-Hiding Scroll
     f.crafterScrollbar:SetValue(3)
     assertEqual(NS.GetCrafterScrollState().offset, 3, "crafterScrollbar OnValueChanged updated offset to 3")
 
-    -- 3. Verify ExpandSkillHeader + CollapseSkillHeader, C_SpellBook, C_Spell.GetSpellInfo & ZTRealmDirCharDB cache in GetPlayerCraftingProfessions()
+    -- 3. Verify ExpandSkillHeader + CollapseSkillHeader, C_SpellBook, C_Spell.GetSpellInfo & ZTYellowPagesCharDB cache in GetPlayerCraftingProfessions()
     resetAddonState()
     mockState.skillLines = {
         {
@@ -2443,7 +2444,7 @@ runTest("14. v0.4.2 Fixes: Non-Overlapping Rows, Sleek Yellow Auto-Hiding Scroll
         [3908] = true,
         [4036] = false, -- unlearned must NOT appear
     }
-    ZTRealmDirCharDB.professions["Cooking"] = {
+    ZTYellowPagesCharDB.professions["Cooking"] = {
         recipes = { ["Smoked Desert Dumplings"] = { name = "Smoked Desert Dumplings", profession = "Cooking" } },
         scannedAt = mockState.now,
     }
@@ -2644,7 +2645,7 @@ runTest("15. v0.5.0: Level Range Filter (1-60), Real Links & Tooltips, Auctionat
         API = {
             v1 = {
                 GetAuctionPriceByItemID = function(caller, itemID)
-                    assertEqual(caller, "ZT-realm-dir", "caller ID is ZT-realm-dir")
+                    assertEqual(caller, "ZT-yellowpages", "caller ID is ZT-yellowpages")
                     return mockPrices[itemID]
                 end,
                 GetAuctionPriceByItemLink = function(caller, link)
@@ -2730,19 +2731,19 @@ runTest("15. v0.5.0: Level Range Filter (1-60), Real Links & Tooltips, Auctionat
     resetMockEvents()
     f.auctionatorShopBtn:Click()
     assertEqual(#aucCalls.create, 1, "CreateShoppingList called once")
-    assertEqual(aucCalls.create[1].caller, "ZT-realm-dir", "CreateShoppingList caller is ZT-realm-dir")
-    assertEqual(aucCalls.create[1].listName, "ZT-realm-dir: Lionheart Helm", "listName uses default prefix")
+    assertEqual(aucCalls.create[1].caller, "ZT-yellowpages", "CreateShoppingList caller is ZT-yellowpages")
+    assertEqual(aucCalls.create[1].listName, "ZT-yellowpages: Lionheart Helm", "listName uses default prefix")
     assertEqual(#aucCalls.create[1].terms, 5, "5 exact reagent search terms passed")
     assertEqual(#aucCalls.convert, 5, "ConvertToSearchString called for each reagent")
     assertEqual(aucCalls.convert[1].opts.isExact, true, "ConvertToSearchString uses isExact=true")
     assertTrue(f.auctionatorStatusText:GetText():find("5 mats", 1, true) ~= nil, "inline status feedback updated")
-    assertTrue(#mockState.chatMessages >= 1 and mockState.chatMessages[1]:find("Created Auctionator shopping list 'ZT-realm-dir: Lionheart Helm' (5 mats)", 1, true) ~= nil, "chat confirmation printed")
+    assertTrue(#mockState.chatMessages >= 1 and mockState.chatMessages[1]:find("Created Auctionator shopping list 'ZT-yellowpages: Lionheart Helm' (5 mats)", 1, true) ~= nil, "chat confirmation printed")
 
     -- Verify fallback to AlterShoppingList if CreateShoppingList errors (e.g. list already exists)
     _G.Auctionator.API.v1.CreateShoppingList = function() error("already exists") end
     local okAlt, altName, altCnt = NS.CreateAuctionatorShoppingList(lhRecipe)
     assertEqual(okAlt, true, "falls back to AlterShoppingList cleanly")
-    assertEqual(altName, "ZT-realm-dir: Lionheart Helm", "AlterShoppingList list name matches")
+    assertEqual(altName, "ZT-yellowpages: Lionheart Helm", "AlterShoppingList list name matches")
     assertEqual(altCnt, 5, "AlterShoppingList mat count matches")
     assertEqual(#aucCalls.alter, 1, "AlterShoppingList invoked once")
 
@@ -2823,20 +2824,20 @@ runTest("15. v0.5.0: Level Range Filter (1-60), Real Links & Tooltips, Auctionat
     -- Custom shopping list prefix
     f.optListPrefixBox:SetText("Craft: ")
     f.optSavePrefixBtn:Click()
-    assertEqual(ZTRealmDirDB.settings.shoppingListPrefix, "Craft: ", "custom shopping list prefix saved")
+    assertEqual(ZTYellowPagesDB.settings.shoppingListPrefix, "Craft: ", "custom shopping list prefix saved")
     local okPref, prefName = NS.CreateAuctionatorShoppingList(lhRecipe)
     assertEqual(okPref, true, "shopping list uses saved prefix")
     assertEqual(prefName, "Craft: Lionheart Helm", "list name starts with 'Craft: '")
 
     -- Toggle Show Active Pricing OFF
     f.optShowPrices:Click()
-    assertEqual(ZTRealmDirDB.settings.showAuctionatorPrices, false, "showAuctionatorPrices toggled OFF")
+    assertEqual(ZTYellowPagesDB.settings.showAuctionatorPrices, false, "showAuctionatorPrices toggled OFF")
     assertTrue(f.optShowPrices:GetText():find("OFF", 1, true) ~= nil, "optShowPrices label OFF")
     assertTrue(f.selectedPricingText:GetText():find("hidden in Settings", 1, true) ~= nil, "pricing line reflects hidden setting")
 
     -- Toggle Auctionator Connector OFF
     f.optEnableAuctionator:Click()
-    assertEqual(ZTRealmDirDB.settings.enableAuctionator, false, "enableAuctionator toggled OFF")
+    assertEqual(ZTYellowPagesDB.settings.enableAuctionator, false, "enableAuctionator toggled OFF")
     assertEqual(NS.IsAuctionatorEnabled(), false, "NS.IsAuctionatorEnabled() false when disabled")
     assertEqual(f.auctionatorShopBtn:IsEnabled(), false, "shopping list button disabled when connector OFF")
     local okDis, errDis = NS.CreateAuctionatorShoppingList(lhRecipe)
@@ -2845,25 +2846,25 @@ runTest("15. v0.5.0: Level Range Filter (1-60), Real Links & Tooltips, Auctionat
 
     -- Toggle Item/Spell Tooltips OFF -> ShowRecipeTooltip suppressed
     f.optEnableTooltips:Click()
-    assertEqual(ZTRealmDirDB.settings.enableTooltips, false, "enableTooltips toggled OFF")
+    assertEqual(ZTYellowPagesDB.settings.enableTooltips, false, "enableTooltips toggled OFF")
     _G.GameTooltip.shown = false
     assertEqual(NS.ShowRecipeTooltip(f.recipeRows[1], lhRecipe), false, "ShowRecipeTooltip returns false when disabled")
     assertEqual(_G.GameTooltip.shown, false, "GameTooltip not shown when disabled")
 
-    -- Toggle Minimap Button OFF/ON -> immediately hides/shows ZTRealmDirMinimapButton!
+    -- Toggle Minimap Button OFF/ON -> immediately hides/shows ZTYellowPagesMinimapButton!
     assertEqual(NS.MinimapButton:IsShown(), true, "Minimap button initially visible")
     f.optShowMinimap:Click()
-    assertEqual(ZTRealmDirDB.settings.showMinimap, false, "showMinimap toggled OFF")
-    assertEqual(NS.MinimapButton:IsShown(), false, "ZTRealmDirMinimapButton immediately hidden")
+    assertEqual(ZTYellowPagesDB.settings.showMinimap, false, "showMinimap toggled OFF")
+    assertEqual(NS.MinimapButton:IsShown(), false, "ZTYellowPagesMinimapButton immediately hidden")
     f.optShowMinimap:Click()
-    assertEqual(ZTRealmDirDB.settings.showMinimap, true, "showMinimap toggled ON")
-    assertEqual(NS.MinimapButton:IsShown(), true, "ZTRealmDirMinimapButton immediately shown")
+    assertEqual(ZTYellowPagesDB.settings.showMinimap, true, "showMinimap toggled ON")
+    assertEqual(NS.MinimapButton:IsShown(), true, "ZTYellowPagesMinimapButton immediately shown")
 
     -- Toggle Auto-Join & Passive Trade Parser
     f.optAutoJoin:Click()
-    assertEqual(ZTRealmDirDB.settings.autoJoinChannel, false, "autoJoinChannel toggled OFF")
+    assertEqual(ZTYellowPagesDB.settings.autoJoinChannel, false, "autoJoinChannel toggled OFF")
     f.optParseTrade:Click()
-    assertEqual(ZTRealmDirDB.settings.parseTradeChat, false, "parseTradeChat toggled OFF")
+    assertEqual(ZTYellowPagesDB.settings.parseTradeChat, false, "parseTradeChat toggled OFF")
 
     -- Close Settings returns cleanly to directory
     f.settingsCloseBtn:Click()
@@ -2929,11 +2930,11 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     assertEqual(NS.ClassifyTipKind("Biznicks 247x128 Accurascope"), "spike", "Scope classified as spike")
     assertEqual(NS.ClassifyTipKind("Lionheart Helm"), "craft", "Lionheart Helm classified as craft")
 
-    -- 2. Slot 7 Enchant tip (15g) with Whisper (via ZT-realm-dir) + legacy (via ProfDir) attribution & Cancelled trade guard
+    -- 2. Slot 7 Enchant tip (15g) with Whisper (via ZT-yellowpages) + legacy (via ProfDir) attribution & Cancelled trade guard
     assertEqual(NS.BuildWhisperText("Smithy-ForeverNormal", "Enchant Weapon - Crusader"),
-        "/w Smithy-ForeverNormal Hey, saw you can craft Enchant Weapon - Crusader (via ZT-realm-dir)",
-        "BuildWhisperText uses (via ZT-realm-dir)")
-    NS.TipEventFrame:FireEvent("CHAT_MSG_WHISPER", "Hey, saw you can craft Enchant Weapon - Crusader (via ZT-realm-dir)", "BuyerOne-ForeverNormal")
+        "/w Smithy-ForeverNormal Hey, saw you can craft Enchant Weapon - Crusader (via ZT-yellowpages)",
+        "BuildWhisperText uses (via ZT-yellowpages)")
+    NS.TipEventFrame:FireEvent("CHAT_MSG_WHISPER", "Hey, saw you can craft Enchant Weapon - Crusader (via ZT-yellowpages)", "BuyerOne-ForeverNormal")
     -- Also verify legacy (via ProfDir) whisper is recognized cleanly!
     assertEqual(NS.OnIncomingWhisper("Hey, saw you can craft Lionheart Helm (via ProfDir)", "LegacyBuyer-ForeverNormal"), true,
         "Tips.lua recognizes legacy (via ProfDir) whisper")
@@ -2952,8 +2953,8 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     NS.TipEventFrame:FireEvent("TRADE_TARGET_ITEM_CHANGED", 7)
     NS.TipEventFrame:FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Enchant Weapon - Crusader")
     NS.TipEventFrame:FireEvent("TRADE_CLOSED") -- Cancelled! No UI_INFO_MESSAGE ERR_TRADE_COMPLETE
-    assertEqual(#ZTRealmDirCharDB.tips, 0, "cancelled trade logs 0 tips")
-    assertEqual(ZTRealmDirCharDB.createdByRecipe["Enchant Weapon - Crusader"], nil, "cancelled trade logs 0 creations")
+    assertEqual(#ZTYellowPagesCharDB.tips, 0, "cancelled trade logs 0 tips")
+    assertEqual(ZTYellowPagesCharDB.createdByRecipe["Enchant Weapon - Crusader"], nil, "cancelled trade logs 0 creations")
 
     -- Confirmed Slot 7 Enchant trade (+15g) -> committed on ERR_TRADE_COMPLETE!
     NS.TipEventFrame:FireEvent("TRADE_SHOW")
@@ -2964,14 +2965,14 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
     NS.TipEventFrame:FireEvent("TRADE_CLOSED")
 
-    assertEqual(#ZTRealmDirCharDB.tips, 1, "Slot 7 enchant committed 1 tip")
-    assertEqual(ZTRealmDirCharDB.tips[1].kind, "enchant", "tip 1 kind is enchant")
-    assertEqual(ZTRealmDirCharDB.tips[1].recipe, "Enchant Weapon - Crusader", "tip 1 recipe is Crusader")
-    assertEqual(ZTRealmDirCharDB.tips[1].tipCopper, 150000, "tip 1 amount is 15g")
-    assertEqual(ZTRealmDirCharDB.tips[1].viaProfDir, true, "tip 1 tagged viaProfDir from whisper")
-    assertEqual(ZTRealmDirCharDB.createdByRecipe["Enchant Weapon - Crusader"].count, 1, "Crusader creation count=1")
-    assertEqual(ZTRealmDirCharDB.createdByRecipe["Enchant Weapon - Crusader"].tippedCount, 1, "Crusader tippedCount=1")
-    assertEqual(ZTRealmDirCharDB.createdByRecipe["Enchant Weapon - Crusader"].totalTipCopper, 150000, "Crusader totalTipCopper=15g")
+    assertEqual(#ZTYellowPagesCharDB.tips, 1, "Slot 7 enchant committed 1 tip")
+    assertEqual(ZTYellowPagesCharDB.tips[1].kind, "enchant", "tip 1 kind is enchant")
+    assertEqual(ZTYellowPagesCharDB.tips[1].recipe, "Enchant Weapon - Crusader", "tip 1 recipe is Crusader")
+    assertEqual(ZTYellowPagesCharDB.tips[1].tipCopper, 150000, "tip 1 amount is 15g")
+    assertEqual(ZTYellowPagesCharDB.tips[1].viaProfDir, true, "tip 1 tagged viaProfDir from whisper")
+    assertEqual(ZTYellowPagesCharDB.createdByRecipe["Enchant Weapon - Crusader"].count, 1, "Crusader creation count=1")
+    assertEqual(ZTYellowPagesCharDB.createdByRecipe["Enchant Weapon - Crusader"].tippedCount, 1, "Crusader tippedCount=1")
+    assertEqual(ZTYellowPagesCharDB.createdByRecipe["Enchant Weapon - Crusader"].totalTipCopper, 150000, "Crusader totalTipCopper=15g")
 
     -- 3. Slot 7 Shield Spike tip (Thorium Shield Spike + 5g) classified as "spike"
     mockState.now = mockState.now + 30
@@ -2992,11 +2993,11 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
     NS.TipEventFrame:FireEvent("TRADE_CLOSED")
 
-    assertEqual(#ZTRealmDirCharDB.tips, 2, "Slot 7 shield spike committed tip #2")
-    assertEqual(ZTRealmDirCharDB.tips[2].kind, "spike", "tip 2 kind is spike")
-    assertEqual(ZTRealmDirCharDB.tips[2].recipe, "Thorium Shield Spike", "tip 2 recipe is Thorium Shield Spike")
-    assertEqual(ZTRealmDirCharDB.tips[2].tipCopper, 50000, "tip 2 amount is 5g")
-    assertEqual(ZTRealmDirCharDB.tips[2].viaProfDir, false, "tip 2 not viaProfDir")
+    assertEqual(#ZTYellowPagesCharDB.tips, 2, "Slot 7 shield spike committed tip #2")
+    assertEqual(ZTYellowPagesCharDB.tips[2].kind, "spike", "tip 2 kind is spike")
+    assertEqual(ZTYellowPagesCharDB.tips[2].recipe, "Thorium Shield Spike", "tip 2 recipe is Thorium Shield Spike")
+    assertEqual(ZTYellowPagesCharDB.tips[2].tipCopper, 50000, "tip 2 amount is 5g")
+    assertEqual(ZTYellowPagesCharDB.tips[2].viaProfDir, false, "tip 2 not viaProfDir")
 
     -- 4. 2-Trade Upfront Tip + Delivery Session Linking (Lionheart Helm + 25g upfront in Trade 1 -> craft -> 0g delivery in Trade 2)
     mockState.now = mockState.now + 30
@@ -3016,12 +3017,12 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     NS.TipEventFrame:FireEvent("TRADE_MONEY_CHANGED")
     NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
     NS.TipEventFrame:FireEvent("TRADE_CLOSED")
-    assertEqual(#ZTRealmDirCharDB.tips, 2, "Trade 1 upfront mats+gold held in session until crafted delivery")
+    assertEqual(#ZTYellowPagesCharDB.tips, 2, "Trade 1 upfront mats+gold held in session until crafted delivery")
 
     -- Player crafts Lionheart Helm (persisted in createdByRecipe & craftedLog)
     mockState.now = mockState.now + 10
     NS.TipEventFrame:FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Lionheart Helm")
-    assertEqual(ZTRealmDirCharDB.createdByRecipe["Lionheart Helm"].count, 1, "Lionheart Helm creation recorded once")
+    assertEqual(ZTYellowPagesCharDB.createdByRecipe["Lionheart Helm"].count, 1, "Lionheart Helm creation recorded once")
 
     -- Trade 2: player delivers Lionheart Helm for 0g -> retroactively commits 25g tip!
     mockState.now = mockState.now + 10
@@ -3039,19 +3040,19 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
     NS.TipEventFrame:FireEvent("TRADE_CLOSED")
 
-    assertEqual(#ZTRealmDirCharDB.tips, 3, "2-trade upfront tip retroactively committed on Lionheart Helm delivery")
-    assertEqual(ZTRealmDirCharDB.tips[3].kind, "craft", "tip 3 kind is craft")
-    assertEqual(ZTRealmDirCharDB.tips[3].recipe, "Lionheart Helm", "tip 3 recipe is Lionheart Helm")
-    assertEqual(ZTRealmDirCharDB.tips[3].tipCopper, 250000, "tip 3 amount is 25g")
-    assertEqual(ZTRealmDirCharDB.createdByRecipe["Lionheart Helm"].count, 1, "Lionheart Helm count NOT double-counted (still 1)")
-    assertEqual(ZTRealmDirCharDB.createdByRecipe["Lionheart Helm"].tippedCount, 1, "Lionheart Helm tippedCount=1")
-    assertEqual(ZTRealmDirCharDB.createdByRecipe["Lionheart Helm"].totalTipCopper, 250000, "Lionheart Helm totalTipCopper=25g")
+    assertEqual(#ZTYellowPagesCharDB.tips, 3, "2-trade upfront tip retroactively committed on Lionheart Helm delivery")
+    assertEqual(ZTYellowPagesCharDB.tips[3].kind, "craft", "tip 3 kind is craft")
+    assertEqual(ZTYellowPagesCharDB.tips[3].recipe, "Lionheart Helm", "tip 3 recipe is Lionheart Helm")
+    assertEqual(ZTYellowPagesCharDB.tips[3].tipCopper, 250000, "tip 3 amount is 25g")
+    assertEqual(ZTYellowPagesCharDB.createdByRecipe["Lionheart Helm"].count, 1, "Lionheart Helm count NOT double-counted (still 1)")
+    assertEqual(ZTYellowPagesCharDB.createdByRecipe["Lionheart Helm"].tippedCount, 1, "Lionheart Helm tippedCount=1")
+    assertEqual(ZTYellowPagesCharDB.createdByRecipe["Lionheart Helm"].totalTipCopper, 250000, "Lionheart Helm totalTipCopper=25g")
 
     -- 5. Direct 1-trade crafted item + tip (Arcanite Reaper + 10g) & Free/Zero-tip craft persistence
     mockState.now = mockState.now + 20
     NS.TipEventFrame:FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Lionheart Helm") -- 2nd Lionheart Helm, zero-tip free craft!
-    assertEqual(ZTRealmDirCharDB.createdByRecipe["Lionheart Helm"].count, 2, "2nd Lionheart Helm free craft increments count to 2")
-    assertEqual(ZTRealmDirCharDB.createdByRecipe["Lionheart Helm"].tippedCount, 1, "free craft does not increment tippedCount")
+    assertEqual(ZTYellowPagesCharDB.createdByRecipe["Lionheart Helm"].count, 2, "2nd Lionheart Helm free craft increments count to 2")
+    assertEqual(ZTYellowPagesCharDB.createdByRecipe["Lionheart Helm"].tippedCount, 1, "free craft does not increment tippedCount")
 
     mockState.trade = {
         partner = "RogueBro",
@@ -3067,9 +3068,9 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     NS.TipEventFrame:FireEvent("TRADE_MONEY_CHANGED")
     NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
     NS.TipEventFrame:FireEvent("TRADE_CLOSED")
-    assertEqual(#ZTRealmDirCharDB.tips, 4, "1-trade crafted item tip committed (#4)")
-    assertEqual(ZTRealmDirCharDB.tips[4].recipe, "Arcanite Reaper", "tip 4 recipe is Arcanite Reaper")
-    assertEqual(ZTRealmDirCharDB.tips[4].tipCopper, 100000, "tip 4 amount is 10g")
+    assertEqual(#ZTYellowPagesCharDB.tips, 4, "1-trade crafted item tip committed (#4)")
+    assertEqual(ZTYellowPagesCharDB.tips[4].recipe, "Arcanite Reaper", "tip 4 recipe is Arcanite Reaper")
+    assertEqual(ZTYellowPagesCharDB.tips[4].tipCopper, 100000, "tip 4 amount is 10g")
 
     -- 6. Strict False-Positive Guard: plain friend trade of 50g with NO craft/enchant/spike/whisper signal MUST NOT log!
     mockState.now = mockState.now + 20
@@ -3084,7 +3085,7 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     NS.TipEventFrame:FireEvent("TRADE_MONEY_CHANGED")
     NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
     NS.TipEventFrame:FireEvent("TRADE_CLOSED")
-    assertEqual(#ZTRealmDirCharDB.tips, 4, "plain friend 50g trade strictly ignored (still 4 tips)")
+    assertEqual(#ZTYellowPagesCharDB.tips, 4, "plain friend 50g trade strictly ignored (still 4 tips)")
 
     -- 7. Mail / CoD Hook (TakeInboxMoney) + Auction House exclusion
     mockState.now = mockState.now + 20
@@ -3094,16 +3095,16 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     }
     _G.TakeInboxMoney(1)
     _G.TakeInboxMoney(2) -- Auction House sale MUST be ignored!
-    assertEqual(#ZTRealmDirCharDB.tips, 5, "CoD mail logged (#5), Auction House mail ignored")
-    assertEqual(ZTRealmDirCharDB.tips[5].source, "mail", "tip 5 source is mail")
-    assertEqual(ZTRealmDirCharDB.tips[5].recipe, "Hide of the Wild", "tip 5 recipe extracted from COD Payment subject")
-    assertEqual(ZTRealmDirCharDB.tips[5].tipCopper, 80000, "tip 5 amount is 8g")
+    assertEqual(#ZTYellowPagesCharDB.tips, 5, "CoD mail logged (#5), Auction House mail ignored")
+    assertEqual(ZTYellowPagesCharDB.tips[5].source, "mail", "tip 5 source is mail")
+    assertEqual(ZTYellowPagesCharDB.tips[5].recipe, "Hide of the Wild", "tip 5 recipe extracted from COD Payment subject")
+    assertEqual(ZTYellowPagesCharDB.tips[5].tipCopper, 80000, "tip 5 amount is 8g")
 
-    -- Verify creations summary & craftedLog persistence on ZTRealmDirCharDB
+    -- Verify creations summary & craftedLog persistence on ZTYellowPagesCharDB
     local craftSum = NS.GetLocalCraftedSummary()
     assertEqual(craftSum.totalCreated, 6, "6 total creations persisted (Crusader + Spike + 2x Lionheart + Reaper + Hide)")
     assertEqual(craftSum.totalTipped, 5, "5 tipped creations")
-    assertEqual(#ZTRealmDirCharDB.craftedLog, 6, "craftedLog has 6 entries")
+    assertEqual(#ZTYellowPagesCharDB.craftedLog, 6, "craftedLog has 6 entries")
     assertEqual(craftSum.recipes[1].name, "Lionheart Helm", "Lionheart Helm is #1 most created (2x)")
     assertEqual(craftSum.recipes[1].count, 2, "Lionheart Helm count=2")
     assertEqual(craftSum.recipes[1].tippedCount, 1, "Lionheart Helm tippedCount=1")
@@ -3116,7 +3117,7 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
             assertTrue(false, "TIP packet must NEVER be sent when no shard admin is online")
         end
     end
-    assertEqual(#ZTRealmDirCharDB.pendingTipReports, 5, "5 tips queued in offline FIFO pendingTipReports")
+    assertEqual(#ZTYellowPagesCharDB.pendingTipReports, 5, "5 tips queued in offline FIFO pendingTipReports")
 
     -- Non-admin UI check: NO admin tab, NO admin view, GetAdminTipSummary unauthorized, incoming TIP: dropped!
     local fUser = NS.BuildUI(true)
@@ -3139,10 +3140,10 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     assertTrue(fUser.tipsMineEarningsText:GetText():find("All-Time:", 1, true) ~= nil, "My Tips displays All-Time earnings")
 
     -- Delete local false-positive tip via row X button (deletes most recent tip #5 = Mail 8g)
-    local countBeforeDel = #ZTRealmDirCharDB.tips
+    local countBeforeDel = #ZTYellowPagesCharDB.tips
     fUser.tipsMineRows[1].deleteBtn:Click()
-    assertEqual(#ZTRealmDirCharDB.tips, countBeforeDel - 1, "clicking X delete button removed local tip")
-    assertEqual(#ZTRealmDirCharDB.pendingTipReports, 4, "deleted tip also pruned from pendingTipReports")
+    assertEqual(#ZTYellowPagesCharDB.tips, countBeforeDel - 1, "clicking X delete button removed local tip")
+    assertEqual(#ZTYellowPagesCharDB.pendingTipReports, 4, "deleted tip also pruned from pendingTipReports")
     fUser.tipsCloseBtn:Click()
     assertEqual(fUser.tipsPanel:IsShown(), false, "Tips panel closed cleanly")
 
@@ -3163,7 +3164,7 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
         end
     end
     assertEqual(#sentTipPackets, 4, "all 4 remaining pending tips automatically whispered to online shard admin")
-    assertEqual(#ZTRealmDirCharDB.pendingTipReports, 0, "pendingTipReports drained after flush")
+    assertEqual(#ZTYellowPagesCharDB.pendingTipReports, 0, "pendingTipReports drained after flush")
 
     -- 10. Switch to Shard Admin ("Zertier") and receive TIP: packets from Smithy + another crafter ("Enchanta") + duplicate retransmit
     mockState.playerName = "Zertier"
@@ -3769,11 +3770,11 @@ runTest("18. v0.8.0: Scalable Player A -> B -> C Transitive Relay, Base62 CREC, 
     NS.FlushSendQueue(1)
     assertEqual(mockState.sentMessages[1].payload, "DCLAIM:priority-forevernormal", "DCLAIM: jumps to head of queue to suppress storms immediately")
 
-    -- 8. Invisible Background ZTRealmDir Channel + PARTY/RAID Bonus Transport
+    -- 8. Invisible Background ZTYellowPages Channel + PARTY/RAID Bonus Transport
     resetAddonState()
-    assertEqual(NS.ShouldSuppressChannelMessage("ZTRealmDir"), true, "suppresses exact ZTRealmDir")
-    assertEqual(NS.ShouldSuppressChannelMessage("ztrealmdir"), true, "suppresses case-insensitive ztrealmdir")
-    assertEqual(NS.ShouldSuppressChannelMessage("4. ZTRealmDir"), true, "suppresses numbered ZTRealmDir channel string")
+    assertEqual(NS.ShouldSuppressChannelMessage("ZTYellowPages"), true, "suppresses exact ZTYellowPages")
+    assertEqual(NS.ShouldSuppressChannelMessage("ztyellowpages"), true, "suppresses case-insensitive ztyellowpages")
+    assertEqual(NS.ShouldSuppressChannelMessage("4. ZTYellowPages"), true, "suppresses numbered ZTYellowPages channel string")
     assertEqual(NS.ShouldSuppressChannelMessage("Trade - City"), false, "NEVER suppresses Trade - City")
     assertEqual(NS.ShouldSuppressChannelMessage("General"), false, "NEVER suppresses General")
 
@@ -3792,15 +3793,15 @@ runTest("18. v0.8.0: Scalable Player A -> B -> C Transitive Relay, Base62 CREC, 
 
     NS.SilenceDirectoryChannel()
     assertEqual(#removedChannels, 3, "ChatFrame_RemoveChannel called across all ChatFrame1..NUM_CHAT_WINDOWS")
-    assertEqual(removedChannels[1].ch, "ZTRealmDir", "removed ZTRealmDir from ChatFrame1")
+    assertEqual(removedChannels[1].ch, "ZTYellowPages", "removed ZTYellowPages from ChatFrame1")
     assertTrue(type(addedFilters["CHAT_MSG_CHANNEL_JOIN"]) == "function", "installed CHAT_MSG_CHANNEL_JOIN filter")
     assertTrue(type(addedFilters["CHAT_MSG_CHANNEL_LEAVE"]) == "function", "installed CHAT_MSG_CHANNEL_LEAVE filter")
     assertTrue(type(addedFilters["CHAT_MSG_CHANNEL_NOTICE"]) == "function", "installed CHAT_MSG_CHANNEL_NOTICE filter")
     assertTrue(type(addedFilters["CHAT_MSG_CHANNEL_NOTICE_USER"]) == "function", "installed CHAT_MSG_CHANNEL_NOTICE_USER filter")
-    -- Test filter directly: returns true for ZTRealmDir, false for Trade - City
+    -- Test filter directly: returns true for ZTYellowPages, false for Trade - City
     local joinFilter = addedFilters["CHAT_MSG_CHANNEL_JOIN"]
-    assertEqual(joinFilter(nil, "CHAT_MSG_CHANNEL_JOIN", "", "Player", "", "4. ZTRealmDir", "", "", 0, 4, "ZTRealmDir"), true,
-        "event filter suppresses ZTRealmDir join")
+    assertEqual(joinFilter(nil, "CHAT_MSG_CHANNEL_JOIN", "", "Player", "", "4. ZTYellowPages", "", "", 0, 4, "ZTYellowPages"), true,
+        "event filter suppresses ZTYellowPages join")
     assertEqual(joinFilter(nil, "CHAT_MSG_CHANNEL_JOIN", "", "Player", "", "2. Trade - City", "", "", 0, 2, "Trade - City"), false,
         "event filter allows Trade - City join")
 
@@ -3977,7 +3978,7 @@ runTest("19. v1.0.0: Professions & Services Hub (12 Categories, Presets, SVC/SVC
     assertEqual(svcItem.category, "Dungeons & Raids", "service category normalized via alias")
     assertEqual(svcItem.role, "Tank", "service role normalized")
     assertEqual(svcItem.id, "dungeons & raids:tank for hire", "stable normalized service id")
-    assertTrue(ZTRealmDirCharDB.myServices[svcItem.id] ~= nil, "persisted to ZTRealmDirCharDB.myServices")
+    assertTrue(ZTYellowPagesCharDB.myServices[svcItem.id] ~= nil, "persisted to ZTYellowPagesCharDB.myServices")
     assertTrue(NS.GetActiveShard().services["tankmaster-forevernormal"].items[svcItem.id] ~= nil, "hydrated to shard.services")
 
     NS.FlushSendQueue()
@@ -4001,14 +4002,14 @@ runTest("19. v1.0.0: Professions & Services Hub (12 Categories, Presets, SVC/SVC
     })
     assertTrue(longPkt ~= nil and #longPkt <= NS.MAX_PACKET_LEN, "clamped SVC: packet strictly <= 200 bytes")
 
-    -- Login hydration: wipe shard.services, fire PLAYER_ENTERING_WORLD -> ZTRealmDirCharDB.myServices auto-hydrates & broadcasts
+    -- Login hydration: wipe shard.services, fire PLAYER_ENTERING_WORLD -> ZTYellowPagesCharDB.myServices auto-hydrates & broadcasts
     NS.GetActiveShard().services = {}
     resetMockEvents()
     NS.ClearSendQueue()
     NS.SyncFrame:FireEvent("PLAYER_ENTERING_WORLD")
     assertTrue(NS.GetActiveShard().services["tankmaster-forevernormal"] ~= nil
         and NS.GetActiveShard().services["tankmaster-forevernormal"].items[svcItem.id] ~= nil,
-        "PLAYER_ENTERING_WORLD hydrated ZTRealmDirCharDB.myServices into shard.services")
+        "PLAYER_ENTERING_WORLD hydrated ZTYellowPagesCharDB.myServices into shard.services")
     NS.FlushSendQueue()
     local sawLoginSvc = false
     for i = 1, #mockState.sentMessages do
@@ -4155,8 +4156,8 @@ runTest("19. v1.0.0: Professions & Services Hub (12 Categories, Presets, SVC/SVC
     onlineRow:Click("RightButton")
     assertEqual(#mockState.openedChats, 1, "Right-click on online service row opened whisper")
     assertEqual(mockState.openedChats[1],
-        "/w protbro-forevernormal Hey, interested in your Tank for Hire service (via ZT-realm-dir)",
-        "service whisper uses (via ZT-realm-dir) attribution format")
+        "/w protbro-forevernormal Hey, interested in your Tank for Hire service (via ZT-yellowpages)",
+        "service whisper uses (via ZT-yellowpages) attribution format")
 
     resetMockEvents()
     offlineRow:Click("RightButton")
@@ -4168,10 +4169,10 @@ runTest("19. v1.0.0: Professions & Services Hub (12 Categories, Presets, SVC/SVC
     assertEqual(#f.lastServiceQueryResult.services, 1, "UI filtered to Tank only")
     NS.SetServiceRole("All")
 
-    -- 6. Tips.lua Service Whisper Attribution ((via ZT-realm-dir))
+    -- 6. Tips.lua Service Whisper Attribution ((via ZT-yellowpages))
     NS.ResetTipsRuntime()
     mockState.playerName = "Warlocksum"
-    NS.OnIncomingWhisper("Hey, interested in your Summon: DM North service (via ZT-realm-dir)", "Buyer-ForeverNormal")
+    NS.OnIncomingWhisper("Hey, interested in your Summon: DM North service (via ZT-yellowpages)", "Buyer-ForeverNormal")
     mockState.trade.partner = "Buyer"
     mockState.trade.myGold = 0
     mockState.trade.targetGold = 150000 -- 15g
@@ -4181,8 +4182,8 @@ runTest("19. v1.0.0: Professions & Services Hub (12 Categories, Presets, SVC/SVC
     NS.TipEventFrame:FireEvent("TRADE_ACCEPT_UPDATE", 1, 1)
     NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 0, "Trade complete.")
     local tipSum = NS.GetLocalTipSummary()
-    assertEqual(tipSum.totalCount, 1, "service tip recorded after (via ZT-realm-dir) whisper + gold trade")
-    assertEqual(tipSum.viaProfDirCount, 1, "service tip attributed to via ZT-realm-dir")
+    assertEqual(tipSum.totalCount, 1, "service tip recorded after (via ZT-yellowpages) whisper + gold trade")
+    assertEqual(tipSum.viaProfDirCount, 1, "service tip attributed to via ZT-yellowpages")
     assertEqual(tipSum.viaProfDirCopper, 150000, "15g service tip tracked")
     assertEqual(tipSum.recent[1].recipe, "Summon: DM North", "service title extracted cleanly from whisper")
 
@@ -4197,21 +4198,21 @@ runTest("19. v1.0.0: Professions & Services Hub (12 Categories, Presets, SVC/SVC
     f.serviceFeeBox:SetText("10g")
     f.serviceNoteBox:SetText("Ready at UBRS")
     f.servicePublishBtn:Click("LeftButton")
-    assertEqual(#NS.GetMyServices(), 1, "Add & Publish saved service to ZTRealmDirCharDB.myServices")
+    assertEqual(#NS.GetMyServices(), 1, "Add & Publish saved service to ZTYellowPagesCharDB.myServices")
     assertEqual(f.myServicesRows[1]:IsShown(), true, "active service shown in My Active Services list")
     f.myServicesRows[1].removeBtn:Click("LeftButton")
-    assertEqual(#NS.GetMyServices(), 0, "Remove button deleted service from ZTRealmDirCharDB.myServices")
+    assertEqual(#NS.GetMyServices(), 0, "Remove button deleted service from ZTYellowPagesCharDB.myServices")
     f.serviceLinkerCloseBtn:Click("LeftButton")
     assertEqual(f.serviceLinkerPanel:IsShown(), false, "Close hid + List My Service panel")
 
-    -- Slash commands: /ztrd service <cat> | <title> | <role> | <fee> and /ztrd services
+    -- Slash commands: /yp service <cat> | <title> | <role> | <fee> and /yp services
     local sCmdOk, sCmdItem = NS.HandleSlashCommand("service Portals | Portal: Orgrimmar | All | 2g")
-    assertEqual(sCmdOk, true, "/ztrd service published Portal: Orgrimmar")
-    assertEqual(sCmdItem.category, "Travel & Water", "/ztrd service normalized legacy alias Portals -> Travel & Water")
-    assertEqual(sCmdItem.fee, "2g", "/ztrd service parsed fee 2g")
+    assertEqual(sCmdOk, true, "/yp service published Portal: Orgrimmar")
+    assertEqual(sCmdItem.category, "Travel & Water", "/yp service normalized legacy alias Portals -> Travel & Water")
+    assertEqual(sCmdItem.fee, "2g", "/yp service parsed fee 2g")
     NS.SetActiveMode("professions")
-    assertEqual(NS.HandleSlashCommand("services"), true, "/ztrd services succeeded")
-    assertEqual(NS.GetActiveMode(), "services", "/ztrd services switched UI directly to Services mode")
+    assertEqual(NS.HandleSlashCommand("services"), true, "/yp services succeeded")
+    assertEqual(NS.GetActiveMode(), "services", "/yp services switched UI directly to Services mode")
 
     -- 8. NIST SP 800-208 Post-Quantum Per-Category Spotlight for Services (P~Summons~... -> Travel & Water, P~Keys~... -> Keys & Lockpicking)
     local SVC_TEST_PUBKEY = "0000000600000003347b48fb31b5122b44793db45baa8dee9a0ba645e82aba3707954098a378e8118a29712f4b2c828a99f48d9b05cdb07c"
@@ -4249,7 +4250,7 @@ end)
 -- ============================================================================
 -- Test 20: v1.0.1 WoW: Forever ProfessionsFrame / C_TradeSkillUI Hardening
 -- ============================================================================
-runTest("20. v1.0.1: Classic/Forever Prefixed Profession Names, TRADE_SKILL_LIST_UPDATE, C_TradeSkillUI & /ztrd debug", function()
+runTest("20. v1.0.1: Classic/Forever Prefixed Profession Names, TRADE_SKILL_LIST_UPDATE, C_TradeSkillUI & /yp debug", function()
     resetAddonState()
     mockState.playerName = "Zerotier"
     mockState.realmName = "ForeverNormal"
@@ -4340,13 +4341,13 @@ runTest("20. v1.0.1: Classic/Forever Prefixed Profession Names, TRADE_SKILL_LIST
     end
     NS.SyncFrame:FireEvent("TRADE_SKILL_LIST_UPDATE")
     assertEqual(shard.crafters["zerotier-forevernormal"].recipes["Enchant Weapon - Crusader"], true, "GetFilteredRecipeIDs + nil-learned fallback scanned Crusader")
-    assertEqual(ZTRealmDirCharDB.professions["Enchanting"] ~= nil, true, "Profession inferred as Enchanting from RecipesCatalog")
+    assertEqual(ZTYellowPagesCharDB.professions["Enchanting"] ~= nil, true, "Profession inferred as Enchanting from RecipesCatalog")
 
-    -- 5. /ztrd debug diagnostics command works cleanly
+    -- 5. /yp debug diagnostics command works cleanly
     local diagLines = NS.GetScanDiagnostics()
     assertTrue(#diagLines >= 4, "GetScanDiagnostics returns 4 diagnostic lines")
     assertTrue(diagLines[1]:find("charDB=3", 1, true) ~= nil, "Diagnostics reports charDB=3 scanned recipes")
-    assertEqual(NS.HandleSlashCommand("debug"), true, "/ztrd debug succeeded")
+    assertEqual(NS.HandleSlashCommand("debug"), true, "/yp debug succeeded")
 
     -- Restore mocks
     _G.C_TradeSkillUI = origC_TradeSkillUI
@@ -4375,10 +4376,10 @@ runTest("21. v1.0.2: WoW Forever First-Name/Surname Canonicalization, SavedVaria
     assertEqual(NS.FormatWhisperTarget("Xerotier Templar-ForeverNormal"), "Xerotier-ForeverNormal", "FormatWhisperTarget keeps real realm without surname")
     assertEqual(NS.FormatWhisperTarget("Smithy-ForeverNormal"), "Smithy-ForeverNormal", "Preserves standard Name-Realm target")
     assertEqual(NS.BuildWhisperText("xerotier templar-unknownrealm", "Acolyte's Chain Shirt"),
-        "/w xerotier Hey, saw you can craft Acolyte's Chain Shirt (via ZT-realm-dir)",
+        "/w xerotier Hey, saw you can craft Acolyte's Chain Shirt (via ZT-yellowpages)",
         "BuildWhisperText produces clean clickable whisper without surname or unknownrealm")
     assertEqual(NS.BuildServiceWhisperText("xerotier templar-unknownrealm", "Summon: DM North"),
-        "/w xerotier Hey, interested in your Summon: DM North service (via ZT-realm-dir)",
+        "/w xerotier Hey, interested in your Summon: DM North service (via ZT-yellowpages)",
         "BuildServiceWhisperText produces clean service whisper")
 
     -- 3. Stale duplicate SavedVariables entry ("xerotier templar-unknownrealm") merges cleanly into canonical key
@@ -4568,7 +4569,7 @@ runTest("23. v1.1.0: Category-Unique Service Options, Anti-Spoof 1-Listing Cap, 
     f.serviceUnlockBtn:Click("LeftButton")
     assertEqual(#mockState.openedChats, 1, "Unlock 1+ Slots button prefilled admin whisper")
     assertEqual(mockState.openedChats[1],
-        "/w zerotier-forevernormal Hey, I'd like to unlock 1+ service listings (or Preferred/Spotlight) on ZT-realm-dir",
+        "/w zerotier-forevernormal Hey, I'd like to unlock 1+ service listings (or Preferred/Spotlight) on ZT-yellowpages",
         "admin contact whisper targets primary shard admin")
 
     -- 3. Anti-spoof network cap: hacked peer sending 3 different SVC: packets without S~ is strictly capped at 1 newest listing
@@ -4634,7 +4635,7 @@ runTest("23. v1.1.0: Category-Unique Service Options, Anti-Spoof 1-Listing Cap, 
 
     -- Local player test as Multiprovider: can publish 3 services locally, 4th blocked with limit_reached (limit=3)
     mockState.playerName = "Multiprovider"
-    ZTRealmDirCharDB.myServices = {}
+    ZTYellowPagesCharDB.myServices = {}
     assertEqual(NS.AddMyService("Dungeons & Raids", "Tank for Hire", "Tank", "25g", "fast"), true, "Multiprovider local svc #1")
     assertEqual(NS.AddMyService("Travel & Water", "Portal: Orgrimmar", "All", "2g", "Org"), true, "Multiprovider local svc #2")
     assertEqual(NS.AddMyService("Keys & Lockpicking", "UBRS Key (Seal of Ascension)", "All", "10g", "Door"), true, "Multiprovider local svc #3")
@@ -5216,11 +5217,11 @@ runTest("28. v1.2.0: My Profession Progress Modal, Missing Recipes, Interactive 
         },
     }
 
-    -- 3. Open My Progress modal via slash command (/ztrd progress)
+    -- 3. Open My Progress modal via slash command (/yp progress)
     local f = NS.BuildUI(true)
     f:Show()
     NS.HandleSlashCommand("progress")
-    assertEqual(f.myProgressPanel:IsShown(), true, "/ztrd progress opens f.myProgressPanel")
+    assertEqual(f.myProgressPanel:IsShown(), true, "/yp progress opens f.myProgressPanel")
     assertEqual(NS.UIState.myProgressProf, "Alchemy", "defaults to first ranked profession (Alchemy)")
     assertEqual(f.myProgressTabs[1]:IsShown(), true, "Alchemy tab visible")
     assertEqual(f.myProgressTabs[2]:IsShown(), true, "Blacksmithing tab visible")
@@ -5440,7 +5441,7 @@ end)
 -- ============================================================================
 -- Summary
 -- ============================================================================
-print(string.format("\nZT-realm-dir v%s Test Summary: %d passed, %d failed", tostring(NS.VERSION), passed, failed))
+print(string.format("\nZT-yellowpages v%s Test Summary: %d passed, %d failed", tostring(NS.VERSION), passed, failed))
 if failed > 0 then
     os.exit(1)
 end

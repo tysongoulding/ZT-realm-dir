@@ -5,8 +5,8 @@ if type(NS) ~= "table" then NS = {} end
 local function trim(s) if NS.Trim then return NS.Trim(s) end; return type(s) == "string" and (s:gsub("^%s+", ""):gsub("%s+$", "")) or "" end
 local function nowTime() if NS.Now then return NS.Now() end; return type(time) == "function" and time() or 0 end
 local function printMsg(text)
-    if type(DEFAULT_CHAT_FRAME) == "table" and type(DEFAULT_CHAT_FRAME.AddMessage) == "function" then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccff[ZT-realm-dir]|r " .. tostring(text))
-    elseif type(print) == "function" then print("[ZT-realm-dir] " .. tostring(text)) end
+    if type(DEFAULT_CHAT_FRAME) == "table" and type(DEFAULT_CHAT_FRAME.AddMessage) == "function" then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccff[ZT-yellowpages]|r " .. tostring(text))
+    elseif type(print) == "function" then print("[ZT-yellowpages] " .. tostring(text)) end
 end
 local function call(obj, method, ...) if obj and type(obj[method]) == "function" then return obj[method](obj, ...) end; return nil end
 local function hideTooltip() call(GameTooltip, "Hide") end
@@ -323,7 +323,7 @@ end
 -- Whisper, Status, Location & Formatting Helpers
 function NS.BuildWhisperText(name, recipe)
     local target = (type(NS.FormatWhisperTarget) == "function" and NS.FormatWhisperTarget(name)) or tostring(name or "")
-    return string.format("/w %s Hey, saw you can craft %s (via ZT-realm-dir)", target, (type(recipe) == "string" and recipe ~= "") and recipe or "an item")
+    return string.format("/w %s Hey, saw you can craft %s (via ZT-yellowpages)", target, (type(recipe) == "string" and recipe ~= "") and recipe or "an item")
 end
 function NS.PrefillWhisper(name, recipe)
     local text = NS.BuildWhisperText(name, recipe)
@@ -396,8 +396,8 @@ end
 -- Draggable Minimap Button & Taint-Free ChatEdit_InsertLink Hook
 local minimapButton, linkHookInstalled = nil, false
 local function getSavedMinimapAngle()
-    return (type(ZTRealmDirDB) == "table" and type(ZTRealmDirDB.settings) == "table" and type(ZTRealmDirDB.settings.minimapAngle) == "number")
-        and ZTRealmDirDB.settings.minimapAngle or 220
+    return (type(ZTYellowPagesDB) == "table" and type(ZTYellowPagesDB.settings) == "table" and type(ZTYellowPagesDB.settings.minimapAngle) == "number")
+        and ZTYellowPagesDB.settings.minimapAngle or 220
 end
 function NS.UpdateMinimapButtonPosition(angle)
     if not minimapButton or type(Minimap) ~= "table" then return false end
@@ -407,23 +407,23 @@ function NS.UpdateMinimapButtonPosition(angle)
     minimapButton._angle = deg; return true
 end
 function NS.ApplyMinimapVisibility()
-    local s = (type(NS.GetSettings) == "function" and NS.GetSettings()) or (type(ZTRealmDirDB) == "table" and ZTRealmDirDB.settings) or {}
+    local s = (type(NS.GetSettings) == "function" and NS.GetSettings()) or (type(ZTYellowPagesDB) == "table" and ZTYellowPagesDB.settings) or {}
     local show = (s.showMinimap ~= false)
-    call(minimapButton or NS.MinimapButton or _G.ZTRealmDirMinimapButton, show and "Show" or "Hide")
+    call(minimapButton or NS.MinimapButton or _G.ZTYellowPagesMinimapButton, show and "Show" or "Hide")
     return show
 end
 
 function NS.BuildMinimapButton(forceRebuild)
     if type(Minimap) ~= "table" then return nil end
     if minimapButton and not forceRebuild then NS.UpdateMinimapButtonPosition(getSavedMinimapAngle()); return minimapButton end
-    local btn = CreateFrame("Button", "ZTRealmDirMinimapButton", Minimap)
+    local btn = CreateFrame("Button", "ZTYellowPagesMinimapButton", Minimap)
     btn:SetSize(31, 31); call(btn, "SetFrameStrata", "MEDIUM"); call(btn, "SetFrameLevel", 8)
     btn:SetMovable(true); btn:EnableMouse(true); btn:RegisterForDrag("LeftButton")
     call(btn, "RegisterForClicks", "LeftButtonUp", "RightButtonUp")
     call(btn, "SetHighlightTexture", "Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
 
     btn.bg = makeIcon(btn, 22, nil, nil, "CENTER", btn, "CENTER", 0, 0, "BACKGROUND"); setTextureColor(btn.bg, THEME.windowBg)
-    btn.icon = makeIcon(btn, 20, NS.ICON_TEXTURE or "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon", false, "CENTER", btn, "CENTER", 0, 1, "ARTWORK")
+    btn.icon = makeIcon(btn, 20, NS.ICON_TEXTURE or "Interface\\AddOns\\ZT-yellowpages\\Media\\Icon", false, "CENTER", btn, "CENTER", 0, 1, "ARTWORK")
     btn.border = makeIcon(btn, 53, "Interface\\Minimap\\MiniMap-TrackingBorder", nil, "TOPLEFT", btn, "TOPLEFT", 0, 0, "OVERLAY")
 
     btn:SetScript("OnClick", function(_, mb)
@@ -442,16 +442,16 @@ function NS.BuildMinimapButton(forceRebuild)
             if mx and my then
                 local deg = math.deg(math.atan2((cy / sc) - my, (cx / sc) - mx))
                 if NS.EnsureDB then NS.EnsureDB() end
-                ZTRealmDirDB = type(ZTRealmDirDB) == "table" and ZTRealmDirDB or {}
-                ZTRealmDirDB.settings = type(ZTRealmDirDB.settings) == "table" and ZTRealmDirDB.settings or {}
-                ZTRealmDirDB.settings.minimapAngle = deg; NS.UpdateMinimapButtonPosition(deg)
+                ZTYellowPagesDB = type(ZTYellowPagesDB) == "table" and ZTYellowPagesDB or {}
+                ZTYellowPagesDB.settings = type(ZTYellowPagesDB.settings) == "table" and ZTYellowPagesDB.settings or {}
+                ZTYellowPagesDB.settings.minimapAngle = deg; NS.UpdateMinimapButtonPosition(deg)
             end
         end)
     end)
     btn:SetScript("OnDragStop", function(self) self._isDragging = false; self:SetScript("OnUpdate", nil) end)
     btn:SetScript("OnEnter", function(self)
         if type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
-            GameTooltip:SetOwner(self, "ANCHOR_LEFT"); GameTooltip:AddLine("|cffffd100ZT-realm-dir|r")
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT"); GameTooltip:AddLine("|cffffd100Yellow Pages|r |cff94a3b8(ZT-yellowpages)|r")
             for _, ln in ipairs({
                 { "Shard: " .. ((NS.FormatShardLabel and NS.FormatShardLabel()) or "Normal - Horde"), 0.80, 0.84, 0.90 },
                 { "Left-Click: Toggle Directory", 0.95, 0.80, 0.25 }, { "Right-Click: Sync Directory", 0.45, 0.85, 0.60 },

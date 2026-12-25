@@ -1,4 +1,4 @@
-package-as: ZT-realm-dir
+package-as: ZT-yellowpages
 
 ignore:
   - tests

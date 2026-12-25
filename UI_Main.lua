@@ -522,7 +522,7 @@ function NS.GetMyProfessionRecipes(profName, opts)
             if on then learnedKeys[tostring(rName):lower()] = true end
         end
     end
-    local charProf = type(ZTRealmDirCharDB) == "table" and type(ZTRealmDirCharDB.professions) == "table" and ZTRealmDirCharDB.professions[normProf] or nil
+    local charProf = type(ZTYellowPagesCharDB) == "table" and type(ZTYellowPagesCharDB.professions) == "table" and ZTYellowPagesCharDB.professions[normProf] or nil
     if type(charProf) == "table" and type(charProf.recipes) == "table" then
         for rName, entry in pairs(charProf.recipes) do
             if entry then learnedKeys[tostring(rName):lower()] = true end
@@ -1657,7 +1657,7 @@ end
 
 -- Selected Recipe Card: Reagent Icon Grid, Auctionator Pricing & Crafters
 local function formatRecipePricingLine(pricing)
-    local s = (type(NS.GetSettings) == "function" and NS.GetSettings()) or (type(ZTRealmDirDB) == "table" and ZTRealmDirDB.settings) or {}
+    local s = (type(NS.GetSettings) == "function" and NS.GetSettings()) or (type(ZTYellowPagesDB) == "table" and ZTYellowPagesDB.settings) or {}
     if s.showAuctionatorPrices == false then return "|cff64748bAuctionator pricing hidden in Settings|r" end
     if not pricing or not pricing.available then return "|cff64748bAuctionator: Not detected (install Auctionator for live AH pricing)|r" end
     if not pricing.enabled then return "|cff64748bAuctionator: Disabled in Settings|r" end
@@ -1890,7 +1890,7 @@ end
 
 function NS.RefreshDirectory()
     if not mainFrame then return { recipes = {}, matchedPlayers = {}, totalRecipes = 0 } end
-    call(mainFrame.TitleText, "SetText", "|cffffd100ZT-realm-dir|r")
+    call(mainFrame.TitleText, "SetText", "|cffffd100Yellow Pages|r")
     call(mainFrame.shardBadgeText, "SetText", "|cffcbd5e1" .. ((NS.FormatShardLabel and NS.FormatShardLabel()) or "Normal - Horde") .. "|r")
     NS.RefreshVersionText(); NS.ApplyActiveModeLayout()
     call(mainFrame.searchScopeBtn, "SetText", formatScopeButtonLabel(uiState.searchScope))
@@ -1993,8 +1993,8 @@ local function buildHeader(f, shardLabel)
     f.topGoldBar = createColorBar(f, "OVERLAY", THEME.goldAccent)
     if f.topGoldBar then f.topGoldBar:SetHeight(2); place(f.topGoldBar, "TOPLEFT", f, "TOPLEFT", 1, -1, "TOPRIGHT", f, "TOPRIGHT", -1, -1) end
     f.headerBar = place(makeBox(f, nil, 34, THEME.headerBg, THEME.headerBorder), "TOPLEFT", f, "TOPLEFT", 1, -3, "TOPRIGHT", f, "TOPRIGHT", -1, -3)
-    f.headerIcon = makeIcon(f.headerBar, 18, NS.ICON_TEXTURE or "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon", false, "LEFT", f.headerBar, "LEFT", 10, 0)
-    f.TitleText = place(addText(f.headerBar, "GameFontNormalLarge", "|cffffd100ZT-realm-dir|r"), "LEFT", f.headerIcon or f.headerBar, f.headerIcon and "RIGHT" or "LEFT", f.headerIcon and 6 or 14, 0)
+    f.headerIcon = makeIcon(f.headerBar, 18, NS.ICON_TEXTURE or "Interface\\AddOns\\ZT-yellowpages\\Media\\Icon", false, "LEFT", f.headerBar, "LEFT", 10, 0)
+    f.TitleText = place(addText(f.headerBar, "GameFontNormalLarge", "|cffffd100Yellow Pages|r"), "LEFT", f.headerIcon or f.headerBar, f.headerIcon and "RIGHT" or "LEFT", f.headerIcon and 6 or 14, 0)
     f.shardBadge = place(makeBox(f.headerBar, 134, 20, THEME.insetBg, THEME.btnDefaultBorder), "LEFT", f.TitleText, "RIGHT", 10, 0)
     f.shardBadgeText = place(addText(f.shardBadge, "GameFontHighlightSmall", "|cffcbd5e1" .. shardLabel .. "|r"), "CENTER", f.shardBadge, "CENTER", 0, 0)
     f.versionText = place(addText(f.headerBar, "GameFontHighlightSmall", formatHeaderVersionText()), "LEFT", f.shardBadge, "RIGHT", 8, 0)
@@ -2264,7 +2264,7 @@ local function buildCenterColumn(f)
             elseif not (NS.IsAuctionatorAvailable and NS.IsAuctionatorAvailable()) then GameTooltip:AddLine("Auctionator addon not detected.", 0.95, 0.68, 0.14)
             elseif not (NS.IsAuctionatorEnabled and NS.IsAuctionatorEnabled()) then GameTooltip:AddLine("Enable Auctionator Connector in Settings.", 0.95, 0.68, 0.14)
             elseif type(e.reagents) ~= "table" or #e.reagents == 0 then GameTooltip:AddLine("No materials recorded for this recipe.", 0.70, 0.75, 0.82)
-            else local s = (type(NS.GetSettings) == "function" and NS.GetSettings()) or {}; GameTooltip:AddLine("Creates '" .. (s.shoppingListPrefix or "ZT-realm-dir: ") .. tostring(e.name) .. "' with exact quantities.", 0.45, 0.85, 0.60) end
+            else local s = (type(NS.GetSettings) == "function" and NS.GetSettings()) or {}; GameTooltip:AddLine("Creates '" .. (s.shoppingListPrefix or "ZT-yellowpages: ") .. tostring(e.name) .. "' with exact quantities.", 0.45, 0.85, 0.60) end
             GameTooltip:Show()
         end
     end)
@@ -2348,12 +2348,12 @@ function NS.BuildUI(forceRebuild)
     uiState.recipeVisibleRows, uiState.charProgressNorm, uiState.selectedCharProgressProf = RECIPE_VISIBLE_ROWS, nil, nil
     uiState.serviceScrollOffset, uiState.serviceCatScrollOffset, uiState.lastServiceFilterSig = 0, 0, nil
 
-    local f = makeBox(UIParent, 900, 540, THEME.windowBg, THEME.windowBorder, "Frame", "ZTRealmDirFrame")
+    local f = makeBox(UIParent, 900, 540, THEME.windowBg, THEME.windowBorder, "Frame", "ZTYellowPagesFrame")
     f:SetPoint("CENTER"); f:SetMovable(true); f:EnableMouse(true); f:SetClampedToScreen(true); f:RegisterForDrag("LeftButton")
     call(f, "SetFrameStrata", "HIGH")
     f:SetScript("OnDragStart", function(self) call(self, "StartMoving") end)
     f:SetScript("OnDragStop", function(self) call(self, "StopMovingOrSizing") end)
-    U.registerEscapeClose("ZTRealmDirFrame")
+    U.registerEscapeClose("ZTYellowPagesFrame")
 
     local shardLabel = (NS.FormatShardLabel and NS.FormatShardLabel()) or "Normal - Horde"
     buildHeader(f, shardLabel); buildLeftColumn(f); buildCenterColumn(f); buildRightColumn(f)

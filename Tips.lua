@@ -30,8 +30,8 @@ end
 -- Per-Character Storage & Runtime Reset
 function NS.EnsureTipDB()
     if NS.EnsureCharDB then NS.EnsureCharDB() end
-    if type(ZTRealmDirCharDB) ~= "table" then ZTRealmDirCharDB = {} end
-    local db = ZTRealmDirCharDB
+    if type(ZTYellowPagesCharDB) ~= "table" then ZTYellowPagesCharDB = {} end
+    local db = ZTYellowPagesCharDB
     for _, k in ipairs({ "tips", "pendingTipReports", "createdByRecipe", "craftedLog" }) do
         if type(db[k]) ~= "table" then db[k] = {} end
     end
@@ -457,7 +457,9 @@ local function findRecipeMentionInText(text)
     if type(text) ~= "string" or trim(text) == "" then return nil end
     local linked = extractNameFromLink(text)
     if linked then local ok, canon = isKnownCraftOrService(linked); if ok then return canon end end
-    local tmpl = text:match("[Cc]raft%s+(.-)%s*%([Vv]ia%s+[Zz][Tt]%-[Rr]ealm%-[Dd]ir%)")
+    local tmpl = text:match("[Cc]raft%s+(.-)%s*%([Vv]ia%s+[Zz][Tt]%-[Yy]ellow[Pp]ages%)")
+        or text:match("[Cc]raft%s+(.-)%s*%([Vv]ia%s+[Yy]ellow%s+[Pp]ages%)")
+        or text:match("[Cc]raft%s+(.-)%s*%([Vv]ia%s+[Zz][Tt]%-[Rr]ealm%-[Dd]ir%)")
         or text:match("[Cc]raft%s+(.-)%s*%([Vv]ia%s+[Pp]rof[Dd]ir%)")
     if tmpl and trim(tmpl) ~= "" then
         local clean = trim(tmpl)
@@ -465,7 +467,9 @@ local function findRecipeMentionInText(text)
         if ok then return canon end
         if clean:lower() ~= "an item" then return clean end
     end
-    local svcTmpl = text:match("[Ii]nterested%s+in%s+your%s+(.-)%s+service%s*%([Vv]ia%s+[Zz][Tt]%-[Rr]ealm%-[Dd]ir%)")
+    local svcTmpl = text:match("[Ii]nterested%s+in%s+your%s+(.-)%s+service%s*%([Vv]ia%s+[Zz][Tt]%-[Yy]ellow[Pp]ages%)")
+        or text:match("[Ii]nterested%s+in%s+your%s+(.-)%s+service%s*%([Vv]ia%s+[Yy]ellow%s+[Pp]ages%)")
+        or text:match("[Ii]nterested%s+in%s+your%s+(.-)%s+service%s*%([Vv]ia%s+[Zz][Tt]%-[Rr]ealm%-[Dd]ir%)")
         or text:match("[Ii]nterested%s+in%s+your%s+(.-)%s+service%s*%([Vv]ia%s+[Pp]rof[Dd]ir%)")
     if svcTmpl and trim(svcTmpl) ~= "" then
         local clean = trim(svcTmpl)
@@ -480,7 +484,7 @@ local function findRecipeMentionInText(text)
     end
     if best then return best end
 
-    if lowerText:find("(via zt-realm-dir)", 1, true) or lowerText:find("(via profdir)", 1, true)
+    if lowerText:find("(via zt-yellowpages)", 1, true) or lowerText:find("(via yellow pages)", 1, true) or lowerText:find("(via zt-realm-dir)", 1, true) or lowerText:find("(via profdir)", 1, true)
         or lowerText:find("craft", 1, true) or lowerText:find("enchant", 1, true) or lowerText:find("spike", 1, true)
     then
         if NS.BuildCatalogIndex then NS.BuildCatalogIndex() end
@@ -502,7 +506,7 @@ function NS.OnIncomingWhisper(msg, sender)
     pruneRuntimeCaches(now)
 
     local lowerMsg = msg:lower()
-    local hasVia = lowerMsg:find("(via zt-realm-dir)", 1, true) ~= nil or lowerMsg:find("(via profdir)", 1, true) ~= nil
+    local hasVia = lowerMsg:find("(via zt-yellowpages)", 1, true) ~= nil or lowerMsg:find("(via yellow pages)", 1, true) ~= nil or lowerMsg:find("(via zt-realm-dir)", 1, true) ~= nil or lowerMsg:find("(via profdir)", 1, true) ~= nil
     local recipe = findRecipeMentionInText(msg)
     if not (hasVia or recipe) then return false end
 

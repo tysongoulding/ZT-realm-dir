@@ -1,14 +1,14 @@
 local ADDON_NAME, NS = ...
 if type(NS) ~= "table" then NS = {} end
 
-NS.ADDON_NAME = ADDON_NAME or "ZT-realm-dir"
-NS.VERSION = "1.2.0"
-NS.ICON_TEXTURE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon"
-NS.LUCIDE_ICON_BASE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icons\\"
+NS.ADDON_NAME = ADDON_NAME or "ZT-yellowpages"
+NS.VERSION = "1.2.1"
+NS.ICON_TEXTURE = "Interface\\AddOns\\ZT-yellowpages\\Media\\Icon"
+NS.LUCIDE_ICON_BASE = "Interface\\AddOns\\ZT-yellowpages\\Media\\Icons\\"
 NS.RECOMMENDED_STAR_ICON = NS.LUCIDE_ICON_BASE .. "star"
 NS.EXTERNAL_LINK_ICON = NS.LUCIDE_ICON_BASE .. "external-link"
-NS.PREFIX = "ZTRDIR"
-NS.CUSTOM_CHANNEL_NAME = "ZTRealmDir"
+NS.PREFIX = "ZTYELP"
+NS.CUSTOM_CHANNEL_NAME = "ZTYellowPages"
 
 NS.QUALITY_COLORS = {
     [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00",

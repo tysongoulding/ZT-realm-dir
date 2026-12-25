@@ -2,7 +2,7 @@ local ADDON_NAME, NS = ...
 if type(NS) ~= "table" then NS = {} end
 
 local trim, nowTime = NS.Trim, NS.Now
-local PREFIX = NS.PREFIX or "ZTRDIR"
+local PREFIX = NS.PREFIX or "ZTYELP"
 local MAX_PACKET_LEN = NS.MAX_PACKET_LEN or 200
 local SEND_QUEUE_INTERVAL = NS.SEND_QUEUE_INTERVAL or 0.35
 local REQ_DEBOUNCE_WINDOW = NS.REQ_DEBOUNCE_WINDOW or 120
@@ -35,8 +35,8 @@ end
 
 local function printSyncMsg(text)
     if type(DEFAULT_CHAT_FRAME) == "table" and type(DEFAULT_CHAT_FRAME.AddMessage) == "function" then
-        DEFAULT_CHAT_FRAME:AddMessage("|cff33ccff[ZT-realm-dir]|r " .. tostring(text))
-    elseif type(print) == "function" then print("[ZT-realm-dir] " .. tostring(text)) end
+        DEFAULT_CHAT_FRAME:AddMessage("|cff33ccff[ZT-yellowpages]|r " .. tostring(text))
+    elseif type(print) == "function" then print("[ZT-yellowpages] " .. tostring(text)) end
 end
 
 local function parseSemVer(v)
@@ -59,7 +59,7 @@ function NS.CompareSemVer(a, b)
     return 0
 end
 
-function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.2.0" end
+function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.2.1" end
 function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.2.0") > 0 end
 
 local function sanitizeRecipeName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~;]", "-") end
@@ -89,7 +89,7 @@ end
 -- Sharded SavedVariables & Per-Character DB
 local DEFAULT_DB_SETTINGS = {
     autoJoinChannel = true, parseTradeChat = true, enableAuctionator = true,
-    showAuctionatorPrices = true, shoppingListPrefix = "ZT-realm-dir: ",
+    showAuctionatorPrices = true, shoppingListPrefix = "ZT-yellowpages: ",
     enableTooltips = true, showMinimap = true,
 }
 
@@ -112,8 +112,8 @@ local function ensureShardStructure(shard, shardKey)
 end
 
 function NS.EnsureCharDB()
-    if type(ZTRealmDirCharDB) ~= "table" then ZTRealmDirCharDB = {} end
-    local c = ZTRealmDirCharDB
+    if type(ZTYellowPagesCharDB) ~= "table" then ZTYellowPagesCharDB = {} end
+    local c = ZTYellowPagesCharDB
     ensureTables(c, { "professions", "linkedRecipes", "myServices", "tips", "pendingTipReports", "createdByRecipe", "craftedLog" })
     if type(c.catalogHash) ~= "string" then c.catalogHash = "" end
     if type(c.catalogRev) ~= "number" then c.catalogRev = 0 end
@@ -123,19 +123,19 @@ function NS.EnsureCharDB()
 end
 
 function NS.GetActiveShard(shardKey)
-    if type(ZTRealmDirDB) ~= "table" then ZTRealmDirDB = {} end
-    if type(ZTRealmDirDB.shards) ~= "table" then ZTRealmDirDB.shards = {} end
+    if type(ZTYellowPagesDB) ~= "table" then ZTYellowPagesDB = {} end
+    if type(ZTYellowPagesDB.shards) ~= "table" then ZTYellowPagesDB.shards = {} end
     local key = shardKey or NS.GetShardKey()
-    if type(ZTRealmDirDB.shards[key]) ~= "table" then ZTRealmDirDB.shards[key] = {} end
-    return ensureShardStructure(ZTRealmDirDB.shards[key], key), key
+    if type(ZTYellowPagesDB.shards[key]) ~= "table" then ZTYellowPagesDB.shards[key] = {} end
+    return ensureShardStructure(ZTYellowPagesDB.shards[key], key), key
 end
 
 function NS.EnsureDB()
-    if type(ZTRealmDirDB) ~= "table" then ZTRealmDirDB = {} end
-    ensureTables(ZTRealmDirDB, { "shards", "exportedSnapshots", "settings" })
-    for k, v in pairs(DEFAULT_DB_SETTINGS) do if ZTRealmDirDB.settings[k] == nil then ZTRealmDirDB.settings[k] = v end end
+    if type(ZTYellowPagesDB) ~= "table" then ZTYellowPagesDB = {} end
+    ensureTables(ZTYellowPagesDB, { "shards", "exportedSnapshots", "settings" })
+    for k, v in pairs(DEFAULT_DB_SETTINGS) do if ZTYellowPagesDB.settings[k] == nil then ZTYellowPagesDB.settings[k] = v end end
     NS.EnsureCharDB(); NS.GetActiveShard()
-    return ZTRealmDirDB
+    return ZTYellowPagesDB
 end
 
 -- Addon Prefix, Timers, Channel & Rate-Limited Outbound Queue
@@ -261,7 +261,7 @@ end
 -- Silent Directory Channel & Player Location / Professions
 function NS.ShouldSuppressChannelMessage(chName)
     if type(chName) ~= "string" or chName == "" then return false end
-    local target, cleaned = (NS.CUSTOM_CHANNEL_NAME or "ZTRealmDir"):lower(), trim(chName):lower()
+    local target, cleaned = (NS.CUSTOM_CHANNEL_NAME or "ZTYellowPages"):lower(), trim(chName):lower()
     return cleaned == target or cleaned:match("^%d+%.%s*(.+)$") == target
 end
 
@@ -270,7 +270,7 @@ local function dirChannelFilter(_, _, _, _, _, chStr, _, _, _, _, chBase)
 end
 
 function NS.SilenceDirectoryChannel()
-    local chName = NS.CUSTOM_CHANNEL_NAME or "ZTRealmDir"
+    local chName = NS.CUSTOM_CHANNEL_NAME or "ZTYellowPages"
     if type(ChatFrame_RemoveChannel) == "function" then
         for i = 1, (tonumber(NUM_CHAT_WINDOWS) or 10) do
             local cf = _G["ChatFrame" .. i]
@@ -455,7 +455,7 @@ function NS.GetPlayerCraftingProfessions()
 
     -- 4. Cached scanned professions
     pcall(function()
-        for pName, pData in pairs((type(ZTRealmDirCharDB) == "table" and ZTRealmDirCharDB.professions) or {}) do
+        for pName, pData in pairs((type(ZTYellowPagesCharDB) == "table" and ZTYellowPagesCharDB.professions) or {}) do
             if type(pData) == "table" then recordProf(pName, pData.rank, pData.maxRank, pData.skillLineID) end
         end
     end)
@@ -564,12 +564,12 @@ function NS.DetectLocalProfessionSpec(profName)
     end
 
     if detected then
-        if type(ZTRealmDirCharDB) == "table" and type(ZTRealmDirCharDB.professions) == "table" and type(ZTRealmDirCharDB.professions[normProf]) == "table" then
-            ZTRealmDirCharDB.professions[normProf].spec = detected
+        if type(ZTYellowPagesCharDB) == "table" and type(ZTYellowPagesCharDB.professions) == "table" and type(ZTYellowPagesCharDB.professions[normProf]) == "table" then
+            ZTYellowPagesCharDB.professions[normProf].spec = detected
         end
         return detected
     end
-    local charProf = type(ZTRealmDirCharDB) == "table" and type(ZTRealmDirCharDB.professions) == "table" and ZTRealmDirCharDB.professions[normProf] or nil
+    local charProf = type(ZTYellowPagesCharDB) == "table" and type(ZTYellowPagesCharDB.professions) == "table" and ZTYellowPagesCharDB.professions[normProf] or nil
     if type(charProf) == "table" and type(charProf.spec) == "string" and NS.IsProfessionExclusiveSpec(normProf, charProf.spec) then
         return charProf.spec
     end
@@ -1041,7 +1041,7 @@ function NS.GetCharacterProfessionLink(nameOrNorm, profName)
     end
     local link = (type(cr) == "table" and type(cr.profLinks) == "table") and cr.profLinks[normProf] or nil
     if (not link or link == "") and norm == NS.GetLocalPlayerKey() then
-        local cdb = type(ZTRealmDirCharDB) == "table" and ZTRealmDirCharDB.professions and ZTRealmDirCharDB.professions[normProf]
+        local cdb = type(ZTYellowPagesCharDB) == "table" and ZTYellowPagesCharDB.professions and ZTYellowPagesCharDB.professions[normProf]
         if type(cdb) == "table" and type(cdb.profLink) == "string" and cdb.profLink ~= "" then link = cdb.profLink end
     end
     if type(link) ~= "string" or link == "" then return nil, nil end
@@ -1065,7 +1065,7 @@ function NS.OpenCharacterProfessionLink(nameOrNorm, profName)
     end
     local norm = (NS.NormalizeName and NS.NormalizeName(nameOrNorm)) or tostring(nameOrNorm or ""):lower()
     if norm == NS.GetLocalPlayerKey() then
-        local cdb = type(ZTRealmDirCharDB) == "table" and ZTRealmDirCharDB.professions and ZTRealmDirCharDB.professions[normProf]
+        local cdb = type(ZTYellowPagesCharDB) == "table" and ZTYellowPagesCharDB.professions and ZTYellowPagesCharDB.professions[normProf]
         local slID = type(cdb) == "table" and tonumber(cdb.skillLineID) or nil
         if slID and type(C_TradeSkillUI) == "table" and type(C_TradeSkillUI.OpenTradeSkill) == "function" then
             local ok = pcall(C_TradeSkillUI.OpenTradeSkill, slID)
@@ -1860,7 +1860,7 @@ function NS.IsCrafterSpotlighted(name, prof, now)
     return false, nil
 end
 
-local function requireAdmin() return NS.IsLocalAdmin() and true or false, "Unauthorized: local player is not a ZT-realm-dir admin for this shard." end
+local function requireAdmin() return NS.IsLocalAdmin() and true or false, "Unauthorized: local player is not a ZT-yellowpages admin for this shard." end
 
 function NS.SetMainSpotlight(slot, entry)
     local ok, err = requireAdmin(); if not ok then return false, err end
@@ -2508,7 +2508,7 @@ local SYNC_EVENTS = {
     PLAYER_ENTERING_WORLD = function()
         local db, shard = NS.EnsureDB(), NS.GetActiveShard()
         registerPrefix()
-        if type(ZTRealmDirSnapshot) == "table" and NS.ImportSignedSnapshot then NS.ImportSignedSnapshot(ZTRealmDirSnapshot) end
+        if type(ZTYellowPagesSnapshot) == "table" and NS.ImportSignedSnapshot then NS.ImportSignedSnapshot(ZTYellowPagesSnapshot) end
         if db.settings.autoJoinChannel and shard.settings.autoJoinChannel then NS.JoinDirectoryChannel() end
         NS.SilenceDirectoryChannel(); NS.HydrateLocalCatalogToShard()
         if NS.HydrateLocalServicesToShard then NS.HydrateLocalServicesToShard() end
