@@ -1,4 +1,4 @@
-# ZT-realm-dir
+# <img src="Media/Icon-512.png" width="32" align="absmiddle" alt="ZT-realm-dir" /> ZT-realm-dir
 
 **Professions & Services Directory for World of Warcraft: Forever**
 
