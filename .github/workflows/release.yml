@@ -147,9 +147,10 @@ jobs:
         if: steps.meta.outputs.is_release == 'true'
         run: |
           rm -rf dist
-          mkdir -p dist/ZT-realm-dir/Media
+          mkdir -p dist/ZT-realm-dir/Media/Icons
           cp ZT-realm-dir.toc Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Services.lua Tips.lua UI_Widgets.lua UI_Main.lua UI_Panels.lua README.md dist/ZT-realm-dir/
           cp Media/Icon.tga dist/ZT-realm-dir/Media/
+          cp Media/Icons/*.tga dist/ZT-realm-dir/Media/Icons/
           (cd dist && zip -r "../ZT-realm-dir-${{ steps.meta.outputs.tag }}.zip" ZT-realm-dir)
           ls -lh "ZT-realm-dir-${{ steps.meta.outputs.tag }}.zip"
 

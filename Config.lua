@@ -2,8 +2,9 @@ local ADDON_NAME, NS = ...
 if type(NS) ~= "table" then NS = {} end
 
 NS.ADDON_NAME = ADDON_NAME or "ZT-realm-dir"
-NS.VERSION = "1.0.3"
+NS.VERSION = "1.0.4"
 NS.ICON_TEXTURE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon"
+NS.LUCIDE_ICON_BASE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icons\\"
 NS.PREFIX = "ZTRDIR"
 NS.CUSTOM_CHANNEL_NAME = "ZTRealmDir"
 
@@ -36,17 +37,26 @@ NS.PROFESSION_SHORT = {
     Tailoring = "TAIL",
     Cooking = "COOK",
 }
+NS.PROFESSION_LUCIDE_ICON = {
+    Alchemy = "flask-conical",
+    Blacksmithing = "anvil",
+    Enchanting = "sparkles",
+    Engineering = "cog",
+    Leatherworking = "paw-print",
+    Tailoring = "scissors",
+    Cooking = "chef-hat",
+}
 NS.SPECIALIZATION_META = {
-    AS  = { code = "AS",  name = "Armorsmith",                 profession = "Blacksmithing" },
-    WS  = { code = "WS",  name = "Weaponsmith",                profession = "Blacksmithing" },
-    AXE = { code = "AXE", name = "Master Axesmith",            profession = "Blacksmithing" },
-    HAM = { code = "HAM", name = "Master Hammersmith",         profession = "Blacksmithing" },
-    SWD = { code = "SWD", name = "Master Swordsmith",          profession = "Blacksmithing" },
-    DS  = { code = "DS",  name = "Dragonscale Leatherworking", profession = "Leatherworking" },
-    EL  = { code = "EL",  name = "Elemental Leatherworking",   profession = "Leatherworking" },
-    TR  = { code = "TR",  name = "Tribal Leatherworking",      profession = "Leatherworking" },
-    GN  = { code = "GN",  name = "Gnomish Engineering",        profession = "Engineering" },
-    GB  = { code = "GB",  name = "Goblin Engineering",         profession = "Engineering" },
+    AS  = { code = "AS",  name = "Armorsmith",                 profession = "Blacksmithing",  icon = "shield" },
+    WS  = { code = "WS",  name = "Weaponsmith",                profession = "Blacksmithing",  icon = "swords" },
+    AXE = { code = "AXE", name = "Master Axesmith",            profession = "Blacksmithing",  icon = "axe" },
+    HAM = { code = "HAM", name = "Master Hammersmith",         profession = "Blacksmithing",  icon = "hammer" },
+    SWD = { code = "SWD", name = "Master Swordsmith",          profession = "Blacksmithing",  icon = "sword" },
+    DS  = { code = "DS",  name = "Dragonscale Leatherworking", profession = "Leatherworking", icon = "flame" },
+    EL  = { code = "EL",  name = "Elemental Leatherworking",   profession = "Leatherworking", icon = "zap" },
+    TR  = { code = "TR",  name = "Tribal Leatherworking",      profession = "Leatherworking", icon = "feather" },
+    GN  = { code = "GN",  name = "Gnomish Engineering",        profession = "Engineering",    icon = "wrench" },
+    GB  = { code = "GB",  name = "Goblin Engineering",         profession = "Engineering",    icon = "bomb" },
 }
 NS.SERVICE_CATEGORIES = {
     "Dungeons", "Raids", "Portals", "Water (55)", "Summons", "Keys",
@@ -162,6 +172,47 @@ function NS.FormatProfessionFullLabel(prof, specCode)
     if fullProf == "" then return "" end
     local spec = NS.GetSpecializationInfo(specCode)
     return spec and (fullProf .. " - " .. spec.name) or fullProf
+end
+
+function NS.GetProfessionLucideIcon(prof)
+    if type(prof) ~= "string" or prof == "" then return nil end
+    local norm = NS.NormalizeProfession(prof) or trim(prof)
+    local slug = NS.PROFESSION_LUCIDE_ICON[norm]
+    return slug and (NS.LUCIDE_ICON_BASE .. slug) or nil
+end
+
+function NS.GetSpecializationLucideIcon(specCode)
+    local spec = NS.GetSpecializationInfo(specCode)
+    return (spec and spec.icon) and (NS.LUCIDE_ICON_BASE .. spec.icon) or nil
+end
+
+function NS.FormatLucideInlineIcon(path, size)
+    if type(path) ~= "string" or path == "" then return "" end
+    local sz = math.max(10, math.floor(tonumber(size) or 13))
+    return string.format("|T%s:%d:%d:0:0|t", path, sz, sz)
+end
+
+function NS.FormatProfessionIconBadge(prof, specCode, size)
+    local pPath = NS.GetProfessionLucideIcon(prof)
+    if not pPath then return NS.FormatProfessionShortTag(prof, specCode, true) end
+    local sz = math.max(10, math.floor(tonumber(size) or 13))
+    local base = NS.FormatLucideInlineIcon(pPath, sz)
+    local sPath = NS.GetSpecializationLucideIcon(specCode)
+    return sPath and (base .. " " .. NS.FormatLucideInlineIcon(sPath, sz)) or base
+end
+
+function NS.FormatProfessionTooltipLine(prof, specCode, size)
+    local fullProf = (type(prof) == "string" and trim(prof) ~= "") and (NS.NormalizeProfession(prof) or trim(prof)) or ""
+    if fullProf == "" then return "" end
+    local sz = math.max(10, math.floor(tonumber(size) or 14))
+    local pIcon = NS.FormatLucideInlineIcon(NS.GetProfessionLucideIcon(fullProf), sz)
+    local base = (pIcon ~= "" and (pIcon .. " ") or "") .. "|cff7dd3fc" .. fullProf .. "|r"
+    local spec = NS.GetSpecializationInfo(specCode)
+    if spec then
+        local sIcon = NS.FormatLucideInlineIcon(NS.GetSpecializationLucideIcon(spec.code), sz)
+        return base .. "  " .. (sIcon ~= "" and (sIcon .. " ") or "") .. "|cfff59e0b" .. spec.name .. "|r"
+    end
+    return base
 end
 
 function NS.NormalizeServiceCategory(cat)

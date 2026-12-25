@@ -4426,24 +4426,26 @@ runTest("22. v1.0.3: Profession Shorthand ([BS][AS], [LW][TR], [ENG][GN]), DB2 S
     assertEqual(NS.GetCatalogRecipeSpec("Goblin Sapper Charge"), "GB", "Goblin Sapper Charge -> GB")
     assertEqual(NS.GetCatalogRecipeSpec("Martyr's Legplates"), nil, "Non-specialized recipe has nil spec")
 
-    -- 3. UI renders [BS][AS] on recipe rows, selected header, and New Recipes card
+    -- 3. UI renders Sky-Blue Profession + Amber Specialization Lucide icons on recipe rows and selected header
     local f = NS.BuildUI(true)
     f:Show()
     f.searchBox:SetText("Lionheart Helm")
     NS.RefreshDirectory()
     local row1 = f.recipeRows[1]
     assertTrue(row1 ~= nil and row1:IsShown(), "Lionheart Helm row visible")
-    assertTrue(row1.titleText:GetText():find("[BS]", 1, true) ~= nil, "Row title contains [BS]")
-    assertTrue(row1.titleText:GetText():find("[AS]", 1, true) ~= nil, "Row title contains [AS]")
-    assertTrue(f.selectedRecipeHeader:GetText():find("[BS]", 1, true) ~= nil, "Selected header contains [BS]")
-    assertTrue(f.selectedRecipeHeader:GetText():find("[AS]", 1, true) ~= nil, "Selected header contains [AS]")
+    assertTrue(row1.titleText:GetText():find("Media\\Icons\\anvil", 1, true) ~= nil, "Row title contains Blacksmithing anvil Lucide icon")
+    assertTrue(row1.titleText:GetText():find("Media\\Icons\\shield", 1, true) ~= nil, "Row title contains Armorsmith shield Lucide icon")
+    assertTrue(f.selectedRecipeHeader:GetText():find("Media\\Icons\\anvil", 1, true) ~= nil, "Selected header contains Blacksmithing anvil Lucide icon")
+    assertTrue(f.selectedRecipeHeader:GetText():find("Media\\Icons\\shield", 1, true) ~= nil, "Selected header contains Armorsmith shield Lucide icon")
 
-    -- 4. Hovering recipe row & selected header shows FULL profession + specialization name in GameTooltip
+    -- 4. Hovering recipe row & selected header shows Lucide icons paired with FULL profession + specialization names
     _G.GameTooltip.lines = {}
     row1:GetScript("OnEnter")(row1)
     local joinedTip = table.concat(_G.GameTooltip.lines, "\n")
-    assertTrue(joinedTip:find("Blacksmithing - Armorsmith", 1, true) ~= nil, "Row mouseover tooltip shows full 'Blacksmithing - Armorsmith'")
-    assertTrue(joinedTip:find("[BS]", 1, true) ~= nil and joinedTip:find("[AS]", 1, true) ~= nil, "Row mouseover tooltip includes [BS][AS] shorthand")
+    assertTrue(joinedTip:find("Media\\Icons\\anvil", 1, true) ~= nil, "Row mouseover tooltip includes Blacksmithing anvil icon")
+    assertTrue(joinedTip:find("Blacksmithing", 1, true) ~= nil, "Row mouseover tooltip shows full 'Blacksmithing'")
+    assertTrue(joinedTip:find("Media\\Icons\\shield", 1, true) ~= nil, "Row mouseover tooltip includes Armorsmith shield icon")
+    assertTrue(joinedTip:find("Armorsmith", 1, true) ~= nil, "Row mouseover tooltip shows full 'Armorsmith'")
 
     -- Also verify hover on Leatherworking (Tribal) recipe
     f.searchBox:SetText("Hide of the Wild")
@@ -4451,7 +4453,10 @@ runTest("22. v1.0.3: Profession Shorthand ([BS][AS], [LW][TR], [ENG][GN]), DB2 S
     _G.GameTooltip.lines = {}
     f.selectedRecipeLinkBtn:GetScript("OnEnter")(f.selectedRecipeLinkBtn)
     local lwTip = table.concat(_G.GameTooltip.lines, "\n")
-    assertTrue(lwTip:find("Leatherworking - Tribal Leatherworking", 1, true) ~= nil, "Selected header mouseover shows full 'Leatherworking - Tribal Leatherworking'")
+    assertTrue(lwTip:find("Media\\Icons\\paw-print", 1, true) ~= nil, "Selected header mouseover includes Leatherworking paw-print icon")
+    assertTrue(lwTip:find("Leatherworking", 1, true) ~= nil, "Selected header mouseover shows full 'Leatherworking'")
+    assertTrue(lwTip:find("Media\\Icons\\feather", 1, true) ~= nil, "Selected header mouseover includes Tribal feather icon")
+    assertTrue(lwTip:find("Tribal Leatherworking", 1, true) ~= nil, "Selected header mouseover shows full 'Tribal Leatherworking'")
 
     -- 5. Search works by shorthand AND full specialization name
     local asRes = NS.QueryDirectory({ query = "[as]" })

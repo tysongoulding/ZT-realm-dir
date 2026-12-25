@@ -687,7 +687,7 @@ function NS.RefreshRightColumn()
             if it then
                 local cat = NS.GetCatalogRecipe and NS.GetCatalogRecipe(it.name) or nil
                 local spec = it.spec or (cat and cat.spec) or nil
-                local tag = (it.profession and it.profession ~= "") and (" " .. ((NS.FormatProfessionShortTag and NS.FormatProfessionShortTag(it.profession, spec, true)) or ("|cff7dd3fc[" .. it.profession .. "]|r"))) or ""
+                local tag = (it.profession and it.profession ~= "") and (" " .. ((NS.FormatProfessionIconBadge and NS.FormatProfessionIconBadge(it.profession, spec, 12)) or ("|cff7dd3fc[" .. it.profession .. "]|r"))) or ""
                 btn:SetText("|cffffd100+|r |cfff1f5f9" .. it.name .. "|r" .. tag)
                 btn.recipeName = it.name
                 btn._recipeEntry = {
@@ -757,7 +757,7 @@ function NS.RenderRecipeList()
             if not row then row = createRecipeRow(mainFrame.recipeContent, s); recipeRows[s] = row end
             row:SetWidth(rowW); row._isSelected = (uiState.selectedRecipe ~= nil and uiState.selectedRecipe == it.name); updateRecipeRowVisual(row)
             local qHex = (type(NS.GetQualityHex) == "function" and NS.GetQualityHex(it.quality)) or (type(NS.QUALITY_COLORS) == "table" and NS.QUALITY_COLORS[tonumber(it.quality) or 1]) or "ffffff"
-            local profTag = (it.profession and it.profession ~= "") and (" " .. ((NS.FormatProfessionShortTag and NS.FormatProfessionShortTag(it.profession, it.spec, true)) or ("|cff7dd3fc[" .. it.profession .. "]|r"))) or ""
+            local profTag = (it.profession and it.profession ~= "") and (" " .. ((NS.FormatProfessionIconBadge and NS.FormatProfessionIconBadge(it.profession, it.spec, 13)) or ("|cff7dd3fc[" .. it.profession .. "]|r"))) or ""
             row.titleText:SetText("|cff" .. qHex .. it.name .. "|r" .. profTag .. " |cff64748bLv " .. (tonumber(it.effectiveLevel) or 1) .. "|r")
             row.countText:SetText(string.format("%s%d|r |cff64748b/ %d|r", it.onlineCount > 0 and "|cff22c55e" or "|cff64748b", it.onlineCount, it.totalCount))
             row.subText:SetText("|cff94a3b8" .. (it.reagentsSummary ~= "" and it.reagentsSummary or "No materials recorded") .. "|r")
@@ -910,7 +910,7 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
         mainFrame.selectedRecipeIconBorder:Show()
     end
     local qHex = (type(NS.GetQualityHex) == "function" and NS.GetQualityHex(fullEntry.quality)) or "ffffff"
-    local hdrTag = prof ~= "" and ("  " .. ((NS.FormatProfessionShortTag and NS.FormatProfessionShortTag(prof, fullEntry.spec, true)) or ("|cff7dd3fc[" .. prof .. "]|r"))) or ""
+    local hdrTag = prof ~= "" and ("  " .. ((NS.FormatProfessionIconBadge and NS.FormatProfessionIconBadge(prof, fullEntry.spec, 14)) or ("|cff7dd3fc[" .. prof .. "]|r"))) or ""
     call(mainFrame.selectedRecipeHeader, "SetText", string.format("|cff%s%s|r%s |cff64748bLv %d|r  |cff94a3b8(%d online / %d total)|r",
         qHex, sel, hdrTag, tonumber(fullEntry.effectiveLevel) or 1, onCnt, #rows))
     if mainFrame.selectedRecipeLinkBtn then mainFrame.selectedRecipeLinkBtn._recipeEntry, mainFrame.selectedRecipeLinkBtn._pricing = fullEntry, pricing end
@@ -926,7 +926,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.0.3")
+    local cur = tostring(NS.VERSION or "1.0.4")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end
