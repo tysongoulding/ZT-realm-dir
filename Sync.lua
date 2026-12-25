@@ -59,8 +59,8 @@ function NS.CompareSemVer(a, b)
     return 0
 end
 
-function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.0.0" end
-function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.0.0") > 0 end
+function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.0.1" end
+function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.0.1") > 0 end
 
 local function sanitizeRecipeName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~;]", "-") end
 local function sanitizeReagentName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~*;]", "-") end
@@ -316,13 +316,19 @@ for i = 1, #(NS.PROFESSIONS or {}) do CRAFTING_PROF_INDEX[NS.PROFESSIONS[i]:lowe
 
 function NS.GetPlayerCraftingProfessions()
     local byName = {}
-    local function recordProf(rawName, rank, maxRank)
-        local canon = type(rawName) == "string" and CRAFTING_PROF_INDEX[trim(rawName):lower()] or nil
+    local function recordProf(rawName, rank, maxRank, skillLineID)
+        if type(rawName) ~= "string" or rawName == "" then return end
+        local canon = NS.IsKnownProfession and NS.IsKnownProfession(rawName) and NS.NormalizeProfession(rawName) or CRAFTING_PROF_INDEX[trim(rawName):lower()]
         if not canon then return end
         local r, mr = math.max(0, tonumber(rank) or 0), math.max(0, tonumber(maxRank) or 0)
+        local sl = tonumber(skillLineID) or 0
         local ex = byName[canon]
-        if not ex then byName[canon] = { name = canon, rank = r, maxRank = mr }
-        else ex.rank, ex.maxRank = math.max(ex.rank, r), math.max(ex.maxRank, mr) end
+        if not ex then
+            byName[canon] = { name = canon, rank = r, maxRank = mr, skillLineID = sl > 0 and sl or nil }
+        else
+            ex.rank, ex.maxRank = math.max(ex.rank, r), math.max(ex.maxRank, mr)
+            if sl > 0 and not ex.skillLineID then ex.skillLineID = sl end
+        end
     end
 
     local function isKnownSpellID(spellID)
@@ -341,7 +347,28 @@ function NS.GetPlayerCraftingProfessions()
     pcall(function()
         if type(GetProfessions) ~= "function" or type(GetProfessionInfo) ~= "function" then return end
         local slots = { GetProfessions() }
-        for s = 1, 6 do if slots[s] then local ok, n, _, r, mr = pcall(GetProfessionInfo, slots[s]); if ok then recordProf(n, r, mr) end end end
+        for s = 1, 6 do
+            if slots[s] then
+                local ok, n, _, r, mr, _, _, sl = pcall(GetProfessionInfo, slots[s])
+                if ok then recordProf(n, r, mr, sl) end
+            end
+        end
+    end)
+
+    -- 1b. Modern C_TradeSkillUI active profession info (if a window is open or known lines exist)
+    pcall(function()
+        if type(C_TradeSkillUI) ~= "table" then return end
+        if type(C_TradeSkillUI.GetAllProfessionTradeSkillLines) == "function" and type(C_TradeSkillUI.GetProfessionInfoBySkillLineID) == "function" then
+            local okL, lines = pcall(C_TradeSkillUI.GetAllProfessionTradeSkillLines)
+            if okL and type(lines) == "table" then
+                for _, lineID in ipairs(lines) do
+                    local okI, info = pcall(C_TradeSkillUI.GetProfessionInfoBySkillLineID, lineID)
+                    if okI and type(info) == "table" and ((tonumber(info.skillLevel) or 0) > 0 or (tonumber(info.maxSkillLevel) or 0) > 0) then
+                        recordProf(info.parentProfessionName or info.professionName or info.name, info.skillLevel, info.maxSkillLevel, info.parentProfessionID or info.professionID or lineID)
+                    end
+                end
+            end
+        end
     end)
 
     -- 2. Classic GetNumSkillLines() with temporary ExpandSkillHeader / CollapseSkillHeader
@@ -418,7 +445,7 @@ function NS.GetPlayerCraftingProfessions()
     -- 4. Cached scanned professions
     pcall(function()
         for pName, pData in pairs((type(ZTRealmDirCharDB) == "table" and ZTRealmDirCharDB.professions) or {}) do
-            if type(pData) == "table" then recordProf(pName, pData.rank, pData.maxRank) end
+            if type(pData) == "table" then recordProf(pName, pData.rank, pData.maxRank, pData.skillLineID) end
         end
     end)
 
@@ -683,7 +710,7 @@ end
 
 local function formatHB(hash, rev)
     local mapID, x, y = NS.GetPlayerLocation()
-    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.0.0"))
+    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.0.1"))
 end
 
 function NS.SendHeartbeat(immediate)
@@ -718,27 +745,53 @@ function NS.SendSpotlightRequest(force)
 end
 
 -- Profession Scanning (Classic TradeSkill, Classic Craft & Modern C_TradeSkillUI)
-local function commitScannedProfession(profName, scannedRecipes, forceBroadcast)
+local function inferProfessionFromRecipes(scannedRecipes)
+    local counts, bestProf, bestCount = {}, nil, 0
+    for i = 1, #scannedRecipes do
+        local item = scannedRecipes[i]
+        local cat = getCatalogBackfill(item.name) or (item.spellID and NS.GetCatalogRecipeBySpellID and NS.GetCatalogRecipeBySpellID(item.spellID))
+        local p = cat and type(cat.profession) == "string" and NS.IsKnownProfession(cat.profession) and NS.NormalizeProfession(cat.profession) or nil
+        if p then
+            counts[p] = (counts[p] or 0) + 1
+            if counts[p] > bestCount then bestProf, bestCount = p, counts[p] end
+        end
+    end
+    return bestProf
+end
+
+local function commitScannedProfession(profName, scannedRecipes, forceBroadcast, rank, maxRank, skillLineID)
     NS.EnsureDB()
-    local charDB, normProf = NS.EnsureCharDB(), NS.NormalizeProfession(profName) or profName
+    local charDB = NS.EnsureCharDB()
+    local normProf = (NS.IsKnownProfession(profName) and NS.NormalizeProfession(profName))
+        or inferProfessionFromRecipes(scannedRecipes)
+        or NS.NormalizeProfession(profName)
+        or profName
     local oldCatalog = NS.GetLocalCatalog()
     local oldHash = charDB.catalogHash or NS.ComputeCatalogHash(oldCatalog)
     local now, profMap = nowTime(), {}
 
     for i = 1, #scannedRecipes do
         local item = scannedRecipes[i]
-        local prev, cat = oldCatalog[item.name], getCatalogBackfill(item.name)
+        local cat = getCatalogBackfill(item.name) or (item.spellID and NS.GetCatalogRecipeBySpellID and NS.GetCatalogRecipeBySpellID(item.spellID))
+        local recName = (cat and type(cat.name) == "string" and cat.name ~= "") and cat.name or item.name
+        local prev = oldCatalog[recName] or oldCatalog[item.name]
         local mats = normalizeReagentsList(item.reagents)
         if #mats == 0 and cat and type(cat.reagents) == "table" and #cat.reagents > 0 then mats = normalizeReagentsList(cat.reagents) end
-        profMap[item.name] = {
-            name = item.name, profession = normProf, link = item.link or (prev and prev.link), reagents = mats,
+        profMap[recName] = {
+            name = recName, profession = normProf, link = item.link or (prev and prev.link), reagents = mats,
             spellID = item.spellID or (prev and prev.spellID) or (cat and cat.spellID) or nil,
             itemID = item.itemID or (prev and prev.itemID) or (cat and cat.itemID) or nil,
             addedAt = (prev and prev.addedAt and prev.addedAt > 0) and prev.addedAt or now,
         }
     end
 
-    charDB.professions[normProf], charDB.lastFullScan = { recipes = profMap, scannedAt = now }, now
+    local prevProf = type(charDB.professions[normProf]) == "table" and charDB.professions[normProf] or nil
+    local finalRank = math.max(tonumber(rank) or 0, (prevProf and tonumber(prevProf.rank)) or 0)
+    local finalMaxRank = math.max(tonumber(maxRank) or 0, (prevProf and tonumber(prevProf.maxRank)) or 0)
+    local finalSkillLine = (tonumber(skillLineID) or 0) > 0 and tonumber(skillLineID) or (prevProf and prevProf.skillLineID) or nil
+    charDB.professions[normProf] = { recipes = profMap, scannedAt = now, rank = finalRank, maxRank = finalMaxRank, skillLineID = finalSkillLine }
+    charDB.lastFullScan = now
+
     local _, newHash = NS.HydrateLocalCatalogToShard()
     local me = NS.GetLocalPlayerKey()
     if me then local rec = ensureCrafterRecord(me); rec.profession = normProf; rec.professions[normProf] = true end
@@ -768,15 +821,29 @@ local function commitScannedProfession(profName, scannedRecipes, forceBroadcast)
     return queued, #scannedRecipes, normProf
 end
 
+local function isExternalTradeSkill()
+    if type(IsTradeSkillLinked) == "function" then local ok, res = pcall(IsTradeSkillLinked); if ok and res then return true end end
+    if type(C_TradeSkillUI) == "table" then
+        if type(C_TradeSkillUI.IsTradeSkillLinked) == "function" then local ok, res = pcall(C_TradeSkillUI.IsTradeSkillLinked); if ok and res then return true end end
+        if type(C_TradeSkillUI.IsTradeSkillGuild) == "function" then local ok, res = pcall(C_TradeSkillUI.IsTradeSkillGuild); if ok and res then return true end end
+    end
+    return false
+end
+
 local function scanLegacyAPI(numFn, infoFn, lineFn, defaultProf, recLinkFn, itemLinkFn, numReagFn, reagInfoFn, isCraft, forceBroadcast)
     if type(numFn) ~= "function" or type(infoFn) ~= "function" then return 0, 0 end
+    if (not isCraft) and isExternalTradeSkill() then return 0, 0 end
+    if (not isCraft) and type(ExpandTradeSkillSubClass) == "function" then pcall(ExpandTradeSkillSubClass, 0) end
     local okNum, rawNum = pcall(numFn)
     local total = (okNum and tonumber(rawNum)) or 0
     if total <= 0 then return 0, 0 end
 
-    local profName = defaultProf
+    local profName, profRank, profMaxRank = defaultProf, 0, 0
     if type(lineFn) == "function" then
-        local okL, ln = pcall(lineFn); if okL and type(ln) == "string" and ln ~= "" and ln ~= "UNKNOWN" then profName = ln end
+        local okL, ln, rk, mrk = pcall(lineFn)
+        if okL and type(ln) == "string" and ln ~= "" and ln ~= "UNKNOWN" then
+            profName, profRank, profMaxRank = ln, tonumber(rk) or 0, tonumber(mrk) or 0
+        end
     end
 
     local recipes, seen = {}, {}
@@ -805,33 +872,76 @@ local function scanLegacyAPI(numFn, infoFn, lineFn, defaultProf, recLinkFn, item
         end
     end
     if #recipes == 0 then return 0, 0 end
-    return commitScannedProfession(profName, recipes, forceBroadcast)
+    return commitScannedProfession(profName, recipes, forceBroadcast, profRank, profMaxRank)
 end
 
 function NS.ScanTradeSkill(f) return scanLegacyAPI(GetNumTradeSkills, GetTradeSkillInfo, GetTradeSkillLine, "TradeSkill", GetTradeSkillRecipeLink, GetTradeSkillItemLink, GetTradeSkillNumReagents, GetTradeSkillReagentInfo, false, f) end
 function NS.ScanCraft(f) return scanLegacyAPI(GetNumCrafts, GetCraftInfo, GetCraftDisplaySkillLine, "Enchanting", GetCraftRecipeLink, GetCraftItemLink, GetCraftNumReagents, GetCraftReagentInfo, true, f) end
 
 function NS.ScanModernTradeSkill(forceBroadcast)
-    if type(C_TradeSkillUI) ~= "table" or not C_TradeSkillUI.GetAllRecipeIDs or not C_TradeSkillUI.GetRecipeInfo then return 0, 0 end
-    if C_TradeSkillUI.IsTradeSkillReady then local ok, rdy = pcall(C_TradeSkillUI.IsTradeSkillReady); if not ok or not rdy then return 0, 0 end end
-    local okIDs, recipeIDs = pcall(C_TradeSkillUI.GetAllRecipeIDs)
-    if not okIDs or type(recipeIDs) ~= "table" or #recipeIDs == 0 then return 0, 0 end
+    if type(C_TradeSkillUI) ~= "table" or not C_TradeSkillUI.GetRecipeInfo then return 0, 0 end
+    if isExternalTradeSkill() then return 0, 0 end
 
-    local profName = ""
-    for _, getter in ipairs({
-        function() local ok, i = pcall(C_TradeSkillUI.GetBaseProfessionInfo); return ok and type(i) == "table" and (i.professionName or i.name) end,
-        function() local ok, i = pcall(C_TradeSkillUI.GetChildProfessionInfo); return ok and type(i) == "table" and (i.parentProfessionName or i.professionName or i.name) end,
-        function() local ok, _, ln = pcall(C_TradeSkillUI.GetTradeSkillLine); return ok and ln end,
-    }) do
-        local ok, c = pcall(getter)
-        if ok and type(c) == "string" and c ~= "" and c ~= "UNKNOWN" then profName = c; break end
+    local recipeIDs = nil
+    if type(C_TradeSkillUI.GetAllRecipeIDs) == "function" then
+        local okIDs, ids = pcall(C_TradeSkillUI.GetAllRecipeIDs)
+        if okIDs and type(ids) == "table" and #ids > 0 then recipeIDs = ids end
+    end
+    if (not recipeIDs or #recipeIDs == 0) and type(C_TradeSkillUI.GetFilteredRecipeIDs) == "function" then
+        local okIDs, ids = pcall(C_TradeSkillUI.GetFilteredRecipeIDs)
+        if okIDs and type(ids) == "table" and #ids > 0 then recipeIDs = ids end
+    end
+    if not recipeIDs or #recipeIDs == 0 then return 0, 0 end
+
+    local profName, profRank, profMaxRank, skillLineID = "", 0, 0, nil
+    local function tryProfInfo(fn)
+        if type(fn) ~= "function" then return end
+        local ok, info = pcall(fn)
+        if ok and type(info) == "table" then
+            local cand = info.parentProfessionName or info.professionName or info.name
+            if type(cand) == "string" and cand ~= "" and cand ~= "UNKNOWN" then
+                if profName == "" or (not NS.IsKnownProfession(profName) and NS.IsKnownProfession(cand)) then
+                    profName = cand
+                end
+            end
+            if (tonumber(info.skillLevel) or 0) > profRank then profRank = tonumber(info.skillLevel) or 0 end
+            if (tonumber(info.maxSkillLevel) or 0) > profMaxRank then profMaxRank = tonumber(info.maxSkillLevel) or 0 end
+            if not skillLineID and (tonumber(info.parentProfessionID) or tonumber(info.professionID)) then
+                skillLineID = tonumber(info.parentProfessionID) or tonumber(info.professionID)
+            end
+        end
+    end
+    tryProfInfo(C_TradeSkillUI.GetBaseProfessionInfo)
+    tryProfInfo(C_TradeSkillUI.GetChildProfessionInfo)
+    if (profName == "" or not NS.IsKnownProfession(profName)) and type(C_TradeSkillUI.GetTradeSkillLine) == "function" then
+        local ok, slID, ln, rk, mrk = pcall(C_TradeSkillUI.GetTradeSkillLine)
+        if ok then
+            if type(ln) == "string" and ln ~= "" and ln ~= "UNKNOWN" and (profName == "" or NS.IsKnownProfession(ln)) then profName = ln end
+            if (tonumber(rk) or 0) > profRank then profRank = tonumber(rk) or 0 end
+            if (tonumber(mrk) or 0) > profMaxRank then profMaxRank = tonumber(mrk) or 0 end
+            if not skillLineID and tonumber(slID) then skillLineID = tonumber(slID) end
+        end
     end
     if profName == "" then profName = "TradeSkill" end
 
-    local recipes, seen = {}, {}
+    local rawInfos, hasLearnedBool = {}, false
     for _, recipeID in ipairs(recipeIDs) do
         local okI, info = pcall(C_TradeSkillUI.GetRecipeInfo, recipeID)
-        if okI and type(info) == "table" and info.learned == true and type(info.name) == "string" and info.name ~= "" then
+        if okI and type(info) == "table" and info.isRecraft ~= true and info.isDummyRecipe ~= true
+            and info.type ~= "header" and info.type ~= "subheader"
+            and type(info.name) == "string" and info.name ~= ""
+        then
+            if type(info.learned) == "boolean" then hasLearnedBool = true end
+            rawInfos[#rawInfos + 1] = { id = info.recipeID or recipeID, info = info }
+        end
+    end
+
+    local recipes, seen = {}, {}
+    for _, entry in ipairs(rawInfos) do
+        local recipeID, info = entry.id, entry.info
+        local isLearned = hasLearnedBool and (info.learned == true)
+            or ((not hasLearnedBool) and info.learned ~= false and info.learned ~= 0 and info.disabled ~= true)
+        if isLearned then
             local clean = sanitizeRecipeName(info.name)
             if clean ~= "" and not seen[clean] then
                 seen[clean] = true
@@ -862,11 +972,52 @@ function NS.ScanModernTradeSkill(forceBroadcast)
         end
     end
     if #recipes == 0 then return 0, 0 end
-    return commitScannedProfession(profName, recipes, forceBroadcast)
+    return commitScannedProfession(profName, recipes, forceBroadcast, profRank, profMaxRank, skillLineID)
 end
 
 local function scanActiveTradeSkill(f) local q, c = NS.ScanTradeSkill(f); if (c or 0) > 0 then return q, c end; return NS.ScanModernTradeSkill(f) end
 function NS.ScanOpenProfession(f) local q1, c1 = scanActiveTradeSkill(f); local q2, c2 = NS.ScanCraft(f); return (q1 or 0) + (q2 or 0), (c1 or 0) + (c2 or 0) end
+
+function NS.GetScanDiagnostics()
+    local charDB, shard, shardKey = NS.EnsureCharDB(), NS.GetActiveShard()
+    local me = NS.GetLocalPlayerKey()
+    local localCat = NS.GetLocalCatalog()
+    local localCount = 0; for _ in pairs(localCat) do localCount = localCount + 1 end
+    local shardMe = me and shard.crafters[me] or nil
+    local shardMeCount = 0
+    if type(shardMe) == "table" and type(shardMe.recipes) == "table" then
+        for _, on in pairs(shardMe.recipes) do if on then shardMeCount = shardMeCount + 1 end end
+    end
+    local profs = NS.GetPlayerCraftingProfessions()
+    local profLabels = {}
+    for i = 1, #profs do profLabels[i] = profs[i].name .. "(" .. tostring(profs[i].rank or 0) .. ")" end
+
+    local modReady, modAll, modFilt, modBase, modChild, sampleRec = "n/a", 0, 0, "nil", "nil", "none"
+    if type(C_TradeSkillUI) == "table" then
+        if C_TradeSkillUI.IsTradeSkillReady then local ok, r = pcall(C_TradeSkillUI.IsTradeSkillReady); modReady = ok and tostring(r) or "err" end
+        local ids = nil
+        if C_TradeSkillUI.GetAllRecipeIDs then local ok, t = pcall(C_TradeSkillUI.GetAllRecipeIDs); if ok and type(t) == "table" then modAll = #t; ids = t end end
+        if C_TradeSkillUI.GetFilteredRecipeIDs then local ok, t = pcall(C_TradeSkillUI.GetFilteredRecipeIDs); if ok and type(t) == "table" then modFilt = #t; if not ids or #ids == 0 then ids = t end end end
+        if C_TradeSkillUI.GetBaseProfessionInfo then local ok, t = pcall(C_TradeSkillUI.GetBaseProfessionInfo); if ok and type(t) == "table" then modBase = tostring(t.parentProfessionName or t.professionName or t.name or "?") end end
+        if C_TradeSkillUI.GetChildProfessionInfo then local ok, t = pcall(C_TradeSkillUI.GetChildProfessionInfo); if ok and type(t) == "table" then modChild = tostring(t.parentProfessionName or t.professionName or t.name or "?") end end
+        if ids and ids[1] and C_TradeSkillUI.GetRecipeInfo then
+            local ok, r = pcall(C_TradeSkillUI.GetRecipeInfo, ids[1])
+            if ok and type(r) == "table" then sampleRec = tostring(ids[1]) .. ":" .. tostring(r.name) .. "(learned=" .. tostring(r.learned) .. ")" end
+        end
+    end
+    local legNum, legLine, crNum = 0, "nil", 0
+    if type(GetNumTradeSkills) == "function" then local ok, n = pcall(GetNumTradeSkills); if ok then legNum = tonumber(n) or 0 end end
+    if type(GetTradeSkillLine) == "function" then local ok, l = pcall(GetTradeSkillLine); if ok and l then legLine = tostring(l) end end
+    if type(GetNumCrafts) == "function" then local ok, n = pcall(GetNumCrafts); if ok then crNum = tonumber(n) or 0 end end
+
+    local lines = {
+        string.format("v%s | shard=%s | me=%s | charDB=%d | shardMe=%d", tostring(NS.VERSION), tostring(shardKey), tostring(me), localCount, shardMeCount),
+        string.format("MyProfs: %s", #profLabels > 0 and table.concat(profLabels, ", ") or "(none)"),
+        string.format("Modern C_TradeSkillUI: ready=%s allIDs=%d filtIDs=%d base=%s child=%s sample=%s", modReady, modAll, modFilt, modBase, modChild, sampleRec),
+        string.format("Legacy: numTS=%d line=%s numCraft=%d | lastScan=%s", legNum, legLine, crNum, tostring(NS.lastScanSummary or "none")),
+    }
+    return lines
+end
 
 -- Manual Linking, Guild Roster & Persistent Trade Chat Parser
 function NS.LinkRecipe(recipeInput, profession, reagentsInput)
@@ -1775,7 +1926,11 @@ end
 
 local function scheduleDelayedScan(fn)
     fn(false)
-    if type(C_Timer) == "table" and type(C_Timer.After) == "function" then C_Timer.After(0.25, function() fn(false) end) end
+    if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+        C_Timer.After(0.25, function() fn(false) end)
+        C_Timer.After(0.75, function() fn(false) end)
+        C_Timer.After(1.50, function() fn(false) end)
+    end
 end
 
 local SYNC_EVENTS = {
@@ -1801,8 +1956,12 @@ local SYNC_EVENTS = {
     GUILD_ROSTER_UPDATE = function() NS.ReconcileGuildRoster() end,
     CHAT_MSG_ADDON = function(p, m, c, s) NS.HandleAddonMessage(p, m, c, s) end,
     TRADE_SKILL_SHOW = function() scheduleDelayedScan(scanActiveTradeSkill) end,
+    TRADE_SKILL_LIST_UPDATE = function() scanActiveTradeSkill(false) end,
     TRADE_SKILL_UPDATE = function() scanActiveTradeSkill(false) end,
-    TRADE_SKILL_DATA_SOURCE_CHANGED = function() scanActiveTradeSkill(false) end,
+    TRADE_SKILL_DATA_SOURCE_INITIALIZING = function() scheduleDelayedScan(scanActiveTradeSkill) end,
+    TRADE_SKILL_DATA_SOURCE_CHANGED = function() scheduleDelayedScan(scanActiveTradeSkill) end,
+    TRADE_SKILL_DETAILS_UPDATE = function() scanActiveTradeSkill(false) end,
+    NEW_RECIPE_LEARNED = function() scheduleDelayedScan(scanActiveTradeSkill) end,
     CRAFT_SHOW = function() scheduleDelayedScan(NS.ScanCraft) end,
     CRAFT_UPDATE = function() NS.ScanCraft(false) end,
     CHAT_MSG_CHANNEL = function(msg, sender, _, chName, _, _, _, _, chBase)

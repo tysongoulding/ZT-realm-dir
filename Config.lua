@@ -2,7 +2,7 @@ local ADDON_NAME, NS = ...
 if type(NS) ~= "table" then NS = {} end
 
 NS.ADDON_NAME = ADDON_NAME or "ZT-realm-dir"
-NS.VERSION = "1.0.0"
+NS.VERSION = "1.0.1"
 NS.ICON_TEXTURE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon"
 NS.PREFIX = "ZTRDIR"
 NS.CUSTOM_CHANNEL_NAME = "ZTRealmDir"
@@ -78,14 +78,40 @@ function NS.SafeRegisterEvent(frame, eventName)
     end
 end
 
+local PROF_ALIASES = {
+    armorsmith = "Blacksmithing", armorsmithing = "Blacksmithing",
+    weaponsmith = "Blacksmithing", weaponsmithing = "Blacksmithing",
+    ["gnomish engineering"] = "Engineering", ["goblin engineering"] = "Engineering",
+    ["dragonscale leatherworking"] = "Leatherworking",
+    ["elemental leatherworking"] = "Leatherworking",
+    ["tribal leatherworking"] = "Leatherworking",
+    ["potion master"] = "Alchemy", ["elixir master"] = "Alchemy", ["transmutation master"] = "Alchemy",
+}
+local function resolveKnownProfession(cleaned)
+    if cleaned == "" then return nil end
+    local lower = cleaned:lower()
+    if PROF_BY_LOWER[lower] then return PROF_BY_LOWER[lower] end
+    if PROF_ALIASES[lower] then return PROF_ALIASES[lower] end
+    local padded = " " .. lower:gsub("[^%a]+", " ") .. " "
+    for i = 1, #NS.PROFESSIONS do
+        local p = NS.PROFESSIONS[i]
+        if padded:find(" " .. p:lower() .. " ", 1, true) then return p end
+    end
+    for alias, canon in pairs(PROF_ALIASES) do
+        if padded:find(" " .. alias .. " ", 1, true) then return canon end
+    end
+    return nil
+end
+
 function NS.NormalizeProfession(prof)
     local cleaned = trim(prof)
-    return cleaned ~= "" and (PROF_BY_LOWER[cleaned:lower()] or cleaned) or nil
+    if cleaned == "" then return nil end
+    return resolveKnownProfession(cleaned) or cleaned
 end
 
 function NS.IsKnownProfession(prof)
     local cleaned = trim(prof)
-    return cleaned ~= "" and PROF_BY_LOWER[cleaned:lower()] ~= nil
+    return cleaned ~= "" and resolveKnownProfession(cleaned) ~= nil
 end
 
 function NS.NormalizeServiceCategory(cat)
@@ -122,7 +148,7 @@ function NS.NormalizeSpotlightCategory(cat)
     local cleaned = trim(cat)
     if cleaned == "" then return nil end
     local l = cleaned:lower()
-    return PROF_BY_LOWER[l] or SVC_CAT_BY_LOWER[l] or cleaned
+    return resolveKnownProfession(cleaned) or SVC_CAT_BY_LOWER[l] or cleaned
 end
 
 function NS.GetNormalizedRealm()

@@ -642,6 +642,12 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
         local res = NS.TriggerManualSync(); local sm = (res and res.statusText) or "Synced - open a prof to scan"
         call(NS.MainFrame and NS.MainFrame.syncStatusText, "SetText", "|cff94a3b8" .. sm .. "|r")
         printMsg(sm .. " [" .. tostring(res.shardKey) .. ", " .. tostring(res.scannedPackets) .. " delta packet(s) queued]."); return true
+    elseif cmd == "debug" or cmd == "diag" then
+        if type(NS.GetScanDiagnostics) == "function" then
+            for _, line in ipairs(NS.GetScanDiagnostics()) do printMsg(line) end
+            return true
+        end
+        return false
     elseif cmd == "link" then
         local rec, prof, mats = parseLinkSlashArgs(rest)
         if rec == "" then printMsg("Usage: /ztrd link <link or name> [prof: <Profession>] [mats: <mat1 xN, mat2 xM>]"); return false end
@@ -652,7 +658,7 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
         local ok, res = NS.UnlinkRecipe(rest)
         printMsg(ok and ("Unlinked recipe '" .. tostring(res) .. "'.") or "Recipe not found in linked recipes."); return ok
     elseif cmd == "spot" then return handleSpotSlash(rest, pubKeyHexOverride) end
-    printMsg("Commands: /ztrealmdir (/ztrd, /rd) | /ztrd services | /ztrd service <cat> | <title> [| <role> | <fee>] | /ztrd tips | /ztrd settings | /ztrd spotpaste | /ztrd link <link/name> [mats: ...] | /ztrd scan | /ztrd join | /ztrd spot ...")
+    printMsg("Commands: /ztrealmdir (/ztrd, /rd) | /ztrd services | /ztrd service <cat> | <title> [| <role> | <fee>] | /ztrd tips | /ztrd settings | /ztrd spotpaste | /ztrd link <link/name> [mats: ...] | /ztrd scan | /ztrd debug | /ztrd join | /ztrd spot ...")
     return false
 end
 
@@ -661,7 +667,9 @@ SlashCmdList = type(SlashCmdList) == "table" and SlashCmdList or {}
 SlashCmdList["ZTREALMDIR"] = function(msg) NS.HandleSlashCommand(msg) end
 
 local uiInitFrame = CreateFrame("Frame")
-for _, ev in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "SKILL_LINES_CHANGED", "SPELLS_CHANGED", "PLAYER_REGEN_ENABLED" }) do uiInitFrame:RegisterEvent(ev) end
+for _, ev in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "SKILL_LINES_CHANGED", "SPELLS_CHANGED", "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "PLAYER_REGEN_ENABLED" }) do
+    if NS.SafeRegisterEvent then NS.SafeRegisterEvent(uiInitFrame, ev) else pcall(uiInitFrame.RegisterEvent, uiInitFrame, ev) end
+end
 uiInitFrame:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_LOGIN" then NS.BuildUI(false); NS.BuildMinimapButton(false); NS.RefreshMyProfessionButtons()
     elseif NS.MainFrame then NS.RefreshMyProfessionButtons() end

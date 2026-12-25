@@ -293,6 +293,13 @@ local function createMyProfPillButton(parent, slotIndex)
         end
     end)
     btn:SetScript("OnLeave", function(self) self._hovered = false; updateBackdropColors(self, THEME.btnPillBg, THEME.btnPillBorder); hideTooltip() end)
+    btn:SetScript("PostClick", function(self)
+        if self._skillLineID and type(C_TradeSkillUI) == "table" and type(C_TradeSkillUI.OpenTradeSkill) == "function" then
+            if type(ProfessionsFrame) ~= "table" or not ProfessionsFrame:IsShown() then
+                pcall(C_TradeSkillUI.OpenTradeSkill, self._skillLineID)
+            end
+        end
+    end)
     btn:Hide(); return btn
 end
 
@@ -313,7 +320,7 @@ function NS.RefreshMyProfessionButtons()
     end
     local function clearSlot(b)
         if not b then return end
-        b._profName, b._profRank, b._profMaxRank = nil, 0, 0
+        b._profName, b._profRank, b._profMaxRank, b._skillLineID = nil, 0, 0, nil
         call(b, "SetAttribute", "type", nil); call(b, "SetAttribute", "spell", nil); b:Hide()
     end
     if count == 0 then for s = 1, MAX_MY_PROF_SLOTS do clearSlot(mainFrame.myProfButtons[s]) end; call(mainFrame.myProfEmptyText, "Show"); return true, profs end
@@ -336,7 +343,7 @@ function NS.RefreshMyProfessionButtons()
         local btn = mainFrame.myProfButtons[s]
         if s <= count then
             local p = profs[s]; local r, mr = tonumber(p.rank) or 0, tonumber(p.maxRank) or 0
-            btn._profName, btn._profRank, btn._profMaxRank = p.name, r, mr
+            btn._profName, btn._profRank, btn._profMaxRank, btn._skillLineID = p.name, r, mr, p.skillLineID
             btn:SetIcon(PROFESSION_ICONS[p.name] or PROFESSION_ICONS.All)
             btn:SetText(((not useCompact) and r > 0) and ("|cfff1f5f9" .. p.name .. "|r |cff94a3b8(" .. r .. ")|r") or ("|cfff1f5f9" .. p.name .. "|r"))
             local w, meas = chosenW[s], tonumber(call(btn.label, "GetStringWidth")) or 0
@@ -889,7 +896,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.0.0")
+    local cur = tostring(NS.VERSION or "1.0.1")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end

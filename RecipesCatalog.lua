@@ -2532,7 +2532,7 @@ NS.CATALOG_RAW = RAW
 
 local catalogMap = nil
 local catalogList = nil
-local reagentIdByName = nil
+local catalogMap, catalogList, catalogBySpellID, reagentIdByName = nil, nil, nil, nil
 
 function NS.BuildCatalogIndex()
     if catalogMap and catalogList then
@@ -2540,6 +2540,7 @@ function NS.BuildCatalogIndex()
     end
     catalogMap = {}
     catalogList = {}
+    catalogBySpellID = {}
     reagentIdByName = {}
     for i = 1, #R do
         local rname = R[i]
@@ -2583,6 +2584,9 @@ function NS.BuildCatalogIndex()
         }
         catalogMap[key] = rec
         catalogList[#catalogList + 1] = rec
+        if rec.spellID and rec.spellID > 0 and not catalogBySpellID[rec.spellID] then
+            catalogBySpellID[rec.spellID] = rec
+        end
     end
     NS.RecipeCatalog = catalogMap
     NS.RecipeCatalogList = catalogList
@@ -2609,6 +2613,13 @@ function NS.GetCatalogRecipeById(id)
     if idx ~= num or idx < 1 then return nil end
     local _, list = NS.BuildCatalogIndex()
     return list[idx]
+end
+
+function NS.GetCatalogRecipeBySpellID(spellID)
+    local num = tonumber(spellID)
+    if not num or num <= 0 then return nil end
+    NS.BuildCatalogIndex()
+    return catalogBySpellID and catalogBySpellID[math.floor(num)] or nil
 end
 
 function NS.GetCatalogReagentItemID(reagentName)

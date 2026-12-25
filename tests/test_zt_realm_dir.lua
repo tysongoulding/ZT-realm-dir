@@ -2511,8 +2511,8 @@ runTest("14. v0.4.2 Fixes: Non-Overlapping Rows, Sleek Yellow Auto-Hiding Scroll
     mockState.crafts = {}
     mockState.afterTimers = {}
     NS.SyncFrame:FireEvent("CRAFT_SHOW")
-    assertEqual(#mockState.afterTimers, 1, "CRAFT_SHOW scheduled 0.25s retry timer")
-    assertEqual(mockState.afterTimers[1].delay, 0.25, "retry delay is 0.25s")
+    assertEqual(#mockState.afterTimers, 3, "CRAFT_SHOW scheduled 0.25s/0.75s/1.50s retry timers")
+    assertEqual(mockState.afterTimers[1].delay, 0.25, "first retry delay is 0.25s")
 
     -- Simulate async payload arriving just before CRAFT_UPDATE / timer callback
     mockState.craftLine = "Enchanting"
@@ -3923,7 +3923,7 @@ end)
 -- ============================================================================
 runTest("19. v1.0.0: Professions & Services Hub (12 Categories, Presets, SVC/SVCD P2P, Relay, Role Filter, UI & PQC Service Spotlights)", function()
     resetAddonState()
-    assertEqual(NS.VERSION, "1.0.0", "NS.VERSION bumped to 1.0.0")
+    assertTrue(type(NS.VERSION) == "string" and NS.VERSION:match("^%d+%.%d+%.%d+$") ~= nil, "NS.VERSION is valid SemVer")
 
     -- 1. All 12 Service Categories, O(1) lookup, Icons & Curated 1-Click Presets
     local expectedCats = {
@@ -4225,6 +4225,114 @@ runTest("19. v1.0.0: Professions & Services Hub (12 Categories, Presets, SVC/SVC
     NS.SelectServiceCategory("Keys")
     assertEqual(f.profSpotlightCard.titleText:GetText(), "|cffffd100KEYS SPOTLIGHT|r", "bottom-left card dynamically switches to KEYS SPOTLIGHT")
     assertTrue(f.profSpotlightCard.playerText:GetText():find("Keymaster", 1, true) ~= nil, "bottom-left card displays spotlighted Keymaster")
+end)
+
+-- ============================================================================
+-- Test 20: v1.0.1 WoW: Forever ProfessionsFrame / C_TradeSkillUI Hardening
+-- ============================================================================
+runTest("20. v1.0.1: Classic/Forever Prefixed Profession Names, TRADE_SKILL_LIST_UPDATE, C_TradeSkillUI & /ztrd debug", function()
+    resetAddonState()
+    mockState.playerName = "Zerotier"
+    mockState.realmName = "ForeverNormal"
+    mockState.faction = "Horde"
+
+    -- 1. Expansion/rank/spec-prefixed profession names normalize cleanly while excluding gathering
+    assertEqual(NS.NormalizeProfession("Classic Blacksmithing"), "Blacksmithing", "Classic Blacksmithing -> Blacksmithing")
+    assertEqual(NS.NormalizeProfession("Forever Alchemy"), "Alchemy", "Forever Alchemy -> Alchemy")
+    assertEqual(NS.NormalizeProfession("Master Enchanting"), "Enchanting", "Master Enchanting -> Enchanting")
+    assertEqual(NS.NormalizeProfession("Armorsmith"), "Blacksmithing", "Armorsmith -> Blacksmithing")
+    assertEqual(NS.NormalizeProfession("Goblin Engineering"), "Engineering", "Goblin Engineering -> Engineering")
+    assertEqual(NS.IsKnownProfession("Classic Blacksmithing"), true, "IsKnownProfession true for Classic Blacksmithing")
+    assertEqual(NS.IsKnownProfession("Classic Mining"), false, "IsKnownProfession false for Classic Mining")
+    assertEqual(NS.IsKnownProfession("Herbalism"), false, "IsKnownProfession false for Herbalism")
+    assertEqual(NS.IsKnownProfession("First Aid"), false, "IsKnownProfession false for First Aid")
+
+    -- 2. Modern WoW: Forever C_TradeSkillUI scan when:
+    --    - GetNumTradeSkills() == 0 (modern ProfessionsFrame only)
+    --    - IsTradeSkillReady() returns false even though GetAllRecipeIDs() is populated
+    --    - GetBaseProfessionInfo() returns "Classic Blacksmithing" with skillLevel 300/300
+    --    - Triggered via TRADE_SKILL_LIST_UPDATE (not TRADE_SKILL_UPDATE)
+    --    - Recipe matches by spellID (1252349 = Martyr's Legplates)
+    mockState.tradeSkills = {}
+    local origC_TradeSkillUI = _G.C_TradeSkillUI
+    local origGetProfessions = _G.GetProfessions
+    local origGetProfessionInfo = _G.GetProfessionInfo
+
+    _G.GetProfessions = function() return 1, 2 end
+    _G.GetProfessionInfo = function(idx)
+        if idx == 1 then return "Classic Blacksmithing", nil, 300, 300, 1, 0, 164 end
+        if idx == 2 then return "Classic Mining", nil, 300, 300, 1, 0, 186 end
+    end
+
+    local profs = NS.GetPlayerCraftingProfessions()
+    assertEqual(#profs, 1, "GetPlayerCraftingProfessions detects Classic Blacksmithing and excludes Classic Mining")
+    assertEqual(profs[1].name, "Blacksmithing", "Detected canonical Blacksmithing")
+    assertEqual(profs[1].rank, 300, "Detected rank 300")
+    assertEqual(profs[1].skillLineID, 164, "Captured skillLineID 164")
+
+    _G.C_TradeSkillUI = {
+        IsTradeSkillReady = function() return false end,
+        IsTradeSkillLinked = function() return false end,
+        IsTradeSkillGuild = function() return false end,
+        GetBaseProfessionInfo = function()
+            return { professionID = 164, professionName = "Classic Blacksmithing", skillLevel = 300, maxSkillLevel = 300 }
+        end,
+        GetAllRecipeIDs = function() return { 1252349, 16729, 999999 } end,
+        GetRecipeInfo = function(id)
+            if id == 1252349 then return { recipeID = 1252349, name = "Martyr's Legplates", learned = true, outputItemID = 250600 } end
+            if id == 16729 then return { recipeID = 16729, name = "Lionheart Helm", learned = true, outputItemID = 12640 } end
+            if id == 999999 then return { recipeID = 999999, name = "Unlearned Pattern", learned = false } end
+        end,
+    }
+
+    -- Fire TRADE_SKILL_LIST_UPDATE!
+    NS.SyncFrame:FireEvent("TRADE_SKILL_LIST_UPDATE")
+
+    local f = NS.BuildUI(true)
+    NS.SelectProfession("Blacksmithing")
+    local qRes = NS.QueryDirectory({ query = "mart", profession = "Blacksmithing" })
+    assertEqual(#qRes.recipes, 1, "Martyr's Legplates found under Blacksmithing sidebar after scanning Classic Blacksmithing")
+    assertEqual(qRes.recipes[1].name, "Martyr's Legplates", "Exact recipe name matched")
+    assertEqual(qRes.recipes[1].onlineCount, 1, "Local player shows 1 online crafter for Martyr's Legplates")
+    assertEqual(qRes.recipes[1].crafters[1].name, "zerotier-forevernormal", "Local player listed as crafter")
+
+    -- Verify unlearned recipe was NOT scanned
+    local shard = NS.GetActiveShard()
+    assertEqual(shard.crafters["zerotier-forevernormal"].recipes["Unlearned Pattern"], nil, "Unlearned recipe excluded")
+    assertEqual(shard.crafters["zerotier-forevernormal"].recipes["Lionheart Helm"], true, "Lionheart Helm scanned")
+
+    -- 3. Verify linked trade skill from another player is NOT scanned as local player's recipes
+    _G.C_TradeSkillUI.IsTradeSkillLinked = function() return true end
+    _G.C_TradeSkillUI.GetAllRecipeIDs = function() return { 20034 } end
+    _G.C_TradeSkillUI.GetBaseProfessionInfo = function() return { professionName = "Classic Enchanting" } end
+    _G.C_TradeSkillUI.GetRecipeInfo = function(id)
+        if id == 20034 then return { recipeID = 20034, name = "Enchant Weapon - Crusader", learned = true } end
+    end
+    NS.SyncFrame:FireEvent("TRADE_SKILL_LIST_UPDATE")
+    assertEqual(shard.crafters["zerotier-forevernormal"].recipes["Enchant Weapon - Crusader"], nil, "Other player's linked trade skill ignored")
+
+    -- 4. Verify GetFilteredRecipeIDs fallback + nil-learned build fallback + majority-vote catalog profession inference
+    _G.C_TradeSkillUI.IsTradeSkillLinked = function() return false end
+    _G.C_TradeSkillUI.GetAllRecipeIDs = function() return {} end
+    _G.C_TradeSkillUI.GetFilteredRecipeIDs = function() return { 20034 } end
+    _G.C_TradeSkillUI.GetBaseProfessionInfo = function() return { professionName = "UNKNOWN" } end
+    _G.C_TradeSkillUI.GetRecipeInfo = function(id)
+        if id == 20034 then return { recipeID = 20034, name = "Enchant Weapon - Crusader" } end -- learned == nil!
+    end
+    NS.SyncFrame:FireEvent("TRADE_SKILL_LIST_UPDATE")
+    assertEqual(shard.crafters["zerotier-forevernormal"].recipes["Enchant Weapon - Crusader"], true, "GetFilteredRecipeIDs + nil-learned fallback scanned Crusader")
+    assertEqual(ZTRealmDirCharDB.professions["Enchanting"] ~= nil, true, "Profession inferred as Enchanting from RecipesCatalog")
+
+    -- 5. /ztrd debug diagnostics command works cleanly
+    local diagLines = NS.GetScanDiagnostics()
+    assertTrue(#diagLines >= 4, "GetScanDiagnostics returns 4 diagnostic lines")
+    assertTrue(diagLines[1]:find("charDB=3", 1, true) ~= nil, "Diagnostics reports charDB=3 scanned recipes")
+    assertEqual(NS.HandleSlashCommand("debug"), true, "/ztrd debug succeeded")
+
+    -- Restore mocks
+    _G.C_TradeSkillUI = origC_TradeSkillUI
+    _G.GetProfessions = origGetProfessions
+    _G.GetProfessionInfo = origGetProfessionInfo
 end)
 
 -- ============================================================================
