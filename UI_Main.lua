@@ -1078,7 +1078,7 @@ function NS.RefreshCharacterProgressCard(query, scope, res)
         end
     end
 
-    -- Render 5-tier proportional stacked bar with inverse-color "#/# - #%" inside solid vs shadow
+    -- Render 5-tier proportional stacked bar with inverse-color "#/# #%" inside solid vs shadow
     local barTrackW = 448
     local segGap = 3
     local activeTiers = {}
@@ -1091,8 +1091,14 @@ function NS.RefreshCharacterProgressCard(query, scope, res)
     for i = 1, nSeg do
         local td = activeTiers[i]
         local pctInt = td.total > 0 and math.floor(((td.learned / td.total) * 100) + 0.5) or 0
-        labels[i] = string.format("%d/%d - %d%%", td.learned, td.total, pctInt)
-        minWs[i] = math.max(50, math.floor(#labels[i] * 5.4 + 8))
+        labels[i] = string.format("%d/%d %d%%", td.learned, td.total, pctInt)
+        local seg = card.barSegments[i]
+        local meas = 0
+        if seg and seg.shadowLabel then
+            seg.shadowLabel:SetText(labels[i])
+            meas = tonumber(call(seg.shadowLabel, "GetStringWidth")) or 0
+        end
+        minWs[i] = math.max(40, math.floor(#labels[i] * 5.6 + 8), meas > 0 and (math.ceil(meas) + 8) or 0)
         sumMinW = sumMinW + minWs[i]
     end
     local extraW = math.max(0, usableW - sumMinW)
@@ -1106,9 +1112,9 @@ function NS.RefreshCharacterProgressCard(query, scope, res)
             local share = (activeProf.total > 0) and (td.total / activeProf.total) or (1 / math.max(1, nSeg))
             local segW
             if i == nSeg then
-                segW = math.max(46, usableW - assignedW)
+                segW = math.max(38, usableW - assignedW)
             elseif sumMinW > usableW then
-                segW = math.max(46, math.floor((usableW * (minWs[i] / sumMinW)) + 0.5))
+                segW = math.max(38, math.floor((usableW * (minWs[i] / sumMinW)) + 0.5))
             else
                 segW = minWs[i] + math.floor((extraW * share) + 0.5)
             end
@@ -1306,7 +1312,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.1.1")
+    local cur = tostring(NS.VERSION or "1.1.2")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end
