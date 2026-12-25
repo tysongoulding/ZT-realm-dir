@@ -4,7 +4,7 @@ if type(NS) ~= "table" then
 end
 
 NS.ADDON_NAME = ADDON_NAME or "ProfDir"
-NS.VERSION = "0.5.1"
+NS.VERSION = "0.6.0"
 NS.PREFIX = "PROFDIR"
 
 NS.QUALITY_COLORS = {

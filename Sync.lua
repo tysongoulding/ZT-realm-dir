@@ -116,6 +116,9 @@ local function ensureShardStructure(shard, shardKey)
     elseif type(shard.snapshotMeta.version) ~= "number" then
         shard.snapshotMeta.version = 0
     end
+    if type(shard.adminTips) ~= "table" then
+        shard.adminTips = {}
+    end
     if type(shard.settings) ~= "table" then
         shard.settings = {}
     end
@@ -146,6 +149,21 @@ function NS.EnsureCharDB()
     end
     if type(ProfDirCharDB.lastFullScan) ~= "number" then
         ProfDirCharDB.lastFullScan = 0
+    end
+    if type(ProfDirCharDB.tips) ~= "table" then
+        ProfDirCharDB.tips = {}
+    end
+    if type(ProfDirCharDB.pendingTipReports) ~= "table" then
+        ProfDirCharDB.pendingTipReports = {}
+    end
+    if type(ProfDirCharDB.nextTipId) ~= "number" or ProfDirCharDB.nextTipId < 1 then
+        ProfDirCharDB.nextTipId = 1
+    end
+    if type(ProfDirCharDB.createdByRecipe) ~= "table" then
+        ProfDirCharDB.createdByRecipe = {}
+    end
+    if type(ProfDirCharDB.craftedLog) ~= "table" then
+        ProfDirCharDB.craftedLog = {}
     end
     return ProfDirCharDB
 end
@@ -351,6 +369,9 @@ function NS.ResetSyncRuntime()
     requestedHashByPeer = {}
     spotChunkBuffers = {}
     NS.lastScanSummary = nil
+    if type(NS.ResetTipsRuntime) == "function" then
+        NS.ResetTipsRuntime()
+    end
 end
 
 -- Legacy alias that routes through the rate-limited queue
@@ -2507,6 +2528,10 @@ function NS.HandleAddonMessage(prefix, message, channel, sender)
             end
         end
 
+        if NS.IsAdmin and NS.IsAdmin(sender) and type(NS.OnShardAdminSeen) == "function" then
+            NS.OnShardAdminSeen(sender)
+        end
+
         notifyUpdated()
         return true
     end
@@ -2518,6 +2543,9 @@ function NS.HandleAddonMessage(prefix, message, channel, sender)
             rec.online = false
             rec.lastLogout = now
             notifyUpdated()
+        end
+        if NS.IsAdmin and NS.IsAdmin(sender) and type(NS.OnShardAdminOffline) == "function" then
+            NS.OnShardAdminOffline(sender)
         end
         return true
     end
@@ -2539,6 +2567,9 @@ function NS.HandleAddonMessage(prefix, message, channel, sender)
     -- 4. Spotlight request: REQ:<peerSpotVersion>
     local peerSpotVerStr = message:match("^REQ:(%d+)$")
     if peerSpotVerStr then
+        if NS.IsAdmin and NS.IsAdmin(sender) and type(NS.OnShardAdminSeen) == "function" then
+            NS.OnShardAdminSeen(sender)
+        end
         local peerSpotVer = tonumber(peerSpotVerStr) or 0
         if NS.IsLocalAdmin and NS.IsLocalAdmin() and (shard.spotVersion or 0) > peerSpotVer and normSender ~= me then
             NS.BroadcastAllSpotlights("WHISPER", sender)
@@ -2644,6 +2675,9 @@ function NS.HandleAddonMessage(prefix, message, channel, sender)
         if not NS.IsAdmin or not NS.IsAdmin(sender) then
             return false
         end
+        if type(NS.OnShardAdminSeen) == "function" then
+            NS.OnShardAdminSeen(sender)
+        end
         local ver = tonumber(verStr)
         if not ver or ver <= (shard.spotVersion or 0) then
             return false
@@ -2656,6 +2690,9 @@ function NS.HandleAddonMessage(prefix, message, channel, sender)
     if cVerStr then
         if not NS.IsAdmin or not NS.IsAdmin(sender) then
             return false
+        end
+        if type(NS.OnShardAdminSeen) == "function" then
+            NS.OnShardAdminSeen(sender)
         end
         local ver = tonumber(cVerStr)
         local idx = tonumber(cIdxStr)
@@ -2687,6 +2724,15 @@ function NS.HandleAddonMessage(prefix, message, channel, sender)
             return applyIncomingSpotlights(shard, ver, table.concat(full), now)
         end
         return true
+    end
+
+    -- 9. Private Admin-Only Tip Telemetry: TIP:<tipId>|<ts>|<kind>|<viaFlag>|<copper>|<recipeName>
+    if message:sub(1, 4) == "TIP:" then
+        if type(NS.HandleIncomingTipPacket) == "function" then
+            local ok = NS.HandleIncomingTipPacket(message:sub(5), sender, channel)
+            return ok == true
+        end
+        return false
     end
 
     return false

@@ -1,4 +1,4 @@
--- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.5.1 (WoW: Forever Interface 16001)
+-- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.6.0 (WoW: Forever Interface 16001)
 
 local passed = 0
 local failed = 0
@@ -90,6 +90,15 @@ local mockState = {
         recipes = {},
         schematics = {},
     },
+    trade = {
+        partner = nil,
+        myGold = 0,
+        targetGold = 0,
+        myItems = {},
+        targetItems = {},
+    },
+    inbox = {},
+    takeInboxMoneyCalls = {},
 }
 
 local function resetMockEvents()
@@ -305,7 +314,64 @@ _G.UnitName = function(unit)
     if unit == "player" then
         return mockState.playerName, nil
     end
+    if unit == "NPC" then
+        return mockState.trade.partner, nil
+    end
     return nil, nil
+end
+_G.ERR_TRADE_COMPLETE = "Trade complete."
+_G.GetPlayerTradeMoney = function()
+    return mockState.trade.myGold or 0
+end
+_G.GetTargetTradeMoney = function()
+    return mockState.trade.targetGold or 0
+end
+_G.GetTradePlayerItemInfo = function(slot)
+    local item = mockState.trade.myItems[slot]
+    if not item then return nil end
+    return item.name, item.texture or "", item.qty or 1, item.quality or 1, true, item.enchantment
+end
+_G.GetTradePlayerItemLink = function(slot)
+    local item = mockState.trade.myItems[slot]
+    return item and item.link or nil
+end
+_G.GetTradeTargetItemInfo = function(slot)
+    local item = mockState.trade.targetItems[slot]
+    if not item then return nil end
+    return item.name, item.texture or "", item.qty or 1, item.quality or 1, true, item.enchantment
+end
+_G.GetTradeTargetItemLink = function(slot)
+    local item = mockState.trade.targetItems[slot]
+    return item and item.link or nil
+end
+_G.GetInboxHeaderInfo = function(index)
+    local m = mockState.inbox[index]
+    if not m then return nil end
+    return "", "", m.sender, m.subject, m.money or 0, m.cod or 0, 30, m.hasItem or 0, false, false, false, true, false
+end
+_G.TakeInboxMoney = function(index)
+    mockState.takeInboxMoneyCalls[#mockState.takeInboxMoneyCalls + 1] = index
+end
+_G.hooksecurefunc = function(targetOrFunc, funcNameOrHook, maybeHook)
+    if type(targetOrFunc) == "string" and type(funcNameOrHook) == "function" then
+        local orig = _G[targetOrFunc]
+        if type(orig) == "function" then
+            _G[targetOrFunc] = function(...)
+                local r1, r2, r3 = orig(...)
+                funcNameOrHook(...)
+                return r1, r2, r3
+            end
+        end
+    elseif type(targetOrFunc) == "table" and type(funcNameOrHook) == "string" and type(maybeHook) == "function" then
+        local orig = targetOrFunc[funcNameOrHook]
+        if type(orig) == "function" then
+            targetOrFunc[funcNameOrHook] = function(...)
+                local r1, r2, r3 = orig(...)
+                maybeHook(...)
+                return r1, r2, r3
+            end
+        end
+    end
 end
 _G.UnitFactionGroup = function(unit)
     if unit == "player" then
@@ -609,6 +675,7 @@ loadAddonFile("RecipesCatalog.lua")
 loadAddonFile("Connectors.lua")
 loadAddonFile("Snapshot.lua")
 loadAddonFile("Sync.lua")
+loadAddonFile("Tips.lua")
 loadAddonFile("UI.lua")
 
 local function resetAddonState()
@@ -661,7 +728,20 @@ local function resetAddonState()
         NS.UIState.minLevel = 1
         NS.UIState.maxLevel = 60
         NS.UIState.settingsOpen = false
+        NS.UIState.tipsOpen = false
+        NS.UIState.tipsSubTab = "mine"
+        NS.UIState.tipsScrollOffset = 0
+        NS.UIState.tipsAdminScrollOffset = 0
     end
+    mockState.trade = {
+        partner = nil,
+        myGold = 0,
+        targetGold = 0,
+        myItems = {},
+        targetItems = {},
+    }
+    mockState.inbox = {}
+    mockState.takeInboxMoneyCalls = {}
     mockState.modernTradeSkill = {
         ready = false,
         baseProfession = nil,
@@ -679,7 +759,7 @@ end
 -- ============================================================================
 
 runTest("1. Config constants, 7 exact professions, shard helpers & FNV-1a 32-bit vectors", function()
-    assertEqual(NS.VERSION, "0.5.1", "VERSION")
+    assertEqual(NS.VERSION, "0.6.0", "VERSION")
     assertEqual(NS.PREFIX, "PROFDIR", "PREFIX")
     assertEqual(NS.MAX_PACKET_LEN, 200, "MAX_PACKET_LEN")
     assertTrue(type(NS.QUALITY_COLORS) == "table", "QUALITY_COLORS table exists")
@@ -2683,10 +2763,316 @@ runTest("15. v0.5.0: Level Range Filter (1-60), Real Links & Tooltips, Auctionat
     assertEqual(f.levelResetBtn:IsShown(), false, "Reset hides after restoring defaults")
 end)
 
+runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mail, Creations) & Private Admin-Only Telemetry", function()
+    resetAddonState()
+    -- Run first as a regular NON-ADMIN crafter ("Smithy") while shard admin is offline
+    mockState.playerName = "Smithy"
+    mockState.normalizedRealm = "ForeverNormal"
+    mockState.playerFaction = "Horde"
+    assertEqual(NS.IsLocalAdmin(), false, "Smithy is NOT a shard admin")
+
+    -- 1. Classification tests
+    assertEqual(NS.ClassifyTipKind("Enchant Weapon - Crusader"), "enchant", "Crusader classified as enchant")
+    assertEqual(NS.ClassifyTipKind("Thorium Shield Spike"), "spike", "Thorium Shield Spike classified as spike")
+    assertEqual(NS.ClassifyTipKind("Iron Counterweight"), "spike", "Iron Counterweight classified as spike")
+    assertEqual(NS.ClassifyTipKind("Mithril Spurs"), "spike", "Mithril Spurs classified as spike")
+    assertEqual(NS.ClassifyTipKind("Rugged Armor Kit"), "spike", "Rugged Armor Kit classified as spike")
+    assertEqual(NS.ClassifyTipKind("Biznicks 247x128 Accurascope"), "spike", "Scope classified as spike")
+    assertEqual(NS.ClassifyTipKind("Lionheart Helm"), "craft", "Lionheart Helm classified as craft")
+
+    -- 2. Slot 7 Enchant tip (15g) with Whisper (via ProfDir) attribution + Cancelled trade guard
+    NS.TipEventFrame:FireEvent("CHAT_MSG_WHISPER", "Hey, saw you can craft Enchant Weapon - Crusader (via ProfDir)", "BuyerOne-ForeverNormal")
+
+    -- Cancelled trade MUST NOT record tip or creation!
+    mockState.trade = {
+        partner = "BuyerOne",
+        myGold = 0,
+        targetGold = 150000,
+        myItems = {},
+        targetItems = {
+            [7] = { name = "Dal'Rend's Sacred Charge", qty = 1, enchantment = "" },
+        },
+    }
+    NS.TipEventFrame:FireEvent("TRADE_SHOW")
+    NS.TipEventFrame:FireEvent("TRADE_TARGET_ITEM_CHANGED", 7)
+    NS.TipEventFrame:FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Enchant Weapon - Crusader")
+    NS.TipEventFrame:FireEvent("TRADE_CLOSED") -- Cancelled! No UI_INFO_MESSAGE ERR_TRADE_COMPLETE
+    assertEqual(#ProfDirCharDB.tips, 0, "cancelled trade logs 0 tips")
+    assertEqual(ProfDirCharDB.createdByRecipe["Enchant Weapon - Crusader"], nil, "cancelled trade logs 0 creations")
+
+    -- Confirmed Slot 7 Enchant trade (+15g) -> committed on ERR_TRADE_COMPLETE!
+    NS.TipEventFrame:FireEvent("TRADE_SHOW")
+    NS.TipEventFrame:FireEvent("TRADE_MONEY_CHANGED")
+    NS.TipEventFrame:FireEvent("TRADE_TARGET_ITEM_CHANGED", 7)
+    NS.TipEventFrame:FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Enchant Weapon - Crusader")
+    NS.TipEventFrame:FireEvent("TRADE_ACCEPT_UPDATE", 1, 1)
+    NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+    NS.TipEventFrame:FireEvent("TRADE_CLOSED")
+
+    assertEqual(#ProfDirCharDB.tips, 1, "Slot 7 enchant committed 1 tip")
+    assertEqual(ProfDirCharDB.tips[1].kind, "enchant", "tip 1 kind is enchant")
+    assertEqual(ProfDirCharDB.tips[1].recipe, "Enchant Weapon - Crusader", "tip 1 recipe is Crusader")
+    assertEqual(ProfDirCharDB.tips[1].tipCopper, 150000, "tip 1 amount is 15g")
+    assertEqual(ProfDirCharDB.tips[1].viaProfDir, true, "tip 1 tagged viaProfDir from whisper")
+    assertEqual(ProfDirCharDB.createdByRecipe["Enchant Weapon - Crusader"].count, 1, "Crusader creation count=1")
+    assertEqual(ProfDirCharDB.createdByRecipe["Enchant Weapon - Crusader"].tippedCount, 1, "Crusader tippedCount=1")
+    assertEqual(ProfDirCharDB.createdByRecipe["Enchant Weapon - Crusader"].totalTipCopper, 150000, "Crusader totalTipCopper=15g")
+
+    -- 3. Slot 7 Shield Spike tip (Thorium Shield Spike + 5g) classified as "spike"
+    mockState.now = mockState.now + 30
+    mockState.trade = {
+        partner = "TankDude",
+        myGold = 0,
+        targetGold = 50000,
+        myItems = {},
+        targetItems = {
+            [7] = { name = "Draconian Deflector", qty = 1, enchantment = "" },
+        },
+    }
+    NS.TipEventFrame:FireEvent("TRADE_SHOW")
+    NS.TipEventFrame:FireEvent("TRADE_TARGET_ITEM_CHANGED", 7)
+    NS.TipEventFrame:FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Thorium Shield Spike")
+    NS.TipEventFrame:FireEvent("TRADE_MONEY_CHANGED")
+    NS.TipEventFrame:FireEvent("TRADE_ACCEPT_UPDATE", 1, 1)
+    NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+    NS.TipEventFrame:FireEvent("TRADE_CLOSED")
+
+    assertEqual(#ProfDirCharDB.tips, 2, "Slot 7 shield spike committed tip #2")
+    assertEqual(ProfDirCharDB.tips[2].kind, "spike", "tip 2 kind is spike")
+    assertEqual(ProfDirCharDB.tips[2].recipe, "Thorium Shield Spike", "tip 2 recipe is Thorium Shield Spike")
+    assertEqual(ProfDirCharDB.tips[2].tipCopper, 50000, "tip 2 amount is 5g")
+    assertEqual(ProfDirCharDB.tips[2].viaProfDir, false, "tip 2 not viaProfDir")
+
+    -- 4. 2-Trade Upfront Tip + Delivery Session Linking (Lionheart Helm + 25g upfront in Trade 1 -> craft -> 0g delivery in Trade 2)
+    mockState.now = mockState.now + 30
+    -- Trade 1: customer hands over mats + 25g tip upfront
+    mockState.trade = {
+        partner = "WarrGuy",
+        myGold = 0,
+        targetGold = 250000,
+        myItems = {},
+        targetItems = {
+            [1] = { name = "Arcanite Bar", qty = 12 },
+            [2] = { name = "Thorium Bar", qty = 80 },
+        },
+    }
+    NS.TipEventFrame:FireEvent("TRADE_SHOW")
+    NS.TipEventFrame:FireEvent("TRADE_TARGET_ITEM_CHANGED", 1)
+    NS.TipEventFrame:FireEvent("TRADE_MONEY_CHANGED")
+    NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+    NS.TipEventFrame:FireEvent("TRADE_CLOSED")
+    assertEqual(#ProfDirCharDB.tips, 2, "Trade 1 upfront mats+gold held in session until crafted delivery")
+
+    -- Player crafts Lionheart Helm (persisted in createdByRecipe & craftedLog)
+    mockState.now = mockState.now + 10
+    NS.TipEventFrame:FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Lionheart Helm")
+    assertEqual(ProfDirCharDB.createdByRecipe["Lionheart Helm"].count, 1, "Lionheart Helm creation recorded once")
+
+    -- Trade 2: player delivers Lionheart Helm for 0g -> retroactively commits 25g tip!
+    mockState.now = mockState.now + 10
+    mockState.trade = {
+        partner = "WarrGuy",
+        myGold = 0,
+        targetGold = 0,
+        myItems = {
+            [1] = { name = "Lionheart Helm", qty = 1 },
+        },
+        targetItems = {},
+    }
+    NS.TipEventFrame:FireEvent("TRADE_SHOW")
+    NS.TipEventFrame:FireEvent("TRADE_PLAYER_ITEM_CHANGED", 1)
+    NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+    NS.TipEventFrame:FireEvent("TRADE_CLOSED")
+
+    assertEqual(#ProfDirCharDB.tips, 3, "2-trade upfront tip retroactively committed on Lionheart Helm delivery")
+    assertEqual(ProfDirCharDB.tips[3].kind, "craft", "tip 3 kind is craft")
+    assertEqual(ProfDirCharDB.tips[3].recipe, "Lionheart Helm", "tip 3 recipe is Lionheart Helm")
+    assertEqual(ProfDirCharDB.tips[3].tipCopper, 250000, "tip 3 amount is 25g")
+    assertEqual(ProfDirCharDB.createdByRecipe["Lionheart Helm"].count, 1, "Lionheart Helm count NOT double-counted (still 1)")
+    assertEqual(ProfDirCharDB.createdByRecipe["Lionheart Helm"].tippedCount, 1, "Lionheart Helm tippedCount=1")
+    assertEqual(ProfDirCharDB.createdByRecipe["Lionheart Helm"].totalTipCopper, 250000, "Lionheart Helm totalTipCopper=25g")
+
+    -- 5. Direct 1-trade crafted item + tip (Arcanite Reaper + 10g) & Free/Zero-tip craft persistence
+    mockState.now = mockState.now + 20
+    NS.TipEventFrame:FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Lionheart Helm") -- 2nd Lionheart Helm, zero-tip free craft!
+    assertEqual(ProfDirCharDB.createdByRecipe["Lionheart Helm"].count, 2, "2nd Lionheart Helm free craft increments count to 2")
+    assertEqual(ProfDirCharDB.createdByRecipe["Lionheart Helm"].tippedCount, 1, "free craft does not increment tippedCount")
+
+    mockState.trade = {
+        partner = "RogueBro",
+        myGold = 0,
+        targetGold = 100000,
+        myItems = {
+            [1] = { name = "Arcanite Reaper", qty = 1 },
+        },
+        targetItems = {},
+    }
+    NS.TipEventFrame:FireEvent("TRADE_SHOW")
+    NS.TipEventFrame:FireEvent("TRADE_PLAYER_ITEM_CHANGED", 1)
+    NS.TipEventFrame:FireEvent("TRADE_MONEY_CHANGED")
+    NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+    NS.TipEventFrame:FireEvent("TRADE_CLOSED")
+    assertEqual(#ProfDirCharDB.tips, 4, "1-trade crafted item tip committed (#4)")
+    assertEqual(ProfDirCharDB.tips[4].recipe, "Arcanite Reaper", "tip 4 recipe is Arcanite Reaper")
+    assertEqual(ProfDirCharDB.tips[4].tipCopper, 100000, "tip 4 amount is 10g")
+
+    -- 6. Strict False-Positive Guard: plain friend trade of 50g with NO craft/enchant/spike/whisper signal MUST NOT log!
+    mockState.now = mockState.now + 20
+    mockState.trade = {
+        partner = "GuildFriend",
+        myGold = 0,
+        targetGold = 500000,
+        myItems = {},
+        targetItems = {},
+    }
+    NS.TipEventFrame:FireEvent("TRADE_SHOW")
+    NS.TipEventFrame:FireEvent("TRADE_MONEY_CHANGED")
+    NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+    NS.TipEventFrame:FireEvent("TRADE_CLOSED")
+    assertEqual(#ProfDirCharDB.tips, 4, "plain friend 50g trade strictly ignored (still 4 tips)")
+
+    -- 7. Mail / CoD Hook (TakeInboxMoney) + Auction House exclusion
+    mockState.now = mockState.now + 20
+    mockState.inbox = {
+        [1] = { sender = "MailBuyer", subject = "COD Payment: Hide of the Wild", money = 80000, cod = 0 },
+        [2] = { sender = "Auction House", subject = "Auction successful: Arcanite Bar", money = 300000, cod = 0 },
+    }
+    _G.TakeInboxMoney(1)
+    _G.TakeInboxMoney(2) -- Auction House sale MUST be ignored!
+    assertEqual(#ProfDirCharDB.tips, 5, "CoD mail logged (#5), Auction House mail ignored")
+    assertEqual(ProfDirCharDB.tips[5].source, "mail", "tip 5 source is mail")
+    assertEqual(ProfDirCharDB.tips[5].recipe, "Hide of the Wild", "tip 5 recipe extracted from COD Payment subject")
+    assertEqual(ProfDirCharDB.tips[5].tipCopper, 80000, "tip 5 amount is 8g")
+
+    -- Verify creations summary & craftedLog persistence on ProfDirCharDB
+    local craftSum = NS.GetLocalCraftedSummary()
+    assertEqual(craftSum.totalCreated, 6, "6 total creations persisted (Crusader + Spike + 2x Lionheart + Reaper + Hide)")
+    assertEqual(craftSum.totalTipped, 5, "5 tipped creations")
+    assertEqual(#ProfDirCharDB.craftedLog, 6, "craftedLog has 6 entries")
+    assertEqual(craftSum.recipes[1].name, "Lionheart Helm", "Lionheart Helm is #1 most created (2x)")
+    assertEqual(craftSum.recipes[1].count, 2, "Lionheart Helm count=2")
+    assertEqual(craftSum.recipes[1].tippedCount, 1, "Lionheart Helm tippedCount=1")
+
+    -- 8. STRICT PRIVACY: Verify ZERO packets sent to GUILD or CHANNEL while admin is offline, and 5 queued in pendingTipReports
+    NS.FlushSendQueue()
+    for i = 1, #mockState.sentMessages do
+        local m = mockState.sentMessages[i]
+        if m.payload:sub(1, 4) == "TIP:" then
+            assertTrue(false, "TIP packet must NEVER be sent when no shard admin is online")
+        end
+    end
+    assertEqual(#ProfDirCharDB.pendingTipReports, 5, "5 tips queued in offline FIFO pendingTipReports")
+
+    -- Non-admin UI check: NO admin tab, NO admin view, GetAdminTipSummary unauthorized, incoming TIP: dropped!
+    local fUser = NS.BuildUI(true)
+    fUser:Show()
+    assertTrue(fUser.tipsBtn ~= nil, "header Tips button exists")
+    assertEqual(fUser.tipsTabAdminBtn, nil, "non-admin does NOT have Shard Economy (Admin) tab button")
+    assertEqual(fUser.tipsAdminView, nil, "non-admin does NOT have tipsAdminView")
+    local unauthSum, unauthErr = NS.GetAdminTipSummary()
+    assertEqual(unauthSum, nil, "non-admin GetAdminTipSummary returns nil")
+    assertEqual(unauthErr, "unauthorized", "non-admin GetAdminTipSummary returns unauthorized")
+    local dropOk, dropErr = NS.HandleIncomingTipPacket("99|2000000|craft|1|50000|Lionheart Helm", "OtherCrafter-ForeverNormal")
+    assertEqual(dropOk, false, "non-admin drops incoming TIP: packet")
+    assertEqual(dropErr, "not_admin", "non-admin drop reason is not_admin")
+
+    -- Open Tips panel via /profdir tips as regular user and verify My Tips displays Items Created & Tips Earned
+    NS.HandleSlashCommand("tips")
+    assertEqual(fUser.tipsPanel:IsShown(), true, "/profdir tips opens Tips panel")
+    assertEqual(fUser.tipsMineView:IsShown(), true, "My Tips view visible")
+    assertTrue(fUser.tipsMineProfDirText:GetText():find("Items Created:", 1, true) ~= nil, "My Tips displays Items Created")
+    assertTrue(fUser.tipsMineEarningsText:GetText():find("All-Time:", 1, true) ~= nil, "My Tips displays All-Time earnings")
+
+    -- Delete local false-positive tip via row X button (deletes most recent tip #5 = Mail 8g)
+    local countBeforeDel = #ProfDirCharDB.tips
+    fUser.tipsMineRows[1].deleteBtn:Click()
+    assertEqual(#ProfDirCharDB.tips, countBeforeDel - 1, "clicking X delete button removed local tip")
+    assertEqual(#ProfDirCharDB.pendingTipReports, 4, "deleted tip also pruned from pendingTipReports")
+    fUser.tipsCloseBtn:Click()
+    assertEqual(fUser.tipsPanel:IsShown(), false, "Tips panel closed cleanly")
+
+    -- 9. Shard Admin comes online (sends HB:) -> pendingTipReports automatically flush STRICTLY via WHISPER!
+    resetMockEvents()
+    NS.ClearSendQueue()
+    NS.HandleAddonMessage(NS.PREFIX, "HB:1454:0.50:0.50:abc12345:1", "CHANNEL", "Zertier-ForeverNormal")
+    NS.FlushSendQueue()
+
+    local sentTipPackets = {}
+    for i = 1, #mockState.sentMessages do
+        local m = mockState.sentMessages[i]
+        if m.payload:sub(1, 4) == "TIP:" then
+            assertEqual(m.chatType, "WHISPER", "TIP packet MUST be sent strictly via WHISPER (never GUILD/CHANNEL)")
+            assertEqual(m.target, "Zertier-ForeverNormal", "TIP whisper target MUST be verified shard admin")
+            assertTrue(#m.payload <= NS.MAX_PACKET_LEN, "TIP packet strictly <= 200 bytes (" .. tostring(#m.payload) .. ")")
+            sentTipPackets[#sentTipPackets + 1] = m.payload
+        end
+    end
+    assertEqual(#sentTipPackets, 4, "all 4 remaining pending tips automatically whispered to online shard admin")
+    assertEqual(#ProfDirCharDB.pendingTipReports, 0, "pendingTipReports drained after flush")
+
+    -- 10. Switch to Shard Admin ("Zertier") and receive TIP: packets from Smithy + another crafter ("Enchanta") + duplicate retransmit
+    mockState.playerName = "Zertier"
+    mockState.normalizedRealm = "ForeverNormal"
+    mockState.playerFaction = "Horde"
+    assertEqual(NS.IsLocalAdmin(), true, "Zertier is verified normal:horde shard admin")
+
+    for i = 1, #sentTipPackets do
+        local okIn = NS.HandleAddonMessage(NS.PREFIX, sentTipPackets[i], "WHISPER", "Smithy-ForeverNormal")
+        assertEqual(okIn, true, "admin accepted Smithy TIP packet #" .. i)
+    end
+    -- Retransmit packet #1 -> MUST deduplicate by (crafter, tipId), never double-count!
+    NS.HandleAddonMessage(NS.PREFIX, sentTipPackets[1], "WHISPER", "Smithy-ForeverNormal")
+
+    -- Second crafter whispers a 20g Crusader enchant tip (via ProfDir)
+    local okIn2 = NS.HandleAddonMessage(
+        NS.PREFIX,
+        "TIP:1|" .. tostring(mockState.now) .. "|enchant|1|200000|Enchant Weapon - Crusader",
+        "WHISPER",
+        "Enchanta-ForeverNormal"
+    )
+    assertEqual(okIn2, true, "admin accepted Enchanta TIP packet")
+
+    local adminSum = NS.GetAdminTipSummary(mockState.now)
+    assertTrue(type(adminSum) == "table", "admin gets Shard Tip Economy summary")
+    assertEqual(adminSum.totalCount, 5, "5 deduplicated shard tips (4 Smithy + 1 Enchanta)")
+    assertEqual(adminSum.uniqueCrafters, 2, "2 unique reporting crafters")
+    -- Total = 15g + 5g + 25g + 10g (Smithy = 55g) + 20g (Enchanta) = 75g (750000c)
+    assertEqual(adminSum.allTimeCopper, 750000, "exact shard total 75g")
+    assertEqual(adminSum.viaProfDirCopper, 350000, "exact viaProfDir total 35g (15g + 20g)")
+    assertEqual(adminSum.viaProfDirCount, 2, "2 viaProfDir tips")
+    assertEqual(adminSum.byKind.craft.count, 2, "2 craft tips")
+    assertEqual(adminSum.byKind.enchant.count, 2, "2 enchant tips")
+    assertEqual(adminSum.byKind.spike.count, 1, "1 spike tip")
+    assertEqual(adminSum.topCrafters[1].name, "Smithy", "Smithy #1 top crafter (55g)")
+    assertEqual(adminSum.topCrafters[1].totalCopper, 550000, "Smithy total 55g")
+    assertEqual(adminSum.topCrafters[2].name, "Enchanta", "Enchanta #2 top crafter (20g)")
+    assertEqual(adminSum.topRecipes[1].recipe, "Enchant Weapon - Crusader", "Crusader #1 top recipe (35g total)")
+    assertEqual(adminSum.topRecipes[1].totalCopper, 350000, "Crusader total 35g")
+    assertEqual(adminSum.topRecipes[1].avgCopper, 175000, "Crusader avg 17.5g")
+
+    -- Admin UI verification: 2-pill sub-tab switcher renders Shard Economy (Admin) cleanly
+    local fAdmin = NS.BuildUI(true)
+    fAdmin:Show()
+    assertTrue(fAdmin.tipsTabMineBtn ~= nil and fAdmin.tipsTabAdminBtn ~= nil, "admin has My Tips + Shard Economy (Admin) tabs")
+    fAdmin.tipsBtn:Click()
+    assertEqual(fAdmin.tipsPanel:IsShown(), true, "admin opened Tips panel")
+    fAdmin.tipsTabAdminBtn:Click()
+    assertEqual(fAdmin.tipsAdminView:IsShown(), true, "Shard Economy (Admin) view visible")
+    assertEqual(fAdmin.tipsMineView:IsShown(), false, "My Tips view hidden when Admin Economy tab active")
+    assertTrue(fAdmin.tipsAdminCrafterLines[1]:GetText():find("Smithy", 1, true) ~= nil, "Top Crafters leaderboard renders Smithy")
+    assertTrue(fAdmin.tipsAdminRecipeLines[1]:GetText():find("Crusader", 1, true) ~= nil, "Top Recipes renders Crusader")
+    assertTrue(fAdmin.tipsAdminRows[1]:IsShown(), "Recent Shard Tip Feed displays rows")
+
+    -- 11. Verify NS.BuildShardSnapshotPayload() NEVER leaks adminTips!
+    local snap = NS.BuildShardSnapshotPayload(10)
+    assertTrue(type(snap) == "table", "admin built signed snapshot")
+    assertEqual(snap.adminTips, nil, "CRITICAL PRIVACY: BuildShardSnapshotPayload NEVER exports adminTips")
+end)
+
 -- ============================================================================
 -- Summary
 -- ============================================================================
-print(string.format("\nProfDir v0.5.1 Test Summary: %d passed, %d failed", passed, failed))
+print(string.format("\nProfDir v0.6.0 Test Summary: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
 end

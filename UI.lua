@@ -918,6 +918,10 @@ local uiState = {
     linkerOpen = false,
     adminOpen = false,
     settingsOpen = false,
+    tipsOpen = false,
+    tipsSubTab = "mine",
+    tipsScrollOffset = 0,
+    tipsAdminScrollOffset = 0,
     linkerRecipeFocused = false,
     _updatingLevelBoxes = false,
     recipeScrollOffset = 0,
@@ -1542,7 +1546,9 @@ local linkHookInstalled = false
 local pendingMyProfRefresh = false
 
 local MAX_MY_PROF_SLOTS = 7
-local MY_PROF_MAX_TOTAL_WIDTH = 430
+local MY_PROF_MAX_TOTAL_WIDTH = 378
+local TIPS_LEDGER_VISIBLE_ROWS = 6
+local TIPS_ADMIN_FEED_ROWS = 5
 
 local function getSecureBackdropTemplate()
     if BackdropTemplateMixin then
@@ -1661,8 +1667,8 @@ local function createMyProfPillButton(parent, slotIndex)
 end
 
 local function estimatePillWidth(plainLabel)
-    -- 5px left pad + 14px icon + 4px gap + text width + 7px right pad
-    return math.max(66, (#plainLabel * 6) + 30)
+    -- 5px left pad + 14px icon + 4px gap + text width (~5.5px/char in GameFontHighlightSmall) + 3px right pad
+    return math.max(60, math.floor((#plainLabel * 5.5) + 0.5) + 26)
 end
 
 function NS.IsMyProfRefreshPending()
@@ -2876,6 +2882,12 @@ function NS.RefreshDirectory()
     if mainFrame.settingsBtn and type(mainFrame.settingsBtn.SetActive) == "function" then
         mainFrame.settingsBtn:SetActive(uiState.settingsOpen == true)
     end
+    if mainFrame.tipsBtn and type(mainFrame.tipsBtn.SetActive) == "function" then
+        mainFrame.tipsBtn:SetActive(uiState.tipsOpen == true)
+    end
+    if uiState.tipsOpen and type(NS.RefreshTipsPanel) == "function" then
+        NS.RefreshTipsPanel()
+    end
     if mainFrame.levelResetBtn then
         if (uiState.minLevel or 1) > 1 or (uiState.maxLevel or 60) < 60 or uiState.qualityFilter ~= nil then
             mainFrame.levelResetBtn:Show()
@@ -3119,8 +3131,10 @@ function NS.ToggleSettingsPanel(forceState)
     if open then
         uiState.linkerOpen = false
         uiState.adminOpen = false
+        uiState.tipsOpen = false
         if mainFrame.linkerPanel then mainFrame.linkerPanel:Hide() end
         if mainFrame.adminPanel then mainFrame.adminPanel:Hide() end
+        if mainFrame.tipsPanel then mainFrame.tipsPanel:Hide() end
         if mainFrame.searchBarContainer then mainFrame.searchBarContainer:Hide() end
         if mainFrame.filterBar then mainFrame.filterBar:Hide() end
         if mainFrame.levelFilterBar then mainFrame.levelFilterBar:Hide() end
@@ -3129,16 +3143,390 @@ function NS.ToggleSettingsPanel(forceState)
         mainFrame.settingsPanel:Show()
     else
         mainFrame.settingsPanel:Hide()
-        if mainFrame.searchBarContainer then mainFrame.searchBarContainer:Show() end
-        if mainFrame.filterBar then mainFrame.filterBar:Show() end
-        if mainFrame.levelFilterBar then mainFrame.levelFilterBar:Show() end
-        if mainFrame.centerDirPanel then mainFrame.centerDirPanel:Show() end
+        if not uiState.tipsOpen then
+            if mainFrame.searchBarContainer then mainFrame.searchBarContainer:Show() end
+            if mainFrame.filterBar then mainFrame.filterBar:Show() end
+            if mainFrame.levelFilterBar then mainFrame.levelFilterBar:Show() end
+            if mainFrame.centerDirPanel then mainFrame.centerDirPanel:Show() end
+        end
+    end
+    if mainFrame.settingsBtn and type(mainFrame.settingsBtn.SetActive) == "function" then
+        mainFrame.settingsBtn:SetActive(uiState.settingsOpen == true)
+    end
+    if mainFrame.tipsBtn and type(mainFrame.tipsBtn.SetActive) == "function" then
+        mainFrame.tipsBtn:SetActive(uiState.tipsOpen == true)
+    end
+    NS.RefreshDirectory()
+    return uiState.settingsOpen
+end
+
+local function formatKindBadge(kind)
+    if kind == "enchant" then
+        return "|cffa855f7[Ench]|r"
+    elseif kind == "spike" then
+        return "|cfff59e0b[Spike]|r"
+    end
+    return "|cff38bdf8[Craft]|r"
+end
+
+local function formatTipCoin(copper)
+    local val = tonumber(copper) or 0
+    if type(NS.FormatCopper) == "function" then
+        return NS.FormatCopper(val)
+    end
+    return tostring(val) .. "c"
+end
+
+function NS.RefreshTipsPanel()
+    if not mainFrame or not mainFrame.tipsPanel then
+        return false
+    end
+
+    local isAdmin = (NS.IsLocalAdmin and NS.IsLocalAdmin()) == true
+    if (not isAdmin) or (uiState.tipsSubTab ~= "admin") or (not mainFrame.tipsAdminView) then
+        uiState.tipsSubTab = "mine"
+    end
+
+    if mainFrame.tipsTabMineBtn and type(mainFrame.tipsTabMineBtn.SetActive) == "function" then
+        mainFrame.tipsTabMineBtn:SetActive(uiState.tipsSubTab == "mine")
+    end
+    if mainFrame.tipsTabAdminBtn and type(mainFrame.tipsTabAdminBtn.SetActive) == "function" then
+        mainFrame.tipsTabAdminBtn:SetActive(uiState.tipsSubTab == "admin")
+    end
+
+    if uiState.tipsSubTab == "admin" and isAdmin and mainFrame.tipsAdminView then
+        if mainFrame.tipsMineView then mainFrame.tipsMineView:Hide() end
+        mainFrame.tipsAdminView:Show()
+
+        local summary = (type(NS.GetAdminTipSummary) == "function" and NS.GetAdminTipSummary()) or {
+            todayCopper = 0,
+            weekCopper = 0,
+            allTimeCopper = 0,
+            totalCount = 0,
+            uniqueCrafters = 0,
+            viaProfDirCopper = 0,
+            viaProfDirCount = 0,
+            viaProfDirPct = 0,
+            byKind = {
+                craft = { count = 0, copper = 0 },
+                enchant = { count = 0, copper = 0 },
+                spike = { count = 0, copper = 0 },
+            },
+            topCrafters = {},
+            topRecipes = {},
+            recent = {},
+        }
+        mainFrame.lastAdminTipSummary = summary
+
+        if mainFrame.tipsAdminTotalsText then
+            mainFrame.tipsAdminTotalsText:SetText(string.format(
+                "|cff94a3b8Today:|r %s   |cff94a3b87d:|r %s   |cff94a3b8All:|r %s",
+                formatTipCoin(summary.todayCopper),
+                formatTipCoin(summary.weekCopper),
+                formatTipCoin(summary.allTimeCopper)
+            ))
+        end
+        if mainFrame.tipsAdminProfDirText then
+            mainFrame.tipsAdminProfDirText:SetText(string.format(
+                "|cff22c55evia ProfDir:|r %s (%d%%)   |cff94a3b8Crafters:|r |cfff1f5f9%d|r   |cff94a3b8Tips:|r |cfff1f5f9%d|r",
+                formatTipCoin(summary.viaProfDirCopper),
+                tonumber(summary.viaProfDirPct) or 0,
+                tonumber(summary.uniqueCrafters) or 0,
+                tonumber(summary.totalCount) or 0
+            ))
+        end
+        if mainFrame.tipsAdminKindText then
+            local bk = summary.byKind or {}
+            local c = bk.craft or { count = 0, copper = 0 }
+            local e = bk.enchant or { count = 0, copper = 0 }
+            local s = bk.spike or { count = 0, copper = 0 }
+            mainFrame.tipsAdminKindText:SetText(string.format(
+                "|cff38bdf8Craft:|r %d (%s)  |cffa855f7Ench:|r %d (%s)  |cfff59e0bSpike:|r %d (%s)",
+                c.count, formatTipCoin(c.copper),
+                e.count, formatTipCoin(e.copper),
+                s.count, formatTipCoin(s.copper)
+            ))
+        end
+
+        if mainFrame.tipsAdminCrafterLines then
+            local topC = summary.topCrafters or {}
+            for i = 1, #mainFrame.tipsAdminCrafterLines do
+                local fs = mainFrame.tipsAdminCrafterLines[i]
+                local entry = topC[i]
+                if entry then
+                    fs:SetText(string.format(
+                        "|cffffd100%d.|r |cfff1f5f9%s|r  %s |cff94a3b8(%d, avg %s)|r",
+                        i, entry.name, formatTipCoin(entry.totalCopper), entry.count, formatTipCoin(entry.avgCopper)
+                    ))
+                elseif i == 1 then
+                    fs:SetText("|cff64748bNo shard crafter tips reported yet.|r")
+                else
+                    fs:SetText("")
+                end
+            end
+        end
+
+        if mainFrame.tipsAdminRecipeLines then
+            local topR = summary.topRecipes or {}
+            for i = 1, #mainFrame.tipsAdminRecipeLines do
+                local fs = mainFrame.tipsAdminRecipeLines[i]
+                local entry = topR[i]
+                if entry then
+                    fs:SetText(string.format(
+                        "|cffffd100%d.|r |cfff1f5f9%s|r  avg %s |cff94a3b8(%dx, %s)|r",
+                        i, entry.recipe, formatTipCoin(entry.avgCopper), entry.count, formatTipCoin(entry.totalCopper)
+                    ))
+                elseif i == 1 then
+                    fs:SetText("|cff64748bNo recipe tip data yet.|r")
+                else
+                    fs:SetText("")
+                end
+            end
+        end
+
+        local feed = summary.recent or {}
+        local totalFeed = #feed
+        local maxOffset = math.max(0, totalFeed - TIPS_ADMIN_FEED_ROWS)
+        local offset = math.max(0, math.min(uiState.tipsAdminScrollOffset or 0, maxOffset))
+        uiState.tipsAdminScrollOffset = offset
+
+        if mainFrame.tipsAdminFeedHeader then
+            mainFrame.tipsAdminFeedHeader:SetText(string.format("|cffffd100RECENT SHARD TIP FEED|r |cff94a3b8(%d)|r", totalFeed))
+        end
+        local sbShown = false
+        if mainFrame.tipsAdminScrollbar and type(mainFrame.tipsAdminScrollbar.UpdateState) == "function" then
+            sbShown = mainFrame.tipsAdminScrollbar:UpdateState(totalFeed, TIPS_ADMIN_FEED_ROWS, offset)
+        end
+        local rowWidth = sbShown and 420 or 432
+        if mainFrame.tipsAdminEmptyText then
+            if totalFeed == 0 then
+                mainFrame.tipsAdminEmptyText:Show()
+            else
+                mainFrame.tipsAdminEmptyText:Hide()
+            end
+        end
+        if mainFrame.tipsAdminRows then
+            for slot = 1, TIPS_ADMIN_FEED_ROWS do
+                local row = mainFrame.tipsAdminRows[slot]
+                local item = feed[offset + slot]
+                if row then
+                    if item then
+                        row:SetWidth(rowWidth)
+                        local badge = formatKindBadge(item.kind)
+                        local pdTag = item.viaProfDir and " |cff22c55e[ProfDir]|r" or ""
+                        row.leftText:SetText(string.format(
+                            "%s |cfff1f5f9%s|r |cff94a3b8-|r |cffcbd5e1%s|r%s",
+                            badge, tostring(item.crafterName or ""), tostring(item.recipe or ""), pdTag
+                        ))
+                        row.rightText:SetText(formatTipCoin(item.tipCopper))
+                        row:Show()
+                    else
+                        row:Hide()
+                    end
+                end
+            end
+        end
+        return true
+    end
+
+    -- Default / Regular User View: My Tips & Creations (strictly local to this character)
+    if mainFrame.tipsAdminView then mainFrame.tipsAdminView:Hide() end
+    if mainFrame.tipsMineView then mainFrame.tipsMineView:Show() end
+
+    local summary = (type(NS.GetLocalTipSummary) == "function" and NS.GetLocalTipSummary()) or {
+        todayCopper = 0,
+        weekCopper = 0,
+        allTimeCopper = 0,
+        totalCount = 0,
+        viaProfDirCopper = 0,
+        viaProfDirCount = 0,
+        byKind = {
+            craft = { count = 0, copper = 0 },
+            enchant = { count = 0, copper = 0 },
+            spike = { count = 0, copper = 0 },
+        },
+        topRecipes = {},
+        recent = {},
+    }
+    local crafted = (type(NS.GetLocalCraftedSummary) == "function" and NS.GetLocalCraftedSummary()) or {
+        totalCreated = 0,
+        totalTipped = 0,
+        totalTipCopper = 0,
+        recipes = {},
+        recent = {},
+    }
+    mainFrame.lastLocalTipSummary = summary
+    mainFrame.lastLocalCraftedSummary = crafted
+
+    if mainFrame.tipsMineEarningsText then
+        mainFrame.tipsMineEarningsText:SetText(string.format(
+            "|cff94a3b8Today:|r %s   |cff94a3b87d:|r %s   |cff94a3b8All-Time:|r %s",
+            formatTipCoin(summary.todayCopper),
+            formatTipCoin(summary.weekCopper),
+            formatTipCoin(summary.allTimeCopper)
+        ))
+    end
+    if mainFrame.tipsMineProfDirText then
+        mainFrame.tipsMineProfDirText:SetText(string.format(
+            "|cff22c55evia ProfDir:|r %s (%d)   |cff94a3b8Items Created:|r |cfff1f5f9%d|r |cff94a3b8(%d tipped)|r",
+            formatTipCoin(summary.viaProfDirCopper),
+            tonumber(summary.viaProfDirCount) or 0,
+            tonumber(crafted.totalCreated) or 0,
+            tonumber(crafted.totalTipped) or 0
+        ))
+    end
+    if mainFrame.tipsMineKindText then
+        local bk = summary.byKind or {}
+        local c = bk.craft or { count = 0, copper = 0 }
+        local e = bk.enchant or { count = 0, copper = 0 }
+        local s = bk.spike or { count = 0, copper = 0 }
+        mainFrame.tipsMineKindText:SetText(string.format(
+            "|cff38bdf8Crafts:|r %d (%s)  |cffa855f7Enchants:|r %d (%s)  |cfff59e0bSpikes/Kits:|r %d (%s)",
+            c.count, formatTipCoin(c.copper),
+            e.count, formatTipCoin(e.copper),
+            s.count, formatTipCoin(s.copper)
+        ))
+    end
+
+    if mainFrame.tipsMineTopLines then
+        local topList = crafted.recipes or {}
+        for i = 1, #mainFrame.tipsMineTopLines do
+            local fs = mainFrame.tipsMineTopLines[i]
+            local entry = topList[i]
+            if entry then
+                local tipStr = (entry.tippedCount > 0)
+                    and string.format("  |cff94a3b8Tips:|r %s (%d, avg %s)", formatTipCoin(entry.totalTipCopper), entry.tippedCount, formatTipCoin(entry.avgTipCopper))
+                    or "  |cff64748bNo tips yet|r"
+                fs:SetText(string.format(
+                    "%s |cfff1f5f9%s|r |cff94a3b8x%d created|r%s",
+                    formatKindBadge(entry.kind), entry.name, entry.count, tipStr
+                ))
+            elseif i == 1 then
+                fs:SetText("|cff64748bCraft an item, apply an enchant/spike, or receive a trade tip to start tracking.|r")
+            else
+                fs:SetText("")
+            end
+        end
+    end
+
+    local ledger = summary.recent or {}
+    local totalLedger = #ledger
+    local maxOffset = math.max(0, totalLedger - TIPS_LEDGER_VISIBLE_ROWS)
+    local offset = math.max(0, math.min(uiState.tipsScrollOffset or 0, maxOffset))
+    uiState.tipsScrollOffset = offset
+
+    if mainFrame.tipsMineLedgerHeader then
+        mainFrame.tipsMineLedgerHeader:SetText(string.format("|cffffd100RECENT TIP LEDGER|r |cff94a3b8(%d)|r", totalLedger))
+    end
+    local sbShown = false
+    if mainFrame.tipsMineScrollbar and type(mainFrame.tipsMineScrollbar.UpdateState) == "function" then
+        sbShown = mainFrame.tipsMineScrollbar:UpdateState(totalLedger, TIPS_LEDGER_VISIBLE_ROWS, offset)
+    end
+    local rowWidth = sbShown and 420 or 432
+    if mainFrame.tipsMineEmptyText then
+        if totalLedger == 0 then
+            mainFrame.tipsMineEmptyText:Show()
+        else
+            mainFrame.tipsMineEmptyText:Hide()
+        end
+    end
+    if mainFrame.tipsMineRows then
+        for slot = 1, TIPS_LEDGER_VISIBLE_ROWS do
+            local row = mainFrame.tipsMineRows[slot]
+            local item = ledger[offset + slot]
+            if row then
+                if item then
+                    row:SetWidth(rowWidth)
+                    row._tipId = item.id
+                    local badge = formatKindBadge(item.kind)
+                    local custPart = (type(item.customer) == "string" and item.customer ~= "")
+                        and (" |cff94a3b8(" .. item.customer .. ")|r") or ""
+                    local pdTag = item.viaProfDir and " |cff22c55e[ProfDir]|r" or ""
+                    local mailTag = (item.source == "mail") and " |cff7dd3fc[Mail]|r" or ""
+                    row.leftText:SetText(badge .. " |cfff1f5f9" .. tostring(item.recipe or "") .. "|r" .. custPart .. pdTag .. mailTag)
+                    row.rightText:SetText(formatTipCoin(item.tipCopper))
+                    row:Show()
+                else
+                    row._tipId = nil
+                    row:Hide()
+                end
+            end
+        end
+    end
+    return true
+end
+
+function NS.SetTipsSubTab(tab)
+    if tab == "admin" and NS.IsLocalAdmin and NS.IsLocalAdmin() and mainFrame and mainFrame.tipsAdminView then
+        uiState.tipsSubTab = "admin"
+    else
+        uiState.tipsSubTab = "mine"
+    end
+    NS.RefreshTipsPanel()
+    return uiState.tipsSubTab
+end
+
+function NS.ScrollTipsLedger(delta)
+    local summary = (type(NS.GetLocalTipSummary) == "function" and NS.GetLocalTipSummary()) or { recent = {} }
+    local maxOffset = math.max(0, #(summary.recent or {}) - TIPS_LEDGER_VISIBLE_ROWS)
+    uiState.tipsScrollOffset = math.max(0, math.min((uiState.tipsScrollOffset or 0) + (tonumber(delta) or 0), maxOffset))
+    NS.RefreshTipsPanel()
+    return uiState.tipsScrollOffset
+end
+
+function NS.ScrollAdminTipsFeed(delta)
+    if not (NS.IsLocalAdmin and NS.IsLocalAdmin()) then
+        return 0
+    end
+    local summary = (type(NS.GetAdminTipSummary) == "function" and NS.GetAdminTipSummary()) or { recent = {} }
+    local maxOffset = math.max(0, #(summary.recent or {}) - TIPS_ADMIN_FEED_ROWS)
+    uiState.tipsAdminScrollOffset = math.max(0, math.min((uiState.tipsAdminScrollOffset or 0) + (tonumber(delta) or 0), maxOffset))
+    NS.RefreshTipsPanel()
+    return uiState.tipsAdminScrollOffset
+end
+
+function NS.ToggleTipsPanel(forceState)
+    if not mainFrame or not mainFrame.tipsPanel then
+        return false
+    end
+    local open = (forceState ~= nil) and (forceState == true) or (not uiState.tipsOpen)
+    uiState.tipsOpen = open
+    if mainFrame.searchScopeMenu then
+        mainFrame.searchScopeMenu:Hide()
+    end
+    if mainFrame.qualityFilterMenu then
+        mainFrame.qualityFilterMenu:Hide()
+    end
+    if open then
+        uiState.linkerOpen = false
+        uiState.adminOpen = false
+        uiState.settingsOpen = false
+        if mainFrame.linkerPanel then mainFrame.linkerPanel:Hide() end
+        if mainFrame.adminPanel then mainFrame.adminPanel:Hide() end
+        if mainFrame.settingsPanel then mainFrame.settingsPanel:Hide() end
+        if mainFrame.searchBarContainer then mainFrame.searchBarContainer:Hide() end
+        if mainFrame.filterBar then mainFrame.filterBar:Hide() end
+        if mainFrame.levelFilterBar then mainFrame.levelFilterBar:Hide() end
+        if mainFrame.centerDirPanel then mainFrame.centerDirPanel:Hide() end
+        NS.RefreshTipsPanel()
+        mainFrame.tipsPanel:Show()
+    else
+        mainFrame.tipsPanel:Hide()
+        if not uiState.settingsOpen then
+            if mainFrame.searchBarContainer then mainFrame.searchBarContainer:Show() end
+            if mainFrame.filterBar then mainFrame.filterBar:Show() end
+            if mainFrame.levelFilterBar then mainFrame.levelFilterBar:Show() end
+            if mainFrame.centerDirPanel then mainFrame.centerDirPanel:Show() end
+        end
+    end
+    if mainFrame.tipsBtn and type(mainFrame.tipsBtn.SetActive) == "function" then
+        mainFrame.tipsBtn:SetActive(uiState.tipsOpen == true)
     end
     if mainFrame.settingsBtn and type(mainFrame.settingsBtn.SetActive) == "function" then
         mainFrame.settingsBtn:SetActive(uiState.settingsOpen == true)
     end
     NS.RefreshDirectory()
-    return uiState.settingsOpen
+    return uiState.tipsOpen
 end
 
 function NS.SelectProfession(prof)
@@ -3150,6 +3538,9 @@ function NS.SelectProfession(prof)
     uiState.selectedRecipe = nil
     if uiState.settingsOpen then
         NS.ToggleSettingsPanel(false)
+    end
+    if uiState.tipsOpen then
+        NS.ToggleTipsPanel(false)
     end
     return NS.RefreshDirectory()
 end
@@ -3191,8 +3582,10 @@ function NS.ToggleLinkerPanel(forceState)
     if open then
         uiState.adminOpen = false
         uiState.settingsOpen = false
+        uiState.tipsOpen = false
         if mainFrame.adminPanel then mainFrame.adminPanel:Hide() end
         if mainFrame.settingsPanel then mainFrame.settingsPanel:Hide() end
+        if mainFrame.tipsPanel then mainFrame.tipsPanel:Hide() end
         if mainFrame.searchBarContainer then mainFrame.searchBarContainer:Show() end
         if mainFrame.filterBar then mainFrame.filterBar:Show() end
         if mainFrame.levelFilterBar then mainFrame.levelFilterBar:Hide() end
@@ -3203,7 +3596,7 @@ function NS.ToggleLinkerPanel(forceState)
         end
     else
         mainFrame.linkerPanel:Hide()
-        if not uiState.settingsOpen then
+        if not uiState.settingsOpen and not uiState.tipsOpen then
             if mainFrame.levelFilterBar then mainFrame.levelFilterBar:Show() end
             mainFrame.centerDirPanel:Show()
         end
@@ -3224,8 +3617,10 @@ function NS.ToggleAdminPanel(forceState)
     if open then
         uiState.linkerOpen = false
         uiState.settingsOpen = false
+        uiState.tipsOpen = false
         if mainFrame.linkerPanel then mainFrame.linkerPanel:Hide() end
         if mainFrame.settingsPanel then mainFrame.settingsPanel:Hide() end
+        if mainFrame.tipsPanel then mainFrame.tipsPanel:Hide() end
         if mainFrame.searchBarContainer then mainFrame.searchBarContainer:Show() end
         if mainFrame.filterBar then mainFrame.filterBar:Show() end
         if mainFrame.levelFilterBar then mainFrame.levelFilterBar:Hide() end
@@ -3233,7 +3628,7 @@ function NS.ToggleAdminPanel(forceState)
         mainFrame.adminPanel:Show()
     else
         mainFrame.adminPanel:Hide()
-        if not uiState.settingsOpen then
+        if not uiState.settingsOpen and not uiState.tipsOpen then
             if mainFrame.levelFilterBar then mainFrame.levelFilterBar:Show() end
             mainFrame.centerDirPanel:Show()
         end
@@ -3430,6 +3825,10 @@ function NS.BuildUI(forceRebuild)
     uiState.linkerOpen = false
     uiState.adminOpen = false
     uiState.settingsOpen = false
+    uiState.tipsOpen = false
+    uiState.tipsSubTab = "mine"
+    uiState.tipsScrollOffset = 0
+    uiState.tipsAdminScrollOffset = 0
     uiState.minLevel = 1
     uiState.maxLevel = 60
     uiState.linkerRecipeFocused = false
@@ -3496,7 +3895,7 @@ function NS.BuildUI(forceRebuild)
 
     f.versionText = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.versionText:SetPoint("LEFT", f.shardBadge, "RIGHT", 8, 0)
-    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.5.1") .. "|r")
+    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.6.0") .. "|r")
 
     -- Top-header "My Professions" quick-launch secure pills (non-gathering crafting professions)
     f.myProfsLabel = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -3524,6 +3923,14 @@ function NS.BuildUI(forceRebuild)
     f.settingsBtn:SetText("Settings")
     f.settingsBtn:SetScript("OnClick", function()
         NS.ToggleSettingsPanel()
+    end)
+
+    -- Compact Tips pill button directly to the left of Settings
+    f.tipsBtn = createFlatButton(f.headerBar, 46, 22, "pill")
+    f.tipsBtn:SetPoint("RIGHT", f.settingsBtn, "LEFT", -6, 0)
+    f.tipsBtn:SetText("Tips")
+    f.tipsBtn:SetScript("OnClick", function()
+        NS.ToggleTipsPanel()
     end)
 
     -- ========================================================================
@@ -4218,7 +4625,7 @@ function NS.BuildUI(forceRebuild)
 
     local settingsHeader = f.settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     settingsHeader:SetPoint("TOPLEFT", f.settingsPanel, "TOPLEFT", 12, -12)
-    settingsHeader:SetText("|cffffd100Settings|r |cff94a3b8(ProfDir v" .. tostring(NS.VERSION or "0.5.1") .. ")|r")
+    settingsHeader:SetText("|cffffd100Settings|r |cff94a3b8(ProfDir v" .. tostring(NS.VERSION or "0.6.0") .. ")|r")
 
     f.settingsCloseBtn = createFlatButton(f.settingsPanel, 58, 22, "default")
     f.settingsCloseBtn:SetPoint("TOPRIGHT", f.settingsPanel, "TOPRIGHT", -10, -10)
@@ -4392,6 +4799,284 @@ function NS.BuildUI(forceRebuild)
     local settingsFooter = f.settingsGeneralCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     settingsFooter:SetPoint("BOTTOMLEFT", f.settingsGeneralCard, "BOTTOMLEFT", 12, 12)
     settingsFooter:SetText("|cff64748bAll preferences save automatically to ProfDirDB.settings.|r")
+
+    -- ========================================================================
+    -- Dedicated Tips & Creations Page (f.tipsPanel, covers Center Column 468x482)
+    -- ========================================================================
+    f.tipsPanel = createElevatedCard(f.centerColumn, 468, 482, "top")
+    f.tipsPanel:SetPoint("TOPLEFT", f.centerColumn, "TOPLEFT", 0, 0)
+    f.tipsPanel:Hide()
+
+    f.tipsHeaderText = f.tipsPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    f.tipsHeaderText:SetPoint("TOPLEFT", f.tipsPanel, "TOPLEFT", 12, -12)
+    f.tipsHeaderText:SetText("|cffffd100My Tips & Creations|r")
+
+    f.tipsCloseBtn = createFlatButton(f.tipsPanel, 58, 22, "default")
+    f.tipsCloseBtn:SetPoint("TOPRIGHT", f.tipsPanel, "TOPRIGHT", -10, -10)
+    f.tipsCloseBtn:SetText("Close")
+    f.tipsCloseBtn:SetScript("OnClick", function()
+        NS.ToggleTipsPanel(false)
+    end)
+
+    -- 2-pill sub-tab switcher ONLY created when local player is a verified shard admin!
+    if NS.IsLocalAdmin and NS.IsLocalAdmin() then
+        f.tipsHeaderText:SetText("|cffffd100Tips|r")
+
+        f.tipsTabMineBtn = createFlatButton(f.tipsPanel, 76, 22, "pill")
+        f.tipsTabMineBtn:SetPoint("LEFT", f.tipsHeaderText, "RIGHT", 12, 0)
+        f.tipsTabMineBtn:SetText("My Tips")
+        f.tipsTabMineBtn:SetActive(true)
+        f.tipsTabMineBtn:SetScript("OnClick", function()
+            NS.SetTipsSubTab("mine")
+        end)
+
+        f.tipsTabAdminBtn = createFlatButton(f.tipsPanel, 152, 22, "pill")
+        f.tipsTabAdminBtn:SetPoint("LEFT", f.tipsTabMineBtn, "RIGHT", 6, 0)
+        f.tipsTabAdminBtn:SetText("Shard Economy (Admin)")
+        f.tipsTabAdminBtn:SetActive(false)
+        f.tipsTabAdminBtn:SetScript("OnClick", function()
+            NS.SetTipsSubTab("admin")
+        end)
+    end
+
+    local tipsDivider = createColorBar(f.tipsPanel, "ARTWORK", THEME.divider)
+    if tipsDivider then
+        tipsDivider:SetHeight(1)
+        tipsDivider:SetPoint("TOPLEFT", f.tipsPanel, "TOPLEFT", 10, -38)
+        tipsDivider:SetPoint("TOPRIGHT", f.tipsPanel, "TOPRIGHT", -10, -38)
+    end
+
+    -- Private Character View: My Tips & Creations
+    f.tipsMineView = CreateFrame("Frame", nil, f.tipsPanel)
+    f.tipsMineView:SetSize(468, 440)
+    f.tipsMineView:SetPoint("TOPLEFT", f.tipsPanel, "TOPLEFT", 0, -40)
+
+    f.tipsMineSummaryCard = createElevatedCard(f.tipsMineView, 444, 86, "left")
+    f.tipsMineSummaryCard:SetPoint("TOPLEFT", f.tipsMineView, "TOPLEFT", 12, -8)
+
+    local mineSumHdr = f.tipsMineSummaryCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    mineSumHdr:SetPoint("TOPLEFT", f.tipsMineSummaryCard, "TOPLEFT", 12, -8)
+    mineSumHdr:SetText("|cffffd100MY TIPS & EARNINGS (PRIVATE TO THIS CHARACTER)|r")
+
+    f.tipsMineEarningsText = f.tipsMineSummaryCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.tipsMineEarningsText:SetPoint("TOPLEFT", mineSumHdr, "BOTTOMLEFT", 0, -6)
+    f.tipsMineEarningsText:SetPoint("RIGHT", f.tipsMineSummaryCard, "RIGHT", -10, 0)
+    if type(f.tipsMineEarningsText.SetJustifyH) == "function" then f.tipsMineEarningsText:SetJustifyH("LEFT") end
+
+    f.tipsMineProfDirText = f.tipsMineSummaryCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.tipsMineProfDirText:SetPoint("TOPLEFT", f.tipsMineEarningsText, "BOTTOMLEFT", 0, -5)
+    f.tipsMineProfDirText:SetPoint("RIGHT", f.tipsMineSummaryCard, "RIGHT", -10, 0)
+    if type(f.tipsMineProfDirText.SetJustifyH) == "function" then f.tipsMineProfDirText:SetJustifyH("LEFT") end
+
+    f.tipsMineKindText = f.tipsMineSummaryCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.tipsMineKindText:SetPoint("TOPLEFT", f.tipsMineProfDirText, "BOTTOMLEFT", 0, -5)
+    f.tipsMineKindText:SetPoint("RIGHT", f.tipsMineSummaryCard, "RIGHT", -10, 0)
+    if type(f.tipsMineKindText.SetJustifyH) == "function" then f.tipsMineKindText:SetJustifyH("LEFT") end
+
+    -- Top Crafted & Tipped Recipes card
+    f.tipsMineTopCard = createElevatedCard(f.tipsMineView, 444, 112, "left")
+    f.tipsMineTopCard:SetPoint("TOPLEFT", f.tipsMineSummaryCard, "BOTTOMLEFT", 0, -8)
+
+    local mineTopHdr = f.tipsMineTopCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    mineTopHdr:SetPoint("TOPLEFT", f.tipsMineTopCard, "TOPLEFT", 12, -8)
+    mineTopHdr:SetText("|cffffd100TOP RECIPES (CREATED & TIPS)|r")
+
+    f.tipsMineTopLines = {}
+    for i = 1, 4 do
+        local ln = f.tipsMineTopCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        ln:SetPoint("TOPLEFT", f.tipsMineTopCard, "TOPLEFT", 12, -(26 + (i - 1) * 20))
+        ln:SetPoint("RIGHT", f.tipsMineTopCard, "RIGHT", -10, 0)
+        if type(ln.SetJustifyH) == "function" then ln:SetJustifyH("LEFT") end
+        if type(ln.SetWordWrap) == "function" then ln:SetWordWrap(false) end
+        if type(ln.SetMaxLines) == "function" then ln:SetMaxLines(1) end
+        ln:SetText("")
+        f.tipsMineTopLines[i] = ln
+    end
+
+    -- Scrollable Recent Tip Ledger card with X delete button per row
+    f.tipsMineLedgerCard = createElevatedCard(f.tipsMineView, 444, 210, nil)
+    f.tipsMineLedgerCard:SetPoint("TOPLEFT", f.tipsMineTopCard, "BOTTOMLEFT", 0, -8)
+
+    f.tipsMineLedgerHeader = f.tipsMineLedgerCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    f.tipsMineLedgerHeader:SetPoint("TOPLEFT", f.tipsMineLedgerCard, "TOPLEFT", 10, -8)
+    f.tipsMineLedgerHeader:SetText("|cffffd100RECENT TIP LEDGER|r")
+
+    f.tipsMineListBox = CreateFrame("Frame", nil, f.tipsMineLedgerCard, getBackdropTemplate())
+    f.tipsMineListBox:SetSize(432, 178)
+    f.tipsMineListBox:SetPoint("TOPLEFT", f.tipsMineLedgerCard, "TOPLEFT", 6, -26)
+    applyBackdrop(f.tipsMineListBox, THEME.insetBg, THEME.insetBorder)
+    f.tipsMineListBox:EnableMouse(true)
+    if type(f.tipsMineListBox.EnableMouseWheel) == "function" then
+        f.tipsMineListBox:EnableMouseWheel(true)
+    end
+    f.tipsMineListBox:SetScript("OnMouseWheel", function(_, delta)
+        NS.ScrollTipsLedger(delta > 0 and -1 or 1)
+    end)
+
+    f.tipsMineEmptyText = f.tipsMineListBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.tipsMineEmptyText:SetPoint("CENTER", f.tipsMineListBox, "CENTER", 0, 0)
+    f.tipsMineEmptyText:SetText("|cff64748bNo tips recorded yet for this character.|r")
+
+    f.tipsMineScrollbar = createSleekScrollbar(f.tipsMineListBox, function(val)
+        uiState.tipsScrollOffset = val
+        NS.RefreshTipsPanel()
+    end)
+
+    f.tipsMineRows = {}
+    for slot = 1, TIPS_LEDGER_VISIBLE_ROWS do
+        local row = CreateFrame("Frame", nil, f.tipsMineListBox, getBackdropTemplate())
+        row:SetSize(432, 26)
+        row:SetPoint("TOPLEFT", f.tipsMineListBox, "TOPLEFT", 2, -(4 + (slot - 1) * 28))
+        applyBackdrop(row, (slot % 2 == 0) and THEME.rowEvenBg or THEME.rowOddBg, THEME.btnGhostBorder)
+
+        row.deleteBtn = createFlatButton(row, 18, 18, "close")
+        row.deleteBtn:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+        row.deleteBtn:SetText("X")
+        row.deleteBtn:SetScript("OnClick", function()
+            if row._tipId and type(NS.DeleteLocalTip) == "function" then
+                NS.DeleteLocalTip(row._tipId)
+                NS.RefreshTipsPanel()
+            end
+        end)
+
+        row.rightText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.rightText:SetPoint("RIGHT", row.deleteBtn, "LEFT", -6, 0)
+        row.rightText:SetSize(110, 14)
+        if type(row.rightText.SetJustifyH) == "function" then row.rightText:SetJustifyH("RIGHT") end
+
+        row.leftText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.leftText:SetPoint("LEFT", row, "LEFT", 6, 0)
+        row.leftText:SetPoint("RIGHT", row.rightText, "LEFT", -6, 0)
+        row.leftText:SetHeight(14)
+        if type(row.leftText.SetJustifyH) == "function" then row.leftText:SetJustifyH("LEFT") end
+        if type(row.leftText.SetWordWrap) == "function" then row.leftText:SetWordWrap(false) end
+        if type(row.leftText.SetMaxLines) == "function" then row.leftText:SetMaxLines(1) end
+
+        row:Hide()
+        f.tipsMineRows[slot] = row
+    end
+
+    -- Admin-Only Shard Economy View (STRICTLY CREATED ONLY FOR VERIFIED SHARD ADMINS)
+    if NS.IsLocalAdmin and NS.IsLocalAdmin() then
+        f.tipsAdminView = CreateFrame("Frame", nil, f.tipsPanel)
+        f.tipsAdminView:SetSize(468, 440)
+        f.tipsAdminView:SetPoint("TOPLEFT", f.tipsPanel, "TOPLEFT", 0, -40)
+        f.tipsAdminView:Hide()
+
+        f.tipsAdminTotalsCard = createElevatedCard(f.tipsAdminView, 444, 86, "left")
+        f.tipsAdminTotalsCard:SetPoint("TOPLEFT", f.tipsAdminView, "TOPLEFT", 12, -8)
+
+        local adminSumHdr = f.tipsAdminTotalsCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        adminSumHdr:SetPoint("TOPLEFT", f.tipsAdminTotalsCard, "TOPLEFT", 12, -8)
+        adminSumHdr:SetText("|cffffd100SHARD TIP ECONOMY (" .. shardLabel .. ") - ADMIN ONLY|r")
+
+        f.tipsAdminTotalsText = f.tipsAdminTotalsCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        f.tipsAdminTotalsText:SetPoint("TOPLEFT", adminSumHdr, "BOTTOMLEFT", 0, -6)
+        f.tipsAdminTotalsText:SetPoint("RIGHT", f.tipsAdminTotalsCard, "RIGHT", -10, 0)
+        if type(f.tipsAdminTotalsText.SetJustifyH) == "function" then f.tipsAdminTotalsText:SetJustifyH("LEFT") end
+
+        f.tipsAdminProfDirText = f.tipsAdminTotalsCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        f.tipsAdminProfDirText:SetPoint("TOPLEFT", f.tipsAdminTotalsText, "BOTTOMLEFT", 0, -5)
+        f.tipsAdminProfDirText:SetPoint("RIGHT", f.tipsAdminTotalsCard, "RIGHT", -10, 0)
+        if type(f.tipsAdminProfDirText.SetJustifyH) == "function" then f.tipsAdminProfDirText:SetJustifyH("LEFT") end
+
+        f.tipsAdminKindText = f.tipsAdminTotalsCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        f.tipsAdminKindText:SetPoint("TOPLEFT", f.tipsAdminProfDirText, "BOTTOMLEFT", 0, -5)
+        f.tipsAdminKindText:SetPoint("RIGHT", f.tipsAdminTotalsCard, "RIGHT", -10, 0)
+        if type(f.tipsAdminKindText.SetJustifyH) == "function" then f.tipsAdminKindText:SetJustifyH("LEFT") end
+
+        -- Leaderboards row: Top Crafters (left) + Top Recipes (right)
+        f.tipsAdminCraftersCard = createElevatedCard(f.tipsAdminView, 218, 134, "left")
+        f.tipsAdminCraftersCard:SetPoint("TOPLEFT", f.tipsAdminTotalsCard, "BOTTOMLEFT", 0, -8)
+
+        local tcHdr = f.tipsAdminCraftersCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        tcHdr:SetPoint("TOPLEFT", f.tipsAdminCraftersCard, "TOPLEFT", 10, -8)
+        tcHdr:SetText("|cffffd100TOP CRAFTERS|r")
+
+        f.tipsAdminCrafterLines = {}
+        for i = 1, 5 do
+            local ln = f.tipsAdminCraftersCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            ln:SetPoint("TOPLEFT", f.tipsAdminCraftersCard, "TOPLEFT", 10, -(26 + (i - 1) * 20))
+            ln:SetPoint("RIGHT", f.tipsAdminCraftersCard, "RIGHT", -6, 0)
+            if type(ln.SetJustifyH) == "function" then ln:SetJustifyH("LEFT") end
+            if type(ln.SetWordWrap) == "function" then ln:SetWordWrap(false) end
+            if type(ln.SetMaxLines) == "function" then ln:SetMaxLines(1) end
+            ln:SetText("")
+            f.tipsAdminCrafterLines[i] = ln
+        end
+
+        f.tipsAdminRecipesCard = createElevatedCard(f.tipsAdminView, 218, 134, "left")
+        f.tipsAdminRecipesCard:SetPoint("LEFT", f.tipsAdminCraftersCard, "RIGHT", 8, 0)
+
+        local trHdr = f.tipsAdminRecipesCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        trHdr:SetPoint("TOPLEFT", f.tipsAdminRecipesCard, "TOPLEFT", 10, -8)
+        trHdr:SetText("|cffffd100TOP RECIPES & AVG TIP|r")
+
+        f.tipsAdminRecipeLines = {}
+        for i = 1, 5 do
+            local ln = f.tipsAdminRecipesCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            ln:SetPoint("TOPLEFT", f.tipsAdminRecipesCard, "TOPLEFT", 10, -(26 + (i - 1) * 20))
+            ln:SetPoint("RIGHT", f.tipsAdminRecipesCard, "RIGHT", -6, 0)
+            if type(ln.SetJustifyH) == "function" then ln:SetJustifyH("LEFT") end
+            if type(ln.SetWordWrap) == "function" then ln:SetWordWrap(false) end
+            if type(ln.SetMaxLines) == "function" then ln:SetMaxLines(1) end
+            ln:SetText("")
+            f.tipsAdminRecipeLines[i] = ln
+        end
+
+        -- Recent Shard Tip Feed card
+        f.tipsAdminFeedCard = createElevatedCard(f.tipsAdminView, 444, 188, nil)
+        f.tipsAdminFeedCard:SetPoint("TOPLEFT", f.tipsAdminCraftersCard, "BOTTOMLEFT", 0, -8)
+
+        f.tipsAdminFeedHeader = f.tipsAdminFeedCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        f.tipsAdminFeedHeader:SetPoint("TOPLEFT", f.tipsAdminFeedCard, "TOPLEFT", 10, -8)
+        f.tipsAdminFeedHeader:SetText("|cffffd100RECENT SHARD TIP FEED|r")
+
+        f.tipsAdminListBox = CreateFrame("Frame", nil, f.tipsAdminFeedCard, getBackdropTemplate())
+        f.tipsAdminListBox:SetSize(432, 154)
+        f.tipsAdminListBox:SetPoint("TOPLEFT", f.tipsAdminFeedCard, "TOPLEFT", 6, -26)
+        applyBackdrop(f.tipsAdminListBox, THEME.insetBg, THEME.insetBorder)
+        f.tipsAdminListBox:EnableMouse(true)
+        if type(f.tipsAdminListBox.EnableMouseWheel) == "function" then
+            f.tipsAdminListBox:EnableMouseWheel(true)
+        end
+        f.tipsAdminListBox:SetScript("OnMouseWheel", function(_, delta)
+            NS.ScrollAdminTipsFeed(delta > 0 and -1 or 1)
+        end)
+
+        f.tipsAdminEmptyText = f.tipsAdminListBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        f.tipsAdminEmptyText:SetPoint("CENTER", f.tipsAdminListBox, "CENTER", 0, 0)
+        f.tipsAdminEmptyText:SetText("|cff64748bNo shard tip telemetry received yet.|r")
+
+        f.tipsAdminScrollbar = createSleekScrollbar(f.tipsAdminListBox, function(val)
+            uiState.tipsAdminScrollOffset = val
+            NS.RefreshTipsPanel()
+        end)
+
+        f.tipsAdminRows = {}
+        for slot = 1, TIPS_ADMIN_FEED_ROWS do
+            local row = CreateFrame("Frame", nil, f.tipsAdminListBox, getBackdropTemplate())
+            row:SetSize(432, 26)
+            row:SetPoint("TOPLEFT", f.tipsAdminListBox, "TOPLEFT", 2, -(4 + (slot - 1) * 28))
+            applyBackdrop(row, (slot % 2 == 0) and THEME.rowEvenBg or THEME.rowOddBg, THEME.btnGhostBorder)
+
+            row.rightText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            row.rightText:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+            row.rightText:SetSize(110, 14)
+            if type(row.rightText.SetJustifyH) == "function" then row.rightText:SetJustifyH("RIGHT") end
+
+            row.leftText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            row.leftText:SetPoint("LEFT", row, "LEFT", 6, 0)
+            row.leftText:SetPoint("RIGHT", row.rightText, "LEFT", -6, 0)
+            row.leftText:SetHeight(14)
+            if type(row.leftText.SetJustifyH) == "function" then row.leftText:SetJustifyH("LEFT") end
+            if type(row.leftText.SetWordWrap) == "function" then row.leftText:SetWordWrap(false) end
+            if type(row.leftText.SetMaxLines) == "function" then row.leftText:SetMaxLines(1) end
+
+            row:Hide()
+            f.tipsAdminRows[slot] = row
+        end
+    end
 
     -- ========================================================================
     -- Inline "+ Link Recipe" Panel (Modern Elevated Card, Shift-click aware)
@@ -4828,6 +5513,13 @@ function NS.HandleSlashCommand(msg)
         end
         NS.ToggleSettingsPanel(true)
         return true
+    elseif cmd == "tips" or cmd == "tip" then
+        local frame = NS.BuildUI(false)
+        if not frame:IsShown() then
+            frame:Show()
+        end
+        NS.ToggleTipsPanel(true)
+        return true
     elseif cmd == "join" then
         local chId, ok = NS.JoinDirectoryChannel()
         if ok then
@@ -4941,7 +5633,7 @@ function NS.HandleSlashCommand(msg)
             return false
         end
     else
-        printMsg("Commands: /profdir (/pd) | /profdir settings | /profdir link <link/name> [mats: ...] | /profdir scan | /profdir join | /profdir spot ...")
+        printMsg("Commands: /profdir (/pd) | /profdir tips | /profdir settings | /profdir link <link/name> [mats: ...] | /profdir scan | /profdir join | /profdir spot ...")
         return false
     end
 end
