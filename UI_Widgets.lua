@@ -376,15 +376,19 @@ end
 function NS.FormatCrafterRow(e)
     if type(e) ~= "table" then return "" end
     local ind, dn = NS.FormatStatusIndicator(e.status, e.isSpotlight), e.displayName or (NS.FormatDisplayName and NS.FormatDisplayName(e.name)) or tostring(e.name or "")
+    local hasProg = (tonumber(e.profTotalCount) or 0) > 0 and (tonumber(e.profLearnedCount) or 0) > 0
+    local pctVal = hasProg and (tonumber(e.profProgressPct) or 0) or nil
     if e.isOffline or e.status == "offline" then
-        return string.format("%s |cff777777%s  %s|r", ind, dn, (e.isTradeOffline or (type(e.crafter) == "table" and e.crafter.source == "trade")) and "Offline (Trade)" or "Offline")
+        local offPct = pctVal and string.format(" (%.1f%%)", pctVal) or ""
+        return string.format("%s |cff777777%s%s  %s|r", ind, dn, offPct, (e.isTradeOffline or (type(e.crafter) == "table" and e.crafter.source == "trade")) and "Offline (Trade)" or "Offline")
     end
     local prefStar = (e.isPreferred and type(NS.FormatRecommendedStar) == "function") and (" " .. NS.FormatRecommendedStar(13)) or ""
+    local pctTag = pctVal and string.format(" |cff7dd3fc%.1f%%|r", pctVal) or ""
     if e.status == "trade" then
-        return string.format("%s |cffffd27f%s|r%s  |cfff59e0bSeen in Trade|r  |cff64748bRight-click to whisper|r", ind, dn, prefStar)
+        return string.format("%s |cffffd27f%s|r%s%s  |cfff59e0bSeen in Trade|r  |cff64748bRight-click to whisper|r", ind, dn, prefStar, pctTag)
     end
     local note = (e.spotlight and type(e.spotlight.note) == "string" and e.spotlight.note ~= "") and (" |cffffd100(" .. e.spotlight.note .. ")|r") or ""
-    return string.format("%s |cffffffff%s|r%s%s  |cff94a3b8%s|r  |cff64748bRight-click to whisper|r", ind, dn, prefStar, note, e.locationText or "Online")
+    return string.format("%s |cffffffff%s|r%s%s%s  |cff94a3b8%s|r  |cff64748bRight-click to whisper|r", ind, dn, prefStar, pctTag, note, e.locationText or "Online")
 end
 
 -- Draggable Minimap Button & Taint-Free ChatEdit_InsertLink Hook

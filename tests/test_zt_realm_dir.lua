@@ -4967,6 +4967,86 @@ runTest("25. v1.1.3: Character Title Bar Profession + URL Lucide Link Button & P
     assertTrue(mockState.insertedLinks[1]:find("|Htrade:Player%-4372%-0009F001:4036:", 1) ~= nil, "inserted chat link is Xerotier's Engineering link")
 end)
 
+runTest("26. v1.1.5: Auto-Sort Players by Total Profession Progress for Filtered Profession", function()
+    resetAddonState()
+    local shard = NS.GetActiveShard()
+
+    -- Collect real Blacksmithing & Engineering recipes from the catalog
+    local bsList, engList = {}, {}
+    local _, catList = NS.BuildCatalogIndex()
+    for i = 1, #catList do
+        local c = catList[i]
+        if c.profession == "Blacksmithing" and #bsList < 12 then bsList[#bsList + 1] = c.name
+        elseif c.profession == "Engineering" and #engList < 12 then engList[#engList + 1] = c.name end
+    end
+    assertEqual(#bsList, 12, "12 catalog Blacksmithing recipes collected")
+    assertEqual(#engList, 12, "12 catalog Engineering recipes collected")
+
+    local function seedDualCrafter(name, bsCount, engCount, online)
+        local norm = NS.NormalizeName(name)
+        local recMap = {}
+        for i = 1, bsCount do recMap[bsList[i]] = true end
+        for i = 1, engCount do recMap[engList[i]] = true end
+        shard.crafters[norm] = {
+            name = norm, profession = "Blacksmithing", zoneID = 1454, x = 0.50, y = 0.50,
+            lastSeen = online and mockState.now or (mockState.now - 3600),
+            online = online,
+            recipes = recMap,
+        }
+    end
+
+    -- Alpha has fewest BS (2) but MOST Engineering (10)
+    -- Bravo has medium BS (6) and medium Engineering (5)
+    -- Charlie has MOST BS (11) but fewest Engineering (2)
+    -- Offlinehigh has 9 BS (offline), Offlinelow has 1 BS (offline)
+    seedDualCrafter("Alpha-ForeverNormal", 2, 10, true)
+    seedDualCrafter("Bravo-ForeverNormal", 6, 5, true)
+    seedDualCrafter("Charlie-ForeverNormal", 11, 2, true)
+    seedDualCrafter("Offlinehigh-ForeverNormal", 9, 1, false)
+    seedDualCrafter("Offlinelow-ForeverNormal", 1, 1, false)
+    NS.TouchShardData(shard)
+
+    -- 1. Filtered to Blacksmithing: online auto-sorts Charlie (11) -> Bravo (6) -> Alpha (2), then offline Offlinehigh (9) -> Offlinelow (1)
+    local bsCrafters = NS.GetRecipeCrafters(bsList[1], { profession = "Blacksmithing", now = mockState.now })
+    assertEqual(#bsCrafters, 5, "5 crafters for shared BS recipe")
+    assertEqual(bsCrafters[1].name, "charlie-forevernormal", "BS Rank 1: Charlie (highest BS progress)")
+    assertEqual(bsCrafters[2].name, "bravo-forevernormal", "BS Rank 2: Bravo (second BS progress)")
+    assertEqual(bsCrafters[3].name, "alpha-forevernormal", "BS Rank 3: Alpha (lowest online BS progress)")
+    assertEqual(bsCrafters[4].name, "offlinehigh-forevernormal", "BS Offline Rank 1: Offlinehigh (9 BS)")
+    assertEqual(bsCrafters[5].name, "offlinelow-forevernormal", "BS Offline Rank 2: Offlinelow (1 BS)")
+    assertTrue(bsCrafters[1].profProgressPct > bsCrafters[2].profProgressPct and bsCrafters[2].profProgressPct > bsCrafters[3].profProgressPct, "BS progress % strictly descending")
+    assertTrue(bsCrafters[1].formattedText:find("%%", 1) ~= nil, "online crafter row displays progress %")
+    assertTrue(bsCrafters[4].formattedText:find("%%", 1) ~= nil, "offline crafter row displays progress %")
+
+    -- 2. Filtered to Engineering: same players auto-sort in REVERSE order: Alpha (10) -> Bravo (5) -> Charlie (2)!
+    local engCrafters = NS.GetRecipeCrafters(engList[1], { profession = "Engineering", now = mockState.now })
+    assertEqual(engCrafters[1].name, "alpha-forevernormal", "Eng Rank 1: Alpha (highest Eng progress)")
+    assertEqual(engCrafters[2].name, "bravo-forevernormal", "Eng Rank 2: Bravo (second Eng progress)")
+    assertEqual(engCrafters[3].name, "charlie-forevernormal", "Eng Rank 3: Charlie (lowest online Eng progress)")
+
+    -- 3. QueryDirectory matchedPlayers auto-sorts by filtered profession progress
+    local qBs = NS.QueryDirectory({ query = "a", scope = "players", profession = "Blacksmithing", now = mockState.now })
+    assertEqual(qBs.matchedPlayers[1].name, "charlie-forevernormal", "matchedPlayers BS #1: Charlie")
+    assertEqual(qBs.matchedPlayers[2].name, "bravo-forevernormal", "matchedPlayers BS #2: Bravo")
+    assertEqual(qBs.matchedPlayers[3].name, "alpha-forevernormal", "matchedPlayers BS #3: Alpha")
+
+    local qEng = NS.QueryDirectory({ query = "a", scope = "players", profession = "Engineering", now = mockState.now })
+    assertEqual(qEng.matchedPlayers[1].name, "alpha-forevernormal", "matchedPlayers Eng #1: Alpha")
+    assertEqual(qEng.matchedPlayers[2].name, "bravo-forevernormal", "matchedPlayers Eng #2: Bravo")
+    assertEqual(qEng.matchedPlayers[3].name, "charlie-forevernormal", "matchedPlayers Eng #3: Charlie")
+
+    -- 4. UI crafter hover tooltip shows exact filtered profession progress
+    local f = NS.BuildUI(true)
+    f:Show()
+    NS.SelectProfession("Blacksmithing")
+    NS.SelectRecipe(bsList[1])
+    assertEqual(f.crafterRows[1].entryData.name, "charlie-forevernormal", "UI crafter row #1 is Charlie")
+    _G.GameTooltip.lines = {}
+    f.crafterRows[1]:GetScript("OnEnter")(f.crafterRows[1])
+    local tip = table.concat(_G.GameTooltip.lines, "\n")
+    assertTrue(tip:find("Blacksmithing Progress: 11 /", 1, true) ~= nil, "crafter tooltip displays Blacksmithing Progress: 11 / ...")
+end)
+
 -- ============================================================================
 -- Summary
 -- ============================================================================

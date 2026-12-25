@@ -76,7 +76,7 @@ local function getSearchIndex(shard)
     if idxCache.mergedList and idxCache.shardRef == shard and idxCache.shardKey == shardKey and idxCache.dataRev == dataRev
         and idxCache.catCount == catCount and idxCache.liveRecCnt == liveRecCnt and idxCache.cCnt == cCnt and idxCache.cRecCnt == cRecCnt
     then
-        return idxCache.mergedList, idxCache.craftersByRecipeLower, idxCache.byKey
+        return idxCache.mergedList, idxCache.craftersByRecipeLower, idxCache.byKey, idxCache.profTotals, idxCache.crafterProfCounts
     end
 
     local byRecipe, extraRecs, liveByLower = {}, {}, {}
@@ -118,10 +118,54 @@ local function getSearchIndex(shard)
         if not byKey[rk] then push(makeIndexEntry(rk, ex.name, ex.profession or "", nil, nil, false, ex.addedAt)) end
     end
 
+    local profTotals, crafterProfCounts = {}, {}
+    for i = 1, #merged do
+        local p = merged[i].profession
+        if type(p) == "string" and p ~= "" then profTotals[p] = (profTotals[p] or 0) + 1 end
+    end
+    for normName, cr in pairs(shard.crafters or {}) do
+        if type(cr) == "table" and type(cr.recipes) == "table" then
+            local pCounts, seenKeys = {}, {}
+            for rName, on in pairs(cr.recipes) do
+                if on then
+                    local rk = tostring(rName):lower()
+                    if not seenKeys[rk] then
+                        seenKeys[rk] = true
+                        local meta = byKey[rk]
+                        local p = (meta and meta.profession and meta.profession ~= "" and meta.profession) or cr.profession
+                        if type(p) == "string" and p ~= "" then pCounts[p] = (pCounts[p] or 0) + 1 end
+                    end
+                end
+            end
+            crafterProfCounts[normName] = pCounts
+        end
+    end
+
     idxCache.shardRef, idxCache.shardKey, idxCache.dataRev, idxCache.catCount = shard, shardKey, dataRev, catCount
     idxCache.liveRecCnt, idxCache.cCnt, idxCache.cRecCnt = liveRecCnt, cCnt, cRecCnt
     idxCache.mergedList, idxCache.craftersByRecipeLower, idxCache.byKey = merged, byRecipe, byKey
-    return merged, byRecipe, byKey
+    idxCache.profTotals, idxCache.crafterProfCounts = profTotals, crafterProfCounts
+    return merged, byRecipe, byKey, profTotals, crafterProfCounts
+end
+
+local function computeCrafterProfProgress(normName, targetProf, crafterProfCounts, profTotals)
+    local pCounts = crafterProfCounts and crafterProfCounts[normName]
+    if type(pCounts) ~= "table" then return 0, 0, 0, targetProf or "" end
+    local normP = (type(targetProf) == "string" and targetProf ~= "") and ((NS.NormalizeProfession and NS.NormalizeProfession(targetProf)) or targetProf) or nil
+    if normP and normP ~= "" then
+        local learned = pCounts[normP] or 0
+        local total = math.max(learned, (profTotals and profTotals[normP]) or 0)
+        return (total > 0 and ((learned / total) * 100) or 0), learned, total, normP
+    end
+    local bestPct, bestL, bestT, bestP = 0, 0, 0, ""
+    for p, learned in pairs(pCounts) do
+        local total = math.max(learned, (profTotals and profTotals[p]) or 0)
+        local pct = total > 0 and ((learned / total) * 100) or 0
+        if pct > bestPct or (pct == bestPct and learned > bestL) then
+            bestPct, bestL, bestT, bestP = pct, learned, total, p
+        end
+    end
+    return bestPct, bestL, bestT, bestP
 end
 
 local function sortCrafterRows(rows, sortMode)
@@ -135,16 +179,24 @@ local function sortCrafterRows(rows, sortMode)
             if a.isPreferred and b.isPreferred and (a.preferredRank or 99) ~= (b.preferredRank or 99) then
                 return (a.preferredRank or 99) < (b.preferredRank or 99)
             end
+            local ap, bp = a.profProgressPct or 0, b.profProgressPct or 0
+            if math.abs(ap - bp) > 0.0001 then return ap > bp end
+            local al, bl = a.profLearnedCount or 0, b.profLearnedCount or 0
+            if al ~= bl then return al > bl end
         end
         if a.sameZone ~= b.sameZone then return a.sameZone end
         if a.distance ~= b.distance then return a.distance < b.distance end
-        if sortMode == "closest" and a.statusRank ~= b.statusRank then return a.statusRank < b.statusRank end
+        if sortMode == "closest" then
+            local ap, bp = a.profProgressPct or 0, b.profProgressPct or 0
+            if math.abs(ap - bp) > 0.0001 then return ap > bp end
+            if a.statusRank ~= b.statusRank then return a.statusRank < b.statusRank end
+        end
         return a.name < b.name
     end)
     return rows
 end
 
-local function buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt)
+local function buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt, profPct, profLearned, profTotal, progProf)
     local isOff = (st == "offline")
     local isTrOff = isOff and (id.crafter.source == "trade")
     local row = {
@@ -155,6 +207,10 @@ local function buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt)
         preferredRank = (isP and pEnt and tonumber(pEnt.rank)) or 99,
         preferredNote = (isP and pEnt and type(pEnt.note) == "string") and pEnt.note or "",
         preferred = pEnt,
+        profProgressPct = tonumber(profPct) or 0,
+        profLearnedCount = tonumber(profLearned) or 0,
+        profTotalCount = tonumber(profTotal) or 0,
+        progressProfession = progProf or "",
         sameZone = sz, distance = d, canWhisper = not isOff,
         locationText = isOff and (isTrOff and "Offline (Trade)" or "Offline") or loc,
         colorPrefix = isOff and "|cff777777" or "|cffffffff",
@@ -282,9 +338,11 @@ function NS.GetRecipeCrafters(recipeName, opts)
     local shard, now = NS.GetActiveShard and NS.GetActiveShard() or { crafters = {}, recipes = {} }, opts.now or nowTime()
     if NS.PruneExpiredTradeCrafters then NS.PruneExpiredTradeCrafters(now) end
     local target = trim(tostring(recipeName or "")); if target == "" then return {} end
-    local _, byRecipe, byKey = getSearchIndex(shard)
+    local _, byRecipe, byKey, profTotals, crafterProfCounts = getSearchIndex(shard)
     local bucket = byRecipe[target:lower()]; if not bucket or #bucket == 0 then return {} end
     local meta = byKey[target:lower()]; local rProf = meta and meta.profession or nil
+    local filterProf = (type(opts.profession) == "string" and trim(opts.profession) ~= "" and opts.profession:lower() ~= "all") and ((NS.NormalizeProfession and NS.NormalizeProfession(opts.profession)) or opts.profession) or nil
+    local progressProf = filterProf or rProf
     local onlineOnly, sortMode = opts.onlineOnly == true, opts.sortMode or "online_first"
     local pMap, pX, pY = 0, 0, 0; if NS.GetPlayerLocation then pMap, pX, pY = NS.GetPlayerLocation() end
     local rows = {}
@@ -296,7 +354,8 @@ function NS.GetRecipeCrafters(recipeName, opts)
             local isP, pEnt = false, nil
             if NS.GetPreferredEntry then isP, pEnt = NS.GetPreferredEntry(id.name, { meta and meta.name or target, rProf or id.crafter.profession, "*" }, now) end
             local sz, d, loc = NS.GetCrafterLocationInfo(id.crafter, pMap, pX, pY)
-            rows[#rows + 1] = buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt)
+            local pPct, pL, pT, pP = computeCrafterProfProgress(id.name, progressProf or id.crafter.profession, crafterProfCounts, profTotals)
+            rows[#rows + 1] = buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt, pPct, pL, pT, pP)
         end
     end
     return sortCrafterRows(rows, sortMode)
@@ -315,7 +374,8 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
     local q = trim(tostring(opts.query or "")):lower()
     local scope = normalizeSearchScope(opts.scope) or uiState.searchScope or "all"
     local fp = type(opts.profession) == "string" and trim(opts.profession) or ""
-    local filterProfLower = (fp ~= "" and fp:lower() ~= "all") and ((NS.NormalizeProfession and NS.NormalizeProfession(fp)) or fp):lower() or nil
+    local filterProf = (fp ~= "" and fp:lower() ~= "all") and ((NS.NormalizeProfession and NS.NormalizeProfession(fp)) or fp) or nil
+    local filterProfLower = filterProf and filterProf:lower() or nil
     local onlineOnly, sortMode = opts.onlineOnly == true, opts.sortMode or "online_first"
     local minLvl = math.max(1, math.min(60, math.floor(tonumber(opts.minLevel) or uiState.minLevel or 1)))
     local maxLvl = math.max(1, math.min(60, math.floor(tonumber(opts.maxLevel) or uiState.maxLevel or 60)))
@@ -324,7 +384,7 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
     local qFilter = opts.quality ~= nil and normalizeQualityFilter(opts.quality) or (opts.qualityFilter ~= nil and normalizeQualityFilter(opts.qualityFilter) or uiState.qualityFilter)
     local pMap, pX, pY = 0, 0, 0; if NS.GetPlayerLocation then pMap, pX, pY = NS.GetPlayerLocation() end
 
-    local mergedList, byRecipe = getSearchIndex(shard)
+    local mergedList, byRecipe, _, profTotals, crafterProfCounts = getSearchIndex(shard)
     local liveCache, spotCache = {}, {}
     local function getLive(id)
         local c = liveCache[id.name]; if c then return c end
@@ -378,18 +438,22 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                         for j = 1, #bucket do
                             local id, lc = bucket[j], getLive(bucket[j])
                             if (not onlineOnly) or (not lc.isOffline) then
-                                local profForCheck = m.profession ~= "" and m.profession or id.crafter.profession
+                                local profForCheck = filterProf or (m.profession ~= "" and m.profession or id.crafter.profession)
                                 local isS, ent = getSpot(id.name, profForCheck)
                                 local isP, pEnt = false, nil
                                 if NS.GetPreferredEntry then isP, pEnt = NS.GetPreferredEntry(id.name, { m.name, profForCheck, "*" }, now) end
-                                local row = buildCrafterRow(id, lc.status, lc.rank, lc.sameZone, lc.dist, lc.loc, isS, ent, isP, pEnt)
+                                local pPct, pL, pT, pP = computeCrafterProfProgress(id.name, profForCheck, crafterProfCounts, profTotals)
+                                local row = buildCrafterRow(id, lc.status, lc.rank, lc.sameZone, lc.dist, lc.loc, isS, ent, isP, pEnt, pPct, pL, pT, pP)
                                 allCrafters[#allCrafters + 1] = row
                                 if row.isOnline then
                                     onCnt = onCnt + 1
                                     if isS then hasOnSpot = true end
                                     if isP then hasOnPref = true end
                                 elseif row.isTrade then trCnt = trCnt + 1 end
-                                if mPl and (id.nameLower:find(q, 1, true) or id.displayLower:find(q, 1, true)) then matchedPlayersMap[row.name] = row end
+                                if mPl and (id.nameLower:find(q, 1, true) or id.displayLower:find(q, 1, true)) then
+                                    local prevMp = matchedPlayersMap[row.name]
+                                    if not prevMp or (row.profProgressPct or 0) > (prevMp.profProgressPct or 0) then matchedPlayersMap[row.name] = row end
+                                end
                             end
                         end
                         if #allCrafters > 1 then sortCrafterRows(allCrafters, sortMode) end
@@ -421,7 +485,14 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
     end)
     local matchedPlayers = {}
     for _, c in pairs(matchedPlayersMap) do matchedPlayers[#matchedPlayers + 1] = c end
-    table.sort(matchedPlayers, function(a, b) if a.isOffline ~= b.isOffline then return not a.isOffline end; return a.name < b.name end)
+    table.sort(matchedPlayers, function(a, b)
+        if a.isOffline ~= b.isOffline then return not a.isOffline end
+        local ap, bp = a.profProgressPct or 0, b.profProgressPct or 0
+        if math.abs(ap - bp) > 0.0001 then return ap > bp end
+        local al, bl = a.profLearnedCount or 0, b.profLearnedCount or 0
+        if al ~= bl then return al > bl end
+        return a.name < b.name
+    end)
     return { recipes = results, matchedPlayers = matchedPlayers, totalRecipes = #results, scope = scope, minLevel = minLvl, maxLevel = maxLvl }
 end
 
@@ -584,6 +655,9 @@ local function createCrafterRow(parent, idx)
                     local star = (type(NS.FormatRecommendedStar) == "function" and (NS.FormatRecommendedStar(13) .. " ")) or ""
                     local noteSuffix = (type(e.preferredNote) == "string" and e.preferredNote ~= "") and (" - " .. e.preferredNote) or ""
                     GameTooltip:AddLine(star .. "|cfff5c43dRecommended (#" .. tostring(e.preferredRank or 1) .. ")|r" .. noteSuffix)
+                end
+                if (tonumber(e.profTotalCount) or 0) > 0 and (tonumber(e.profLearnedCount) or 0) > 0 then
+                    GameTooltip:AddLine(string.format("%s Progress: %d / %d (%.1f%%)", tostring(e.progressProfession ~= "" and e.progressProfession or "Profession"), e.profLearnedCount, e.profTotalCount, e.profProgressPct or 0), 0.49, 0.83, 0.99)
                 end
                 if e.locationText and e.locationText ~= "" then GameTooltip:AddLine(e.locationText, 0.65, 0.75, 0.85) end
                 GameTooltip:AddLine("Right-click to whisper", 0.10, 0.85, 0.42)
@@ -1324,7 +1398,7 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
         minSkill = pick("minSkill", 1), reqLevel = pick("reqLevel", 0), effectiveLevel = pick("effectiveLevel", 1), quality = pick("quality", 1),
     }
     local pricing = type(NS.CalculateRecipePricing) == "function" and NS.CalculateRecipePricing(fullEntry) or nil
-    local rows = (recipeEntry and recipeEntry.crafters) or NS.GetRecipeCrafters(sel, { onlineOnly = uiState.onlineOnly, sortMode = uiState.sortMode })
+    local rows = (recipeEntry and recipeEntry.crafters) or NS.GetRecipeCrafters(sel, { onlineOnly = uiState.onlineOnly, sortMode = uiState.sortMode, profession = uiState.selectedProfession })
     local onCnt = 0; for i = 1, #rows do if rows[i].isOnline then onCnt = onCnt + 1 end end
 
     if mainFrame.selectedRecipeIconBorder and mainFrame.selectedRecipeIcon then
@@ -1352,7 +1426,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.1.4")
+    local cur = tostring(NS.VERSION or "1.1.5")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end
