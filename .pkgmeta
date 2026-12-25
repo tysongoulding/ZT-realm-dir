@@ -5,3 +5,5 @@ ignore:
   - .github
   - .gitignore
   - .pkgmeta
+  - .curseforge.json
+  - Media/Icon-512.png

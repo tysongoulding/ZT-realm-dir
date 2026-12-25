@@ -1,4 +1,4 @@
-name: ZT-realm-dir CI & Release
+name: ZT-realm-dir CI, Release & CurseForge
 
 on:
   push:
@@ -6,18 +6,105 @@ on:
     tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 0.8.2 or v0.8.2)'
+        required: true
+        type: string
+      release_type:
+        description: 'CurseForge release type'
+        required: true
+        default: 'release'
+        type: choice
+        options:
+          - release
+          - beta
+          - alpha
+      commit_and_tag:
+        description: 'Commit version bump to main & push v<version> tag'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
 
 jobs:
-  test-and-package:
+  test-and-release:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release tag & addon version
+        id: meta
+        run: |
+          IS_RELEASE="false"
+          RAW_TAG=""
+          RELEASE_TYPE="release"
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            IS_RELEASE="true"
+            RAW_TAG="${{ github.event.inputs.version }}"
+            RELEASE_TYPE="${{ github.event.inputs.release_type }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            IS_RELEASE="true"
+            RAW_TAG="${GITHUB_REF_NAME}"
+            if [[ "${RAW_TAG}" == *alpha* ]]; then
+              RELEASE_TYPE="alpha"
+            elif [[ "${RAW_TAG}" == *beta* ]]; then
+              RELEASE_TYPE="beta"
+            else
+              RELEASE_TYPE="release"
+            fi
+          fi
+
+          if [ "$IS_RELEASE" = "true" ]; then
+            CLEAN_VER="${RAW_TAG#v}"
+            TAG_NAME="v${CLEAN_VER}"
+          else
+            CLEAN_VER=$(grep -E '^##\s*Version:' ZT-realm-dir.toc | sed -E 's/^##\s*Version:\s*//' | tr -d '\r')
+            TAG_NAME="v${CLEAN_VER}"
+          fi
+
+          echo "is_release=${IS_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "release_type=${RELEASE_TYPE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved: is_release=${IS_RELEASE} tag=${TAG_NAME} version=${CLEAN_VER} release_type=${RELEASE_TYPE}"
+
+      - name: Stamp addon version from release tag
+        if: steps.meta.outputs.is_release == 'true'
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          ver = os.environ["RELEASE_VERSION"]
+          assert re.match(r"^\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$", ver), f"Invalid version: {ver}"
+
+          def patch_file(path, pattern, repl):
+              with open(path, "r", encoding="utf-8") as f:
+                  src = f.read()
+              new_src, count = re.subn(pattern, repl, src, flags=re.MULTILINE)
+              assert count >= 1, f"Pattern not found in {path}: {pattern}"
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(new_src)
+
+          patch_file("ZT-realm-dir.toc", r"^(##\s*Version:\s*).*$", r"\g<1>" + ver)
+          patch_file("Config.lua", r'^(NS\.VERSION\s*=\s*")[^"]+(")', r"\g<1>" + ver + r"\g<2>")
+          patch_file("UI.lua", r'(NS\.VERSION\s+or\s+")[^"]+(")', r"\g<1>" + ver + r"\g<2>")
+          print(f"Stamped addon version -> {ver} across ZT-realm-dir.toc, Config.lua, and UI.lua")
+          PY
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
 
       - name: Install Lua 5.1
         run: |
           sudo apt-get update
-          sudo apt-get install -y lua5.1 zip
+          sudo apt-get install -y lua5.1 zip curl jq
 
       - name: Syntax check all 8 Lua files (luac -p)
         run: |
@@ -30,7 +117,6 @@ jobs:
         run: |
           python3 -c '
           files = ["Config.lua", "Crypto.lua", "RecipesCatalog.lua", "Connectors.lua", "Snapshot.lua", "Sync.lua", "Tips.lua", "UI.lua"]
-          bad = 0
           for fn in files:
               data = open(fn, "rb").read()
               non_ascii = [i for i, b in enumerate(data) if b >= 128]
@@ -41,17 +127,128 @@ jobs:
       - name: Run full ZT-realm-dir Lua 5.1 test suite
         run: lua5.1 tests/test_zt_realm_dir.lua
 
-      - name: Package clean ZT-realm-dir zip on release tags
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Commit bumped version & push release tag (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.commit_and_tag == 'true'
         run: |
-          mkdir -p dist/ZT-realm-dir
-          cp ZT-realm-dir.toc Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Tips.lua UI.lua README.md dist/ZT-realm-dir/
-          (cd dist && zip -r "../ZT-realm-dir-${GITHUB_REF_NAME}.zip" ZT-realm-dir)
-          ls -lh "ZT-realm-dir-${GITHUB_REF_NAME}.zip"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet ZT-realm-dir.toc Config.lua UI.lua; then
+            git add ZT-realm-dir.toc Config.lua UI.lua
+            git commit -m "chore(release): bump ZT-realm-dir version to ${{ steps.meta.outputs.version }}"
+            git push origin HEAD:main
+          fi
+          if ! git rev-parse "${{ steps.meta.outputs.tag }}" >/dev/null 2>&1; then
+            git tag "${{ steps.meta.outputs.tag }}"
+            git push origin "${{ steps.meta.outputs.tag }}"
+          fi
 
-      - name: Upload release artifact
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Package clean ZT-realm-dir release zip
+        if: steps.meta.outputs.is_release == 'true'
+        run: |
+          rm -rf dist
+          mkdir -p dist/ZT-realm-dir/Media
+          cp ZT-realm-dir.toc Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Tips.lua UI.lua README.md dist/ZT-realm-dir/
+          cp Media/Icon.tga dist/ZT-realm-dir/Media/
+          (cd dist && zip -r "../ZT-realm-dir-${{ steps.meta.outputs.tag }}.zip" ZT-realm-dir)
+          ls -lh "ZT-realm-dir-${{ steps.meta.outputs.tag }}.zip"
+
+      - name: Upload workflow artifact
+        if: steps.meta.outputs.is_release == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: ZT-realm-dir-${{ github.ref_name }}
-          path: ZT-realm-dir-${{ github.ref_name }}.zip
+          name: ZT-realm-dir-${{ steps.meta.outputs.tag }}
+          path: ZT-realm-dir-${{ steps.meta.outputs.tag }}.zip
+
+      - name: Create or update GitHub Release
+        if: steps.meta.outputs.is_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          ZIP="ZT-realm-dir-${TAG}.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" --clobber
+          else
+            gh release create "$TAG" "$ZIP" \
+              --title "ZT-realm-dir ${TAG}" \
+              --generate-notes
+          fi
+
+      - name: Upload to CurseForge (WoW Forever 1.60.1)
+        if: steps.meta.outputs.is_release == 'true'
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          CF_PROJECT_ID: ${{ secrets.CF_PROJECT_ID }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_TYPE: ${{ steps.meta.outputs.release_type }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys, urllib.request
+
+          api_key = (os.environ.get("CF_API_KEY") or "").strip()
+          project_id = (os.environ.get("CF_PROJECT_ID") or "").strip()
+          cfg = {}
+          if os.path.exists(".curseforge.json"):
+              with open(".curseforge.json", "r", encoding="utf-8") as f:
+                  cfg = json.load(f)
+          if not project_id and cfg.get("projectId"):
+              project_id = str(cfg["projectId"])
+
+          if not api_key or not project_id or project_id == "0":
+              print("::notice::Skipping CurseForge upload: set GitHub secrets CF_API_KEY and CF_PROJECT_ID (or projectId in .curseforge.json).")
+              sys.exit(0)
+
+          game_version_ids = cfg.get("gameVersionIds") or [17053]
+          target_iface = str(cfg.get("interface") or "1.60.1")
+
+          # Auto-resolve latest WoW Forever 1.60.1 gameVersionId from CurseForge API (fallback to .curseforge.json)
+          try:
+              req = urllib.request.Request(
+                  "https://wow.curseforge.com/api/game/versions",
+                  headers={"X-Api-Token": api_key, "User-Agent": "ZT-realm-dir-CI"},
+              )
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  versions = json.loads(resp.read().decode("utf-8"))
+              matched = [v["id"] for v in versions if str(v.get("name", "")).strip() == target_iface]
+              if matched:
+                  game_version_ids = matched
+                  print(f"Resolved CurseForge gameVersionIds for {target_iface}: {game_version_ids}")
+          except Exception as exc:
+              print(f"::warning::Could not query CurseForge game versions ({exc}); using fallback {game_version_ids}")
+
+          tag = os.environ["RELEASE_TAG"]
+          rel_type = os.environ.get("RELEASE_TYPE") or cfg.get("releaseType") or "release"
+          zip_path = f"ZT-realm-dir-{tag}.zip"
+
+          # Extract concise changelog from recent commits
+          changelog = subprocess.check_output(
+              ["git", "log", "-n", "10", "--pretty=format:- %s"], text=True
+          ).strip()
+          metadata = {
+              "changelog": f"## ZT-realm-dir {tag}\n\n{changelog}",
+              "changelogType": "markdown",
+              "displayName": f"ZT-realm-dir {tag}",
+              "gameVersions": game_version_ids,
+              "releaseType": rel_type,
+          }
+
+          upload_url = f"https://wow.curseforge.com/api/projects/{project_id}/upload-file"
+          proc = subprocess.run(
+              [
+                  "curl", "-sS", "-w", "\nHTTP_STATUS:%{http_code}",
+                  "-H", f"X-Api-Token: {api_key}",
+                  "-F", f"metadata={json.dumps(metadata)}",
+                  "-F", f"file=@{zip_path}",
+                  upload_url,
+              ],
+              stdout=subprocess.PIPE,
+              stderr=subprocess.PIPE,
+              text=True,
+          )
+          out = proc.stdout.strip()
+          print(out)
+          if proc.returncode != 0 or "HTTP_STATUS:200" not in out:
+              print(proc.stderr, file=sys.stderr)
+              sys.exit(1)
+          print(f"Successfully uploaded {zip_path} to CurseForge project {project_id}!")
+          PY

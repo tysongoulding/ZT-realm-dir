@@ -4,7 +4,8 @@ if type(NS) ~= "table" then
 end
 
 NS.ADDON_NAME = ADDON_NAME or "ZT-realm-dir"
-NS.VERSION = "0.8.0"
+NS.VERSION = "0.8.1"
+NS.ICON_TEXTURE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon"
 NS.PREFIX = "ZTRDIR"
 
 NS.QUALITY_COLORS = {

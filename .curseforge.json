@@ -1,0 +1,8 @@
+{
+  "projectId": 0,
+  "gameVersionIds": [17053],
+  "gameVersionType": "wow_forever",
+  "interface": "1.60.1",
+  "releaseType": "release",
+  "_comment": "Set projectId (or GitHub secret CF_PROJECT_ID) + GitHub secret CF_API_KEY to enable automatic CurseForge uploads on v* tags or workflow_dispatch."
+}

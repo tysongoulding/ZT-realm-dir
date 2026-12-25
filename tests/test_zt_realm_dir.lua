@@ -781,7 +781,13 @@ end
 
 runTest("1. Config constants, 7 exact professions, shard helpers & FNV-1a 32-bit vectors", function()
     assertEqual(NS.ADDON_NAME, "ZT-realm-dir", "ADDON_NAME")
-    assertEqual(NS.VERSION, "0.8.0", "VERSION")
+    assertTrue(type(NS.VERSION) == "string" and NS.VERSION:match("^%d+%.%d+%.%d+") ~= nil, "VERSION is valid SemVer")
+    local tocHandle = assert(io.open(baseDir .. "/ZT-realm-dir.toc", "r"), "ZT-realm-dir.toc readable")
+    local tocContent = tocHandle:read("*a")
+    tocHandle:close()
+    local tocVer = tocContent:match("##%s*Version:%s*([^\r\n]+)")
+    assertEqual(NS.VERSION, tocVer, "Config NS.VERSION matches ZT-realm-dir.toc Version")
+    assertTrue(tocContent:find("## IconTexture: Interface\\AddOns\\ZT-realm-dir\\Media\\Icon", 1, true) ~= nil, "TOC declares minimal IconTexture")
     assertEqual(NS.PREFIX, "ZTRDIR", "PREFIX")
     assertEqual(NS.CUSTOM_CHANNEL_NAME, "ZTRealmDir", "CUSTOM_CHANNEL_NAME")
     assertEqual(NS.MAX_PACKET_LEN, 200, "MAX_PACKET_LEN")
@@ -1852,7 +1858,7 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
     local mmBtn = NS.BuildMinimapButton(true)
     assertTrue(mmBtn ~= nil, "ZTRealmDirMinimapButton created when Minimap exists")
     assertEqual(mmBtn._name, "ZTRealmDirMinimapButton", "Minimap button name")
-    assertEqual(mmBtn.icon._texture[1], "Interface\\Icons\\INV_Misc_Book_09", "Minimap button uses book icon")
+    assertEqual(mmBtn.icon._texture[1], "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon", "Minimap button uses custom minimal ZT-realm-dir icon")
     assertEqual(mmBtn.border._texture[1], "Interface\\Minimap\\MiniMap-TrackingBorder", "Minimap button uses MiniMap-TrackingBorder")
 
     -- Left-click toggles UI

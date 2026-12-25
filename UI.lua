@@ -2877,7 +2877,7 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
 end
 
 local function formatHeaderVersionText()
-    local curVer = tostring(NS.VERSION or "0.8.0")
+    local curVer = tostring(NS.VERSION or "0.8.1")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         local latest = tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or curVer)
         return "|cffffd100v" .. curVer .. " (Update: v" .. latest .. ")|r"
@@ -3776,10 +3776,10 @@ function NS.BuildMinimapButton(forceRebuild)
             btn.icon:SetSize(20, 20)
             btn.icon:SetPoint("CENTER", btn, "CENTER", 0, 1)
             if type(btn.icon.SetTexture) == "function" then
-                btn.icon:SetTexture(PROFESSION_ICONS.All)
+                btn.icon:SetTexture(NS.ICON_TEXTURE or "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon")
             end
             if type(btn.icon.SetTexCoord) == "function" then
-                btn.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                btn.icon:SetTexCoord(0, 1, 0, 1)
             end
         end
 
@@ -4680,7 +4680,7 @@ function NS.BuildUI(forceRebuild)
 
     local settingsHeader = f.settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     settingsHeader:SetPoint("TOPLEFT", f.settingsPanel, "TOPLEFT", 12, -12)
-    settingsHeader:SetText("|cffffd100Settings|r |cff94a3b8(ZT-realm-dir v" .. tostring(NS.VERSION or "0.8.0") .. ")|r")
+    settingsHeader:SetText("|cffffd100Settings|r |cff94a3b8(ZT-realm-dir v" .. tostring(NS.VERSION or "0.8.1") .. ")|r")
 
     f.settingsCloseBtn = createFlatButton(f.settingsPanel, 58, 22, "default")
     f.settingsCloseBtn:SetPoint("TOPRIGHT", f.settingsPanel, "TOPRIGHT", -10, -10)
