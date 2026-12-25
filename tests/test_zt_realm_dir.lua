@@ -661,7 +661,26 @@ end
 _G.SlashCmdList = {}
 
 -- Load addon files in exact .toc order sharing the same (ADDON_NAME, NS) pair
-local baseDir = "/home/tyson/.gemini/antigravity/scratch/ZT-realm-dir"
+local function resolveBaseDir()
+    local src = (debug and debug.getinfo and debug.getinfo(1, "S").source) or (arg and arg[0]) or ""
+    if src:sub(1, 1) == "@" then
+        src = src:sub(2)
+    end
+    local normalized = src:gsub("\\", "/")
+    local testsDir = normalized:match("^(.*)/[^/]+$")
+    if testsDir and testsDir ~= "" then
+        if testsDir == "tests" then
+            return "."
+        end
+        local parent = testsDir:match("^(.*)/tests$")
+        if parent and parent ~= "" then
+            return parent
+        end
+        return testsDir
+    end
+    return "."
+end
+local baseDir = resolveBaseDir()
 local NS = {}
 local function loadAddonFile(relPath)
     local chunk, err = loadfile(baseDir .. "/" .. relPath)
@@ -1068,19 +1087,20 @@ runTest("5. Manual & Shift-click recipe linking (NS.LinkRecipe, UnlinkRecipe, /p
     assertTrue(shard.recipes["Enchant Weapon - Crusader"] ~= nil, "slash linked Crusader")
     assertEqual(shard.recipes["Enchant Weapon - Crusader"].profession, "Enchanting", "enchant link auto-detected Enchanting")
 
-    -- Shift-click ChatEdit_InsertLink hook when linker input is focused
+    -- Shift-click ChatEdit_InsertLink hook (taint-free hooksecurefunc) when linker input is focused
     local frame = NS.BuildUI(true)
     frame:Show()
     NS.ToggleLinkerPanel(true)
     frame.linkerRecipeBox:SetFocus()
     ChatEdit_InsertLink("|cffa335ee|Hitem:12640:0:0:0|h[Lionheart Helm]|h|r")
     assertEqual(frame.linkerRecipeBox:GetText(), "|cffa335ee|Hitem:12640:0:0:0|h[Lionheart Helm]|h|r", "Shift-click inserted link into focused box")
-    assertEqual(#mockState.insertedLinks, 0, "suppressed chat passthrough when consumed by linker")
 
-    -- Unfocused passes through normally
+    -- Unfocused does not overwrite linkerRecipeBox
     frame.linkerRecipeBox:ClearFocus()
+    frame.linkerRecipeBox:SetText("KeepMe")
     ChatEdit_InsertLink("|cffa335ee|Hitem:12640:0:0:0|h[Lionheart Helm]|h|r")
-    assertEqual(#mockState.insertedLinks, 1, "unfocused Shift-click passes through to chat")
+    assertEqual(frame.linkerRecipeBox:GetText(), "KeepMe", "unfocused Shift-click does not overwrite linker box")
+    assertTrue(#mockState.insertedLinks >= 1, "unfocused Shift-click passes through to chat")
 
     -- UnlinkRecipe removes from ZTRealmDirCharDB.linkedRecipes & crafters[me]
     local unOk = NS.UnlinkRecipe("flask of the titans")

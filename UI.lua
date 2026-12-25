@@ -2083,7 +2083,15 @@ function NS.InstallLinkHook()
     if linkHookInstalled then
         return true
     end
-    if type(ChatEdit_InsertLink) == "function" then
+    if type(hooksecurefunc) == "function" and type(ChatEdit_InsertLink) == "function" then
+        local ok = pcall(hooksecurefunc, "ChatEdit_InsertLink", function(link)
+            NS.HandleInsertedLink(link)
+        end)
+        if ok then
+            linkHookInstalled = true
+            return true
+        end
+    elseif type(ChatEdit_InsertLink) == "function" then
         local origInsertLink = ChatEdit_InsertLink
         ChatEdit_InsertLink = function(link, ...)
             if NS.HandleInsertedLink(link) then
