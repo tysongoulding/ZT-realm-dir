@@ -1252,6 +1252,285 @@ local minimapButton = nil
 local recipeRows = {}
 local crafterRows = {}
 local linkHookInstalled = false
+local pendingMyProfRefresh = false
+
+local MAX_MY_PROF_SLOTS = 7
+local MY_PROF_MAX_TOTAL_WIDTH = 504
+
+local function getSecureBackdropTemplate()
+    if BackdropTemplateMixin then
+        return "SecureActionButtonTemplate,BackdropTemplate"
+    end
+    return "SecureActionButtonTemplate"
+end
+
+local function createMyProfPillButton(parent, slotIndex)
+    local btn = CreateFrame("Button", nil, parent, getSecureBackdropTemplate())
+    btn:SetSize(110, 22)
+    btn._slotIndex = slotIndex
+    btn._hovered = false
+    btn._labelText = ""
+    btn._profName = nil
+    btn._profRank = 0
+    btn._profMaxRank = 0
+
+    NS.ApplyBackdrop(btn, THEME.btnPillBg, THEME.btnPillBorder)
+
+    if type(btn.RegisterForClicks) == "function" then
+        btn:RegisterForClicks("LeftButtonUp")
+    end
+
+    if type(btn.CreateTexture) == "function" then
+        btn.icon = btn:CreateTexture(nil, "ARTWORK")
+        if btn.icon then
+            btn.icon:SetSize(14, 14)
+            btn.icon:SetPoint("LEFT", btn, "LEFT", 5, 0)
+            if type(btn.icon.SetTexCoord) == "function" then
+                btn.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            end
+        end
+    end
+
+    btn.label = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    if btn.icon then
+        btn.label:SetPoint("LEFT", btn.icon, "RIGHT", 4, 0)
+    else
+        btn.label:SetPoint("LEFT", btn, "LEFT", 23, 0)
+    end
+    btn.label:SetPoint("RIGHT", btn, "RIGHT", -6, 0)
+    if type(btn.label.SetJustifyH) == "function" then
+        btn.label:SetJustifyH("LEFT")
+    end
+    if type(btn.label.SetWordWrap) == "function" then
+        btn.label:SetWordWrap(false)
+    end
+    if type(btn.label.SetShadowOffset) == "function" then
+        btn.label:SetShadowOffset(1, -1)
+    end
+
+    function btn:SetText(text)
+        local s = tostring(text or "")
+        self._labelText = s
+        if self.label and type(self.label.SetText) == "function" then
+            self.label:SetText(s)
+        end
+    end
+
+    function btn:GetText()
+        if self._labelText ~= nil then
+            return self._labelText
+        end
+        if self.label and type(self.label.GetText) == "function" then
+            return self.label:GetText() or ""
+        end
+        return ""
+    end
+
+    function btn:SetIcon(texturePath)
+        if self.icon and type(self.icon.SetTexture) == "function" then
+            self.icon:SetTexture(texturePath)
+            if type(self.icon.SetTexCoord) == "function" then
+                self.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            end
+        end
+        self._iconTexture = texturePath
+    end
+
+    btn:SetScript("OnEnter", function(self)
+        self._hovered = true
+        updateBackdropColors(self, THEME.btnPillHoverBg, THEME.goldBorder)
+        if self._profName and type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:AddLine("|cffffd100Open " .. tostring(self._profName) .. "|r")
+            if self._profRank and self._profRank > 0 then
+                if self._profMaxRank and self._profMaxRank > 0 then
+                    GameTooltip:AddLine(string.format("Skill: %d / %d", self._profRank, self._profMaxRank), 0.80, 0.84, 0.90)
+                else
+                    GameTooltip:AddLine(string.format("Skill: %d", self._profRank), 0.80, 0.84, 0.90)
+                end
+            end
+            GameTooltip:AddLine("Click to open your profession window & auto-scan recipes", 0.45, 0.85, 0.60)
+            GameTooltip:Show()
+        end
+    end)
+
+    btn:SetScript("OnLeave", function(self)
+        self._hovered = false
+        updateBackdropColors(self, THEME.btnPillBg, THEME.btnPillBorder)
+        if type(GameTooltip) == "table" and type(GameTooltip.Hide) == "function" then
+            GameTooltip:Hide()
+        end
+    end)
+
+    btn:Hide()
+    return btn
+end
+
+local function estimatePillWidth(plainLabel)
+    -- 5px left pad + 14px icon + 4px gap + text width + 7px right pad
+    return math.max(66, (#plainLabel * 6) + 30)
+end
+
+function NS.IsMyProfRefreshPending()
+    return pendingMyProfRefresh == true
+end
+
+function NS.RefreshMyProfessionButtons()
+    if not mainFrame or not mainFrame.headerBar then
+        return false, "no_frame"
+    end
+
+    if type(InCombatLockdown) == "function" and InCombatLockdown() then
+        pendingMyProfRefresh = true
+        uiState.pendingMyProfRefresh = true
+        return false, "combat_lockdown"
+    end
+
+    pendingMyProfRefresh = false
+    uiState.pendingMyProfRefresh = false
+
+    local profs = (type(NS.GetPlayerCraftingProfessions) == "function" and NS.GetPlayerCraftingProfessions()) or {}
+    local count = math.min(#profs, MAX_MY_PROF_SLOTS)
+
+    if type(mainFrame.myProfButtons) ~= "table" then
+        mainFrame.myProfButtons = {}
+    end
+
+    for slot = 1, MAX_MY_PROF_SLOTS do
+        if not mainFrame.myProfButtons[slot] then
+            mainFrame.myProfButtons[slot] = createMyProfPillButton(mainFrame.headerBar, slot)
+        end
+    end
+
+    if count == 0 then
+        for slot = 1, MAX_MY_PROF_SLOTS do
+            local btn = mainFrame.myProfButtons[slot]
+            if btn then
+                btn._profName = nil
+                btn._profRank = 0
+                btn._profMaxRank = 0
+                btn._plainLabel = nil
+                if type(btn.SetAttribute) == "function" then
+                    btn:SetAttribute("type", nil)
+                    btn:SetAttribute("spell", nil)
+                end
+                btn:Hide()
+            end
+        end
+        if mainFrame.myProfEmptyText then
+            mainFrame.myProfEmptyText:Show()
+        end
+        return true, profs
+    end
+
+    if mainFrame.myProfEmptyText then
+        mainFrame.myProfEmptyText:Hide()
+    end
+
+    local gap = 6
+    local fullLabels = {}
+    local compactLabels = {}
+    local fullWidths = {}
+    local compactWidths = {}
+    local totalFull = 0
+    local totalCompact = 0
+
+    for i = 1, count do
+        local p = profs[i]
+        local rankNum = tonumber(p.rank) or 0
+        local fullPlain = (rankNum > 0) and string.format("%s (%d)", p.name, rankNum) or p.name
+        local compactPlain = p.name
+        fullLabels[i] = fullPlain
+        compactLabels[i] = compactPlain
+        local fw = estimatePillWidth(fullPlain)
+        local cw = estimatePillWidth(compactPlain)
+        fullWidths[i] = fw
+        compactWidths[i] = cw
+        totalFull = totalFull + fw
+        totalCompact = totalCompact + cw
+    end
+
+    local totalGaps = (count - 1) * gap
+    local useCompact = (totalFull + totalGaps) > MY_PROF_MAX_TOTAL_WIDTH
+    local chosenLabels = useCompact and compactLabels or fullLabels
+    local chosenWidths = useCompact and compactWidths or fullWidths
+    local totalChosen = (useCompact and totalCompact or totalFull) + totalGaps
+
+    local maxEach = nil
+    if totalChosen > MY_PROF_MAX_TOTAL_WIDTH then
+        gap = 4
+        local budget = MY_PROF_MAX_TOTAL_WIDTH - ((count - 1) * gap)
+        maxEach = math.max(54, math.floor(budget / count))
+    end
+
+    for slot = 1, MAX_MY_PROF_SLOTS do
+        local btn = mainFrame.myProfButtons[slot]
+        if slot <= count then
+            local p = profs[slot]
+            local rankNum = tonumber(p.rank) or 0
+            local maxRankNum = tonumber(p.maxRank) or 0
+            local plainLabel = chosenLabels[slot]
+            local displayText
+            if (not useCompact) and rankNum > 0 then
+                displayText = "|cfff1f5f9" .. p.name .. "|r |cff94a3b8(" .. tostring(rankNum) .. ")|r"
+            else
+                displayText = "|cfff1f5f9" .. p.name .. "|r"
+            end
+
+            btn._profName = p.name
+            btn._profRank = rankNum
+            btn._profMaxRank = maxRankNum
+            btn._plainLabel = plainLabel
+            btn:SetIcon(PROFESSION_ICONS[p.name] or PROFESSION_ICONS.All)
+            btn:SetText(displayText)
+
+            local width = chosenWidths[slot]
+            if btn.label and type(btn.label.GetStringWidth) == "function" then
+                local measured = tonumber(btn.label:GetStringWidth()) or 0
+                if measured > 0 then
+                    width = math.max(width, math.ceil(measured) + 30)
+                end
+            end
+            if maxEach and width > maxEach then
+                width = maxEach
+            end
+            btn:SetSize(width, 22)
+
+            if type(btn.ClearAllPoints) == "function" then
+                btn:ClearAllPoints()
+            end
+            if slot == 1 then
+                btn:SetPoint("LEFT", mainFrame.myProfsLabel, "RIGHT", 8, 0)
+            else
+                btn:SetPoint("LEFT", mainFrame.myProfButtons[slot - 1], "RIGHT", gap, 0)
+            end
+
+            if type(btn.SetAttribute) == "function" then
+                btn:SetAttribute("type", "spell")
+                btn:SetAttribute("spell", p.name)
+            end
+
+            updateBackdropColors(
+                btn,
+                btn._hovered and THEME.btnPillHoverBg or THEME.btnPillBg,
+                btn._hovered and THEME.goldBorder or THEME.btnPillBorder
+            )
+            btn:Show()
+        elseif btn then
+            btn._profName = nil
+            btn._profRank = 0
+            btn._profMaxRank = 0
+            btn._plainLabel = nil
+            if type(btn.SetAttribute) == "function" then
+                btn:SetAttribute("type", nil)
+                btn:SetAttribute("spell", nil)
+            end
+            btn:Hide()
+        end
+    end
+
+    return true, profs
+end
 
 local function setButtonEnabled(btn, enabled)
     if not btn then
@@ -2415,7 +2694,19 @@ function NS.BuildUI(forceRebuild)
 
     f.versionText = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.versionText:SetPoint("LEFT", f.shardBadge, "RIGHT", 8, 0)
-    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.4.0") .. "|r")
+    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.4.1") .. "|r")
+
+    -- Top-header "My Professions" quick-launch secure pills (non-gathering crafting professions)
+    f.myProfsLabel = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.myProfsLabel:SetPoint("LEFT", f.versionText, "RIGHT", 18, 0)
+    f.myProfsLabel:SetText("|cff94a3b8My Profs:|r")
+
+    f.myProfEmptyText = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.myProfEmptyText:SetPoint("LEFT", f.myProfsLabel, "RIGHT", 8, 0)
+    f.myProfEmptyText:SetText("|cff64748bNo crafting profs|r")
+    f.myProfEmptyText:Hide()
+
+    f.myProfButtons = {}
 
     -- Custom flat close button (X) in top-right header
     f.closeBtn = createFlatButton(f.headerBar, 24, 22, "close")
@@ -3086,6 +3377,7 @@ function NS.BuildUI(forceRebuild)
     end
 
     f:SetScript("OnShow", function()
+        NS.RefreshMyProfessionButtons()
         NS.RefreshDirectory()
     end)
     f:SetScript("OnHide", function()
@@ -3099,6 +3391,7 @@ function NS.BuildUI(forceRebuild)
     NS.MainFrame = f
     NS.InstallLinkHook()
     NS.BuildMinimapButton(false)
+    NS.RefreshMyProfessionButtons()
     return f
 end
 
@@ -3282,12 +3575,27 @@ SlashCmdList["PROFDIR"] = function(msg)
     NS.HandleSlashCommand(msg)
 end
 
--- Initialize UI frame & minimap button on PLAYER_LOGIN so UnitName/realm/faction are available
+-- Initialize UI frame, minimap button & profession quick-launch listeners
 local uiInitFrame = CreateFrame("Frame")
 uiInitFrame:RegisterEvent("PLAYER_LOGIN")
-uiInitFrame:SetScript("OnEvent", function()
-    NS.BuildUI(false)
-    NS.BuildMinimapButton(false)
+uiInitFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+uiInitFrame:RegisterEvent("SKILL_LINES_CHANGED")
+uiInitFrame:RegisterEvent("SPELLS_CHANGED")
+uiInitFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+uiInitFrame:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_LOGIN" then
+        NS.BuildUI(false)
+        NS.BuildMinimapButton(false)
+        NS.RefreshMyProfessionButtons()
+    elseif event == "PLAYER_ENTERING_WORLD"
+        or event == "SKILL_LINES_CHANGED"
+        or event == "SPELLS_CHANGED"
+        or event == "PLAYER_REGEN_ENABLED"
+    then
+        if mainFrame then
+            NS.RefreshMyProfessionButtons()
+        end
+    end
 end)
 NS.UIInitFrame = uiInitFrame
 

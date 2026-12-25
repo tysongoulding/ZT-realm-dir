@@ -1,4 +1,4 @@
--- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.4.0 (WoW: Forever Interface 16001)
+-- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.4.1 (WoW: Forever Interface 16001)
 
 local passed = 0
 local failed = 0
@@ -61,6 +61,14 @@ local mockState = {
     crafts = {},
     craftLine = "Enchanting",
     guildMembers = {},
+    inCombat = false,
+    skillLines = {},
+    professionsSlots = nil,
+    professionInfos = {},
+    spellTabs = {},
+    spellBook = {},
+    spellInfo = {},
+    playerSpells = {},
 }
 
 local function resetMockEvents()
@@ -86,6 +94,7 @@ local function createMockWidget(widgetType, name, parent, template)
         _scripts = {},
         _children = {},
         _points = {},
+        _attributes = {},
         _width = 0,
         _height = 0,
     }
@@ -95,6 +104,15 @@ local function createMockWidget(widgetType, name, parent, template)
     function w:SetSize(width, height) self._width = width; self._height = height end
     function w:SetHeight(h) self._height = h end
     function w:SetWidth(width) self._width = width end
+    function w:GetWidth() return self._width end
+    function w:GetHeight() return self._height end
+    function w:SetAttribute(k, v)
+        if type(_G.InCombatLockdown) == "function" and _G.InCombatLockdown() then
+            error("Blocked protected SetAttribute during combat lockdown: " .. tostring(k))
+        end
+        self._attributes[k] = v
+    end
+    function w:GetAttribute(k) return self._attributes[k] end
     function w:SetPoint(...) self._points[#self._points + 1] = { ... } end
     function w:ClearAllPoints() self._points = {} end
     function w:SetAllPoints(target) self._allPoints = target or true end
@@ -346,6 +364,46 @@ _G.GetGuildRosterInfo = function(i)
     return m.name, m.rank or "Member", 1, 60, m.class or "Warrior", m.zone or "Orgrimmar", "", "", m.isOnline
 end
 
+-- Combat Lockdown & Profession Detection mocks
+_G.InCombatLockdown = function() return mockState.inCombat == true end
+_G.GetNumSkillLines = function() return #mockState.skillLines end
+_G.GetSkillLineInfo = function(i)
+    local row = mockState.skillLines[i]
+    if not row then return nil end
+    return row.name, row.isHeader, row.isExpanded, row.rank, row.numTempPoints, row.modifier, row.maxRank
+end
+_G.GetProfessions = function()
+    if type(mockState.professionsSlots) ~= "table" then
+        return nil, nil, nil, nil, nil, nil
+    end
+    local s = mockState.professionsSlots
+    return s[1], s[2], s[3], s[4], s[5], s[6]
+end
+_G.GetProfessionInfo = function(idx)
+    local info = mockState.professionInfos[idx]
+    if not info then return nil end
+    return info.name, info.icon, info.rank, info.maxRank
+end
+_G.BOOKTYPE_SPELL = "spell"
+_G.GetNumSpellTabs = function() return #mockState.spellTabs end
+_G.GetSpellTabInfo = function(t)
+    local tab = mockState.spellTabs[t]
+    if not tab then return nil end
+    return tab.name, tab.texture, tab.offset, tab.numSlots
+end
+_G.GetSpellBookItemName = function(slot, bookType)
+    if bookType ~= nil and bookType ~= "spell" then return nil end
+    return mockState.spellBook[slot]
+end
+_G.GetSpellInfo = function(query)
+    local info = mockState.spellInfo[query]
+    if not info then return nil end
+    return info.name, info.rank or "", info.icon or "", 0, 0, 0, info.spellID
+end
+_G.IsPlayerSpell = function(spellID)
+    return mockState.playerSpells[spellID] == true
+end
+
 _G.DEFAULT_CHAT_FRAME = {
     AddMessage = function(_, text)
         mockState.chatMessages[#mockState.chatMessages + 1] = text
@@ -396,6 +454,14 @@ local function resetAddonState()
     mockState.tradeSkills = {}
     mockState.crafts = {}
     mockState.guildMembers = {}
+    mockState.inCombat = false
+    mockState.skillLines = {}
+    mockState.professionsSlots = nil
+    mockState.professionInfos = {}
+    mockState.spellTabs = {}
+    mockState.spellBook = {}
+    mockState.spellInfo = {}
+    mockState.playerSpells = {}
     resetMockEvents()
     NS.EnsureDB()
 end
@@ -405,7 +471,7 @@ end
 -- ============================================================================
 
 runTest("1. Config constants, 7 exact professions, shard helpers & FNV-1a 32-bit vectors", function()
-    assertEqual(NS.VERSION, "0.4.0", "VERSION")
+    assertEqual(NS.VERSION, "0.4.1", "VERSION")
     assertEqual(NS.PREFIX, "PROFDIR", "PREFIX")
     assertEqual(NS.MAX_PACKET_LEN, 200, "MAX_PACKET_LEN")
     assertEqual(#NS.PROFESSIONS, 7, "7 professions")
@@ -1572,10 +1638,211 @@ runTest("12. Full WoW: Forever 2,376 Recipe Catalog, Material Search, Auto-Backf
     assertTrue(f.crafterEmptyText:GetText():find("No directory crafters synced for this recipe yet.", 1, true) ~= nil, "exact empty crafter copy displayed")
 end)
 
+runTest("13. Top-Header 'My Profs' Secure Quick-Launch Pills, Non-Gathering Filter, Combat Lockdown Safety & Dynamic Events", function()
+    resetAddonState()
+
+    -- 1. Skill lines containing crafting + gathering + secondary + class skills (in unsorted order)
+    mockState.skillLines = {
+        { name = "Professions", isHeader = true },
+        { name = "Mining", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Herbalism", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Skinning", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Enchanting", isHeader = false, rank = 275, maxRank = 300 },
+        { name = "Blacksmithing", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Secondary Skills", isHeader = true },
+        { name = "Fishing", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "First Aid", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Cooking", isHeader = false, rank = 225, maxRank = 300 },
+        { name = "Lockpicking", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Poisons", isHeader = false, rank = 300, maxRank = 300 },
+    }
+
+    local detected = NS.GetPlayerCraftingProfessions()
+    assertEqual(#detected, 3, "exactly 3 non-gathering crafting professions detected")
+    -- Canonical NS.PROFESSIONS order: Blacksmithing, Enchanting, Cooking
+    assertEqual(detected[1].name, "Blacksmithing", "prof 1 canonical Blacksmithing")
+    assertEqual(detected[1].rank, 300, "Blacksmithing rank 300")
+    assertEqual(detected[1].maxRank, 300, "Blacksmithing maxRank 300")
+    assertEqual(detected[2].name, "Enchanting", "prof 2 canonical Enchanting")
+    assertEqual(detected[2].rank, 275, "Enchanting rank 275")
+    assertEqual(detected[2].maxRank, 300, "Enchanting maxRank 300")
+    assertEqual(detected[3].name, "Cooking", "prof 3 canonical Cooking")
+    assertEqual(detected[3].rank, 225, "Cooking rank 225")
+    assertEqual(detected[3].maxRank, 300, "Cooking maxRank 300")
+
+    -- Verify GetProfessions() + GetProfessionInfo() and Spellbook fallback detection
+    mockState.skillLines = {
+        { name = "Professions", isHeader = true }, -- simulated collapsed header
+    }
+    mockState.professionsSlots = { 1, 2, nil, 4, nil, 6 }
+    mockState.professionInfos = {
+        [1] = { name = "Alchemy", rank = 300, maxRank = 300 },
+        [2] = { name = "Herbalism", rank = 300, maxRank = 300 },
+        [4] = { name = "Fishing", rank = 300, maxRank = 300 },
+        [6] = { name = "First Aid", rank = 300, maxRank = 300 },
+    }
+    mockState.spellTabs = {
+        { name = "General", texture = "", offset = 0, numSlots = 4 },
+    }
+    mockState.spellBook = {
+        [1] = "Mining",
+        [2] = "Find Herbs",
+        [3] = "Tailoring",
+        [4] = "First Aid",
+    }
+    mockState.spellInfo = {
+        ["Engineering"] = { name = "Engineering", spellID = 4036 },
+        ["Leatherworking"] = { name = "Leatherworking", spellID = 2108 },
+    }
+    mockState.playerSpells = {
+        [4036] = true,
+        [2108] = false, -- unlearned spell must NOT be included
+    }
+    local fallbackDetected = NS.GetPlayerCraftingProfessions()
+    assertEqual(#fallbackDetected, 3, "detected Alchemy (GetProfessions), Engineering (GetSpellInfo+IsPlayerSpell), Tailoring (SpellBook)")
+    assertEqual(fallbackDetected[1].name, "Alchemy", "fallback 1 Alchemy")
+    assertEqual(fallbackDetected[1].rank, 300, "Alchemy rank 300")
+    assertEqual(fallbackDetected[2].name, "Engineering", "fallback 2 Engineering")
+    assertEqual(fallbackDetected[3].name, "Tailoring", "fallback 3 Tailoring")
+
+    -- Reset back to clean 3-prof Classic skillLines for UI pill checks
+    mockState.professionsSlots = nil
+    mockState.professionInfos = {}
+    mockState.spellTabs = {}
+    mockState.spellBook = {}
+    mockState.spellInfo = {}
+    mockState.playerSpells = {}
+    mockState.skillLines = {
+        { name = "Professions", isHeader = true },
+        { name = "Mining", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Blacksmithing", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Enchanting", isHeader = false, rank = 275, maxRank = 300 },
+        { name = "Secondary Skills", isHeader = true },
+        { name = "Cooking", isHeader = false, rank = 225, maxRank = 300 },
+        { name = "Fishing", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "First Aid", isHeader = false, rank = 300, maxRank = 300 },
+    }
+
+    -- 2. Verify top-header f.myProfButtons pool, SecureActionButtonTemplate, visibility & attributes
+    local f = NS.BuildUI(true)
+    f:Show()
+
+    assertTrue(f.myProfsLabel ~= nil, "f.myProfsLabel created")
+    assertEqual(f.myProfsLabel._points[1][2], f.versionText, "myProfsLabel anchored to versionText")
+    assertTrue(f.myProfEmptyText ~= nil, "f.myProfEmptyText created")
+    assertEqual(f.myProfEmptyText:IsShown(), false, "myProfEmptyText hidden when crafting profs learned")
+    assertEqual(#f.myProfButtons, 7, "7-slot secure pill pool created")
+
+    local expected = {
+        { name = "Blacksmithing", rank = 300 },
+        { name = "Enchanting", rank = 275 },
+        { name = "Cooking", rank = 225 },
+    }
+    for i = 1, 7 do
+        local btn = f.myProfButtons[i]
+        assertTrue(btn._template:find("SecureActionButtonTemplate", 1, true) ~= nil, "pill " .. i .. " uses SecureActionButtonTemplate")
+        assertTrue(btn._clicks ~= nil and btn._clicks[1] == "LeftButtonUp", "pill " .. i .. " registers LeftButtonUp")
+        if i <= 3 then
+            assertEqual(btn:IsShown(), true, "pill " .. i .. " visible")
+            assertEqual(btn:GetAttribute("type"), "spell", "pill " .. i .. " type='spell'")
+            assertEqual(btn:GetAttribute("spell"), expected[i].name, "pill " .. i .. " spell=" .. expected[i].name)
+            assertEqual(btn._iconTexture, NS.PROFESSION_ICONS[expected[i].name], "pill " .. i .. " profession icon")
+            assertTrue(btn.icon._texCoord[1] == 0.08, "pill " .. i .. " icon cropped 0.08..0.92")
+            assertEqual(btn:GetHeight(), 22, "pill " .. i .. " height 22px")
+            assertTrue(btn:GetText():find(expected[i].name, 1, true) ~= nil, "pill " .. i .. " label contains profession name")
+            assertTrue(btn:GetText():find("(" .. tostring(expected[i].rank) .. ")", 1, true) ~= nil, "pill " .. i .. " label contains rank")
+        else
+            assertEqual(btn:IsShown(), false, "unused pill slot " .. i .. " hidden")
+            assertEqual(btn:GetAttribute("type"), nil, "unused pill slot " .. i .. " cleared type attr")
+            assertEqual(btn:GetAttribute("spell"), nil, "unused pill slot " .. i .. " cleared spell attr")
+        end
+    end
+
+    -- Verify hover highlight + GameTooltip on pill 1
+    local pill1 = f.myProfButtons[1]
+    _G.GameTooltip.lines = {}
+    pill1:GetScript("OnEnter")(pill1)
+    assertEqual(pill1._borderColor[1], NS.Theme.goldBorder[1], "pill hover highlights warm gold border")
+    assertEqual(_G.GameTooltip.shown, true, "pill OnEnter shows GameTooltip")
+    assertTrue(_G.GameTooltip.lines[1]:find("Open Blacksmithing", 1, true) ~= nil, "tooltip header says Open Blacksmithing")
+    assertTrue(_G.GameTooltip.lines[2]:find("300 / 300", 1, true) ~= nil, "tooltip shows skill rank 300 / 300")
+    assertTrue(_G.GameTooltip.lines[3]:find("Click to open your profession window & auto-scan recipes", 1, true) ~= nil, "tooltip hint matches")
+    pill1:GetScript("OnLeave")(pill1)
+    assertEqual(pill1._borderColor[1], NS.Theme.btnPillBorder[1], "pill OnLeave restores default border")
+    assertEqual(_G.GameTooltip.shown, false, "pill OnLeave hides GameTooltip")
+
+    -- Verify pool frame reuse across refreshes
+    local savedBtn1 = f.myProfButtons[1]
+    NS.RefreshMyProfessionButtons()
+    assertEqual(f.myProfButtons[1], savedBtn1, "RefreshMyProfessionButtons reuses existing button frames")
+
+    -- 3. Combat lockdown safety: defer during InCombatLockdown() without error, apply on PLAYER_REGEN_ENABLED
+    mockState.skillLines = {
+        { name = "Alchemy", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Tailoring", isHeader = false, rank = 300, maxRank = 300 },
+    }
+    mockState.inCombat = true
+    local okCombat, reasonCombat = NS.RefreshMyProfessionButtons()
+    assertEqual(okCombat, false, "RefreshMyProfessionButtons defers in combat")
+    assertEqual(reasonCombat, "combat_lockdown", "reason is combat_lockdown")
+    assertEqual(NS.IsMyProfRefreshPending(), true, "pendingMyProfRefresh marked true")
+    -- Previous secure attributes untouched during combat
+    assertEqual(f.myProfButtons[1]:GetAttribute("spell"), "Blacksmithing", "secure attr untouched during combat")
+
+    -- Exit combat and fire PLAYER_REGEN_ENABLED -> deferred refresh applies cleanly!
+    mockState.inCombat = false
+    NS.UIInitFrame:FireEvent("PLAYER_REGEN_ENABLED")
+    assertEqual(NS.IsMyProfRefreshPending(), false, "pendingMyProfRefresh cleared after PLAYER_REGEN_ENABLED")
+    assertEqual(f.myProfButtons[1]:IsShown(), true, "slot 1 shown after regen")
+    assertEqual(f.myProfButtons[1]:GetAttribute("spell"), "Alchemy", "slot 1 updated to Alchemy")
+    assertEqual(f.myProfButtons[2]:IsShown(), true, "slot 2 shown after regen")
+    assertEqual(f.myProfButtons[2]:GetAttribute("spell"), "Tailoring", "slot 2 updated to Tailoring")
+    assertEqual(f.myProfButtons[3]:IsShown(), false, "slot 3 hidden after dropping from 3 to 2 profs")
+
+    -- 4. SKILL_LINES_CHANGED dynamically adds/removes pills, and 0 crafting profs shows f.myProfEmptyText
+    mockState.skillLines = {
+        { name = "Engineering", isHeader = false, rank = 300, maxRank = 300 },
+    }
+    NS.UIInitFrame:FireEvent("SKILL_LINES_CHANGED")
+    assertEqual(f.myProfButtons[1]:IsShown(), true, "SKILL_LINES_CHANGED shows Engineering")
+    assertEqual(f.myProfButtons[1]:GetAttribute("spell"), "Engineering", "slot 1 spell updated to Engineering")
+    assertEqual(f.myProfButtons[2]:IsShown(), false, "slot 2 hidden after SKILL_LINES_CHANGED")
+    assertEqual(f.myProfEmptyText:IsShown(), false, "empty text hidden when 1 crafting prof learned")
+
+    -- Character with ONLY gathering/secondary professions (0 crafting profs)
+    mockState.skillLines = {
+        { name = "Mining", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Skinning", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Fishing", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "First Aid", isHeader = false, rank = 300, maxRank = 300 },
+    }
+    NS.UIInitFrame:FireEvent("SKILL_LINES_CHANGED")
+    for i = 1, 7 do
+        assertEqual(f.myProfButtons[i]:IsShown(), false, "all pill slots hidden when 0 crafting profs (slot " .. i .. ")")
+    end
+    assertEqual(f.myProfEmptyText:IsShown(), true, "f.myProfEmptyText shown when 0 crafting profs")
+    assertTrue(f.myProfEmptyText:GetText():find("No crafting profs", 1, true) ~= nil, "empty text says No crafting profs")
+
+    -- Verify compact width fallback when 4 long professions are learned (never overflows header budget)
+    mockState.skillLines = {
+        { name = "Blacksmithing", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Enchanting", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Leatherworking", isHeader = false, rank = 300, maxRank = 300 },
+        { name = "Cooking", isHeader = false, rank = 300, maxRank = 300 },
+    }
+    NS.UIInitFrame:FireEvent("SPELLS_CHANGED")
+    local totalW = 0
+    for i = 1, 4 do
+        assertEqual(f.myProfButtons[i]:IsShown(), true, "4-prof pill " .. i .. " shown")
+        totalW = totalW + f.myProfButtons[i]:GetWidth()
+    end
+    assertTrue(totalW + (3 * 6) <= 504, "4 long pills fit within header width budget without overlapping X close button (totalW=" .. tostring(totalW) .. ")")
+end)
+
 -- ============================================================================
 -- Summary
 -- ============================================================================
-print(string.format("\nProfDir v0.4.0 Test Summary: %d passed, %d failed", passed, failed))
+print(string.format("\nProfDir v0.4.1 Test Summary: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
 end

@@ -1,4 +1,4 @@
-# ProfDir v0.4.0 (WoW: Forever — Interface `16001`)
+# ProfDir v0.4.1 (WoW: Forever — Interface `16001`)
 
 `ProfDir` is a modern 3-column professions directory addon for **WoW: Forever** (`## Interface: 16001`) featuring the **complete WoW: Forever Build `1.60.1.71619` Recipe Catalog (2,376 recipes across all 7 professions)**, **60 FPS virtual scrolling**, **Right-click-to-whisper crafter list (vivid green dot online, amber Seen in Trade, muted grey dot offline)**, **8 isolated ServerType × Faction shards**, **unified search across Players, Recipes, and Crafting Materials**, **catalog-assisted reagent/profession auto-backfill**, **rate-limited delta sync**, **structured Spotlight cards**, and **signed external `ProfDirSnapshot` imports**.
 
@@ -8,6 +8,7 @@
   - Smart ranking surfaces recipes with online spotlighted crafters and online crafters first, followed by total crafters and the full WoW: Forever catalog (`minSkill` / A–Z).
   - Catalog-assisted backfill automatically populates missing `reagents`, `profession`, `spellID`, and `itemID` when linking recipes (`/profdir link`), ingesting `REC:` packets, or passively parsing Trade chat.
 - **Modern Dark-Slate 3-Column UI (`/profdir` or `/pd`, `900x540`)**:
+  - **Top Header Bar**: Shard badge, version indicator, and **My Profs** quick-launch secure pill buttons for the logged-in character's learned non-gathering crafting professions (one click opens the in-game profession window and auto-scans recipes; combat-lockdown safe).
   - **Left Column**: `All Professions` reset button, 7 profession buttons with cropped WoW icons, and a dynamic bottom-left **Per-Profession Player Spotlight** card.
   - **Center Column**: Attached **Search Scope Dropdown** (`All`, `Recipes`, `Players`, `Crafting Materials`), **Filter Options** bar (`Online Only` default OFF so offline crafters stay visible & grayed out, `Sort` cycle, `+ Link Recipe` Shift-click panel, and shard-admin-only `Admin` panel), **Virtual-Scrolled Recipes Card** (`Recipes (1-6 of 487)` with mouse-wheel + `Up`/`Down` paging and a fixed 6-row frame pool), and **Selected Recipe → All Crafters** list:
     - **Online crafters**: vivid green dot, crisp white name, gold star if spotlighted, zone/distance, **Right-click row (or click `Whisper`) to open a prefilled whisper**.

@@ -381,6 +381,131 @@ function NS.GetPlayerLocation()
     return mapID, x, y
 end
 
+local CRAFTING_PROF_INDEX = {}
+if type(NS.PROFESSIONS) == "table" then
+    for i = 1, #NS.PROFESSIONS do
+        CRAFTING_PROF_INDEX[NS.PROFESSIONS[i]:lower()] = NS.PROFESSIONS[i]
+    end
+end
+
+function NS.GetPlayerCraftingProfessions()
+    local byName = {}
+
+    local function recordProfession(rawName, skillRank, skillMaxRank)
+        if type(rawName) ~= "string" then
+            return
+        end
+        local cleaned = trim(rawName)
+        if cleaned == "" then
+            return
+        end
+        local canonical = CRAFTING_PROF_INDEX[cleaned:lower()]
+        if not canonical then
+            -- Strictly restrict to NS.PROFESSIONS (excludes Mining, Herbalism,
+            -- Skinning, Fishing, First Aid, Lockpicking, Poisons, etc.)
+            return
+        end
+        local rankNum = tonumber(skillRank) or 0
+        local maxRankNum = tonumber(skillMaxRank) or 0
+        if rankNum < 0 then rankNum = 0 end
+        if maxRankNum < 0 then maxRankNum = 0 end
+
+        local existing = byName[canonical]
+        if not existing then
+            byName[canonical] = {
+                name = canonical,
+                rank = rankNum,
+                maxRank = maxRankNum,
+            }
+        else
+            if rankNum > existing.rank then
+                existing.rank = rankNum
+            end
+            if maxRankNum > existing.maxRank then
+                existing.maxRank = maxRankNum
+            end
+        end
+    end
+
+    -- 1. GetProfessions() + GetProfessionInfo(idx) (if present)
+    if type(GetProfessions) == "function" and type(GetProfessionInfo) == "function" then
+        local p1, p2, arch, fish, cook, firstAid = GetProfessions()
+        local slots = { p1, p2, arch, fish, cook, firstAid }
+        for s = 1, 6 do
+            local idx = slots[s]
+            if idx then
+                local profName, _, skillRank, skillMaxRank = GetProfessionInfo(idx)
+                recordProfession(profName, skillRank, skillMaxRank)
+            end
+        end
+    end
+
+    -- 2. Classic / WoW: Forever standard GetNumSkillLines() + GetSkillLineInfo(i)
+    if type(GetNumSkillLines) == "function" and type(GetSkillLineInfo) == "function" then
+        local numSkills = tonumber(GetNumSkillLines()) or 0
+        for i = 1, numSkills do
+            local skillName, isHeader, _, skillRank, _, _, skillMaxRank = GetSkillLineInfo(i)
+            local headerFlag = (isHeader == true or isHeader == 1)
+            if skillName and not headerFlag then
+                recordProfession(skillName, skillRank, skillMaxRank)
+            end
+        end
+    end
+
+    -- 3a. Spellbook scan fallback across tabs (handles collapsed skill headers)
+    local bookType = BOOKTYPE_SPELL or "spell"
+    if type(GetNumSpellTabs) == "function" and type(GetSpellTabInfo) == "function" then
+        local getBookName = (type(GetSpellBookItemName) == "function" and GetSpellBookItemName)
+            or (type(GetSpellName) == "function" and GetSpellName)
+            or nil
+        if getBookName then
+            local numTabs = tonumber(GetNumSpellTabs()) or 0
+            for t = 1, numTabs do
+                local _, _, offset, numSlots = GetSpellTabInfo(t)
+                local startIdx = (tonumber(offset) or 0) + 1
+                local count = tonumber(numSlots) or 0
+                for slot = startIdx, startIdx + count - 1 do
+                    local spellName = getBookName(slot, bookType)
+                    if type(spellName) == "string" and spellName ~= "" then
+                        recordProfession(spellName, 0, 0)
+                    end
+                end
+            end
+        end
+    end
+
+    -- 3b. Direct spell lookup fallback (GetSpellInfo + IsPlayerSpell)
+    if type(GetSpellInfo) == "function" and type(NS.PROFESSIONS) == "table" then
+        for i = 1, #NS.PROFESSIONS do
+            local profName = NS.PROFESSIONS[i]
+            if not byName[profName] then
+                local sName, _, _, _, _, _, sID = GetSpellInfo(profName)
+                if type(sName) == "string" and sName ~= "" then
+                    local known = true
+                    if sID and type(IsPlayerSpell) == "function" then
+                        known = (IsPlayerSpell(sID) == true)
+                    end
+                    if known then
+                        recordProfession(profName, 0, 0)
+                    end
+                end
+            end
+        end
+    end
+
+    -- Deduplicated array sorted in canonical NS.PROFESSIONS order
+    local result = {}
+    if type(NS.PROFESSIONS) == "table" then
+        for i = 1, #NS.PROFESSIONS do
+            local entry = byName[NS.PROFESSIONS[i]]
+            if entry then
+                result[#result + 1] = entry
+            end
+        end
+    end
+    return result
+end
+
 -- ============================================================================
 -- Shard Crafter & Recipe Helpers + Reagent Parsing
 -- ============================================================================
@@ -2270,6 +2395,9 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         NS.SendHeartbeat()
         NS.SendSpotlightRequest(false)
         startHeartbeatTicker()
+        if type(NS.RefreshMyProfessionButtons) == "function" then
+            NS.RefreshMyProfessionButtons()
+        end
     elseif event == "PLAYER_LOGOUT" then
         NS.SendLogout()
     elseif event == "GUILD_ROSTER_UPDATE" then
