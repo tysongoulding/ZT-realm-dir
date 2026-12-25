@@ -1135,9 +1135,10 @@ runTest("6. Dynamic login refresh, HB hash-mismatch -> targeted WHISPER NEED -> 
 
     NS.FlushSendQueue()
     local sawHB, sawReq = false, false
+    local expectedHB = "HB:1454:0.5000:0.5000:" .. ZTRealmDirCharDB.catalogHash .. ":2:" .. tostring(NS.VERSION)
     for i = 1, #mockState.sentMessages do
         local p = mockState.sentMessages[i].payload
-        if p:match("^HB:1454:0%.5000:0%.5000:" .. ZTRealmDirCharDB.catalogHash .. ":2:0%.8%.0$") then sawHB = true end
+        if p == expectedHB then sawHB = true end
         if p == "REQ:0" then sawReq = true end
     end
     assertTrue(sawHB, "sent compact HB with catalogHash and rev")
@@ -3880,26 +3881,27 @@ runTest("18. v0.8.0: Scalable Player A -> B -> C Transitive Relay, Base62 CREC, 
     assertEqual(fVer.versionText:GetText():find("Update:", 1, true), nil, "header versionText has no Update tag initially")
 
     resetMockEvents()
-    -- Older (0.7.0) and same (0.8.0) peer HB versions MUST NOT trigger update available
-    NS.HandleAddonMessage(NS.PREFIX, "HB:1454:0.5000:0.5000:abcd1234:1:0.7.0", "CHANNEL", "Oldpeer-ForeverNormal")
-    NS.HandleAddonMessage(NS.PREFIX, "HB:1454:0.5000:0.5000:abcd1234:1:0.8.0", "CHANNEL", "Samepeer-ForeverNormal")
-    assertEqual(NS.HasUpdateAvailable(), false, "0.7.0 and 0.8.0 do NOT trigger update available")
-    assertEqual(NS.GetLatestSeenVersion(), "0.8.0", "latestSeenVersion stays 0.8.0")
+    -- Older (0.1.0) and same (NS.VERSION) peer HB versions MUST NOT trigger update available
+    local curVer = tostring(NS.VERSION)
+    NS.HandleAddonMessage(NS.PREFIX, "HB:1454:0.5000:0.5000:abcd1234:1:0.1.0", "CHANNEL", "Oldpeer-ForeverNormal")
+    NS.HandleAddonMessage(NS.PREFIX, "HB:1454:0.5000:0.5000:abcd1234:1:" .. curVer, "CHANNEL", "Samepeer-ForeverNormal")
+    assertEqual(NS.HasUpdateAvailable(), false, "older and same versions do NOT trigger update available")
+    assertEqual(NS.GetLatestSeenVersion(), curVer, "latestSeenVersion stays current NS.VERSION")
     assertEqual(fVer.versionText:GetText():find("Update:", 1, true), nil, "header versionText still has no Update tag")
     assertEqual(#mockState.chatMessages, 0, "zero chat spam on older/same versions")
 
-    -- Newer peer version (0.9.0) triggers HasUpdateAvailable() & updates header versionText with ZERO chat spam!
-    NS.HandleAddonMessage(NS.PREFIX, "HB:1454:0.5000:0.5000:abcd1234:1:0.9.0", "CHANNEL", "Newpeer-ForeverNormal")
-    assertEqual(NS.HasUpdateAvailable(), true, "0.9.0 triggers HasUpdateAvailable() == true")
-    assertEqual(NS.GetLatestSeenVersion(), "0.9.0", "GetLatestSeenVersion() == 0.9.0")
-    assertEqual(fVer.versionText:GetText(), "|cffffd100v0.8.0 (Update: v0.9.0)|r", "header versionText displays subtle gold update indicator")
+    -- Newer peer version (99.0.0) triggers HasUpdateAvailable() & updates header versionText with ZERO chat spam!
+    NS.HandleAddonMessage(NS.PREFIX, "HB:1454:0.5000:0.5000:abcd1234:1:99.0.0", "CHANNEL", "Newpeer-ForeverNormal")
+    assertEqual(NS.HasUpdateAvailable(), true, "newer version triggers HasUpdateAvailable() == true")
+    assertEqual(NS.GetLatestSeenVersion(), "99.0.0", "GetLatestSeenVersion() == 99.0.0")
+    assertEqual(fVer.versionText:GetText(), "|cffffd100v" .. curVer .. " (Update: v99.0.0)|r", "header versionText displays subtle gold update indicator")
     assertEqual(#mockState.chatMessages, 0, "ZERO chat spam when newer version detected")
 end)
 
 -- ============================================================================
 -- Summary
 -- ============================================================================
-print(string.format("\nZT-realm-dir v0.8.0 Test Summary: %d passed, %d failed", passed, failed))
+print(string.format("\nZT-realm-dir v%s Test Summary: %d passed, %d failed", tostring(NS.VERSION), passed, failed))
 if failed > 0 then
     os.exit(1)
 end
