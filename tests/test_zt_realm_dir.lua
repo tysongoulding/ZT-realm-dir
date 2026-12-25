@@ -4914,7 +4914,7 @@ runTest("25. v1.1.3: Character Title Bar Profession + URL Lucide Link Button & P
     shard.crafters["xerotier-forevernormal"].recipes["Arcanite Dragonling"] = true
     NS.TouchShardData(shard)
 
-    -- 3. UI Character Progress Card displays Profession + URL Lucide link button and tab Lucide icons
+    -- 3. UI Character Progress Card displays BOTH static [Profession + URL] Lucide link buttons and tab Lucide icons
     local f = NS.BuildUI(true)
     f:Show()
     NS.SetSearchScope("players")
@@ -4923,40 +4923,47 @@ runTest("25. v1.1.3: Character Title Bar Profession + URL Lucide Link Button & P
 
     local cpc = f.charProgressCard
     assertEqual(cpc:IsShown(), true, "charProgressCard visible")
-    assertTrue(cpc.profLinkBtn ~= nil and cpc.profLinkBtn:IsShown(), "title bar profLinkBtn visible")
-    assertEqual(cpc.profLinkBtn._profIconPath, NS.LUCIDE_ICON_BASE .. "anvil", "profLinkBtn shows Blacksmithing anvil Lucide icon")
-    assertEqual(cpc.profLinkBtn._urlIconPath, NS.LUCIDE_ICON_BASE .. "external-link", "profLinkBtn shows URL external-link Lucide icon")
+    assertTrue(cpc.profLinkBtns[1] ~= nil and cpc.profLinkBtns[1]:IsShown(), "static profLinkBtns[1] (Blacksmithing) visible")
+    assertTrue(cpc.profLinkBtns[2] ~= nil and cpc.profLinkBtns[2]:IsShown(), "static profLinkBtns[2] (Engineering) visible simultaneously")
+    assertEqual(cpc.profLinkBtns[3]:IsShown(), false, "unused profLinkBtns[3] hidden")
+    assertEqual(cpc.profLinkBtns[1]._profIconPath, NS.LUCIDE_ICON_BASE .. "anvil", "static button #1 shows Blacksmithing anvil Lucide icon")
+    assertEqual(cpc.profLinkBtns[1]._urlIconPath, NS.LUCIDE_ICON_BASE .. "external-link", "static button #1 shows URL external-link Lucide icon")
+    assertEqual(cpc.profLinkBtns[2]._profIconPath, NS.LUCIDE_ICON_BASE .. "cog", "static button #2 shows Engineering cog Lucide icon")
+    assertEqual(cpc.profLinkBtns[2]._urlIconPath, NS.LUCIDE_ICON_BASE .. "external-link", "static button #2 shows URL external-link Lucide icon")
     assertTrue(cpc.profTabs[1]:GetText():find("Media\\Icons\\anvil", 1, true) ~= nil, "Blacksmithing tab includes anvil Lucide icon")
     assertTrue(cpc.profTabs[2]:GetText():find("Media\\Icons\\cog", 1, true) ~= nil, "Engineering tab includes cog Lucide icon")
 
-    -- Clicking title bar link button opens Blacksmithing in-game profession window via SetItemRef
+    -- Clicking static button #1 opens Blacksmithing in-game profession window via SetItemRef
     mockState.setItemRefCalls = {}
-    cpc.profLinkBtn:Click("LeftButton")
-    assertEqual(#mockState.setItemRefCalls, 1, "clicking profLinkBtn invokes SetItemRef")
+    cpc.profLinkBtns[1]:Click("LeftButton")
+    assertEqual(#mockState.setItemRefCalls, 1, "clicking static button #1 invokes SetItemRef")
     assertEqual(mockState.setItemRefCalls[1].link, "trade:Player-4372-0009F001:3100:300:300:BSBIT001", "SetItemRef opened Xerotier's Blacksmithing window")
 
-    -- Hovering profLinkBtn shows tooltip with profession + URL Lucide icons and open/shift hints
+    -- Clicking static button #2 opens Engineering DIRECTLY without switching tabs first!
+    mockState.setItemRefCalls = {}
+    cpc.profLinkBtns[2]:Click("LeftButton")
+    assertEqual(#mockState.setItemRefCalls, 1, "clicking static button #2 invokes SetItemRef directly")
+    assertTrue(mockState.setItemRefCalls[1].link:find("^trade:Player%-4372%-0009F001:4036:") ~= nil, "SetItemRef opened Xerotier's Engineering window directly")
+
+    -- Hovering static button #1 shows tooltip with profession + URL Lucide icons and open/shift hints
     _G.GameTooltip.lines = {}
-    cpc.profLinkBtn:GetScript("OnEnter")(cpc.profLinkBtn)
+    cpc.profLinkBtns[1]:GetScript("OnEnter")(cpc.profLinkBtns[1])
     local lTip = table.concat(_G.GameTooltip.lines, "\n")
     assertTrue(lTip:find("Media\\Icons\\anvil", 1, true) ~= nil, "link tooltip shows profession Lucide icon")
     assertTrue(lTip:find("Media\\Icons\\external-link", 1, true) ~= nil, "link tooltip shows external-link Lucide icon")
     assertTrue(lTip:find("Click to open in-game profession window", 1, true) ~= nil, "link tooltip shows open hint")
 
-    -- Switching to Engineering tab updates profLinkBtn icon to cog and opens Engineering link on click
+    -- Switching to Engineering tab keeps BOTH static buttons in place (button #1 stays anvil, button #2 stays cog)
     cpc.profTabs[2]:Click("LeftButton")
-    assertEqual(cpc.profLinkBtn._profIconPath, NS.LUCIDE_ICON_BASE .. "cog", "profLinkBtn updated to Engineering cog Lucide icon")
-    mockState.setItemRefCalls = {}
-    cpc.profLinkBtn:Click("LeftButton")
-    assertEqual(#mockState.setItemRefCalls, 1, "clicking profLinkBtn after tab switch invokes SetItemRef")
-    assertTrue(mockState.setItemRefCalls[1].link:find("^trade:Player%-4372%-0009F001:4036:") ~= nil, "SetItemRef opened Xerotier's Engineering window")
+    assertEqual(cpc.profLinkBtns[1]._profIconPath, NS.LUCIDE_ICON_BASE .. "anvil", "static button #1 remains Blacksmithing anvil after tab switch")
+    assertEqual(cpc.profLinkBtns[2]._profIconPath, NS.LUCIDE_ICON_BASE .. "cog", "static button #2 remains Engineering cog after tab switch")
 
-    -- Shift-clicking profLinkBtn links the profession into in-game chat
+    -- Shift-clicking static button #2 links Engineering into in-game chat
     resetMockEvents()
     mockState.shiftDown = true
-    cpc.profLinkBtn:Click("LeftButton")
+    cpc.profLinkBtns[2]:Click("LeftButton")
     mockState.shiftDown = false
-    assertEqual(#mockState.insertedLinks, 1, "Shift-clicking profLinkBtn inserts trade link into chat")
+    assertEqual(#mockState.insertedLinks, 1, "Shift-clicking static button #2 inserts trade link into chat")
     assertTrue(mockState.insertedLinks[1]:find("|Htrade:Player%-4372%-0009F001:4036:", 1) ~= nil, "inserted chat link is Xerotier's Engineering link")
 end)
 
