@@ -59,8 +59,8 @@ function NS.CompareSemVer(a, b)
     return 0
 end
 
-function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.0.6" end
-function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.0.6") > 0 end
+function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.1.0" end
+function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.1.0") > 0 end
 
 local function sanitizeRecipeName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~;]", "-") end
 local function sanitizeReagentName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~*;]", "-") end
@@ -100,7 +100,7 @@ end
 local function ensureShardStructure(shard, shardKey)
     shard.shardKey = shardKey
     ensureTables(shard, { "crafters", "recipes", "services", "spotlights", "adminTips", "settings" })
-    ensureTables(shard.spotlights, { "main", "byProfession", "newRecipes" })
+    ensureTables(shard.spotlights, { "main", "byProfession", "newRecipes", "preferred", "serviceSlots" })
     if type(shard.spotVersion) ~= "number" then shard.spotVersion = 0 end
     if type(shard.dataRev) ~= "number" then shard.dataRev = 0 end
     if type(shard.signedSpotBlob) ~= "table" then shard.signedSpotBlob = nil end
@@ -777,7 +777,7 @@ end
 
 local function formatHB(hash, rev)
     local mapID, x, y = NS.GetPlayerLocation()
-    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.0.6"))
+    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.1.0"))
 end
 
 function NS.SendHeartbeat(immediate)
@@ -1250,6 +1250,17 @@ local function splitChunks(str, maxPayload)
     return chunks
 end
 
+local function normalizePreferredTarget(rawTarget)
+    local cleaned = trim(tostring(rawTarget or ""))
+    if cleaned == "" then return nil, nil end
+    if cleaned == "*" then return "*", "*" end
+    if NS.GetCatalogRecipe and NS.GetCatalogRecipe(cleaned) then
+        return cleaned, cleaned:lower()
+    end
+    local norm = (NS.NormalizeSpotlightCategory and NS.NormalizeSpotlightCategory(cleaned)) or cleaned
+    return norm, norm:lower()
+end
+
 function NS.SerializeStructuredSpotlights(spotlights)
     if type(spotlights) ~= "table" then return "" end
     local parts = {}
@@ -1274,13 +1285,45 @@ function NS.SerializeStructuredSpotlights(spotlights)
             parts[#parts + 1] = table.concat({ "N", sanitizeSpotField(e.name), sanitizeSpotField(e.profession or ""), tostring(tonumber(e.addedAt) or 0) }, "~")
         end
     end
+    if type(spotlights.preferred) == "table" then
+        local maxPref = NS.MAX_PREFERRED_PER_TARGET or 5
+        local tKeys = {}; for k in pairs(spotlights.preferred) do tKeys[#tKeys + 1] = k end; table.sort(tKeys)
+        for _, tKey in ipairs(tKeys) do
+            local bucket = spotlights.preferred[tKey]
+            if type(bucket) == "table" then
+                for rank = 1, maxPref do
+                    local e = bucket[rank]
+                    if type(e) == "table" and (e.player or e.norm) then
+                        parts[#parts + 1] = table.concat({
+                            "R", sanitizeSpotField(e.target or tKey), sanitizeSpotField(e.player or e.norm),
+                            tostring(math.floor(tonumber(e.rank) or rank)), sanitizeSpotField(e.note or ""), tostring(tonumber(e.expires) or 0),
+                        }, "~")
+                    end
+                end
+            end
+        end
+    end
+    if type(spotlights.serviceSlots) == "table" then
+        local sKeys = {}; for k in pairs(spotlights.serviceSlots) do sKeys[#sKeys + 1] = k end; table.sort(sKeys)
+        for _, norm in ipairs(sKeys) do
+            local e = spotlights.serviceSlots[norm]
+            local maxSlots = type(e) == "table" and math.floor(tonumber(e.maxSlots) or 0) or 0
+            if type(e) == "table" and (e.player or e.norm) and maxSlots >= 1 then
+                parts[#parts + 1] = table.concat({
+                    "S", sanitizeSpotField(e.player or e.norm), tostring(maxSlots), tostring(tonumber(e.expires) or 0),
+                }, "~")
+            end
+        end
+    end
     return table.concat(parts, ";")
 end
 
 function NS.ParseStructuredSpotlights(rawStr, now)
-    local out = { main = {}, byProfession = {}, newRecipes = {} }
+    local out = { main = {}, byProfession = {}, newRecipes = {}, preferred = {}, serviceSlots = {} }
     if type(rawStr) ~= "string" or trim(rawStr) == "" then return out end
     local t = now or nowTime()
+    local maxPref = NS.MAX_PREFERRED_PER_TARGET or 5
+    local maxSlotsCap = NS.MAX_SERVICE_LISTINGS_CAP or 20
     for _, rec in ipairs(splitFields(rawStr, ";")) do
         rec = trim(rec)
         if rec ~= "" then
@@ -1304,6 +1347,31 @@ function NS.ParseStructuredSpotlights(rawStr, now)
             elseif kind == "N" then
                 local name = sanitizeRecipeName(f[2] or "")
                 if name ~= "" then out.newRecipes[#out.newRecipes + 1] = { name = name, profession = NS.NormalizeProfession(f[3] or "") or trim(f[3] or ""), addedAt = tonumber(f[4]) or t } end
+            elseif kind == "R" then
+                local rawTarget, player = trim(f[2] or ""), trim(f[3] or "")
+                local rank = math.floor(tonumber(f[4]) or 0)
+                local note, exp = trim(f[5] or ""), tonumber(f[6]) or 0
+                local norm = NS.NormalizeName(player)
+                local normTarget, targetKey = normalizePreferredTarget(rawTarget)
+                if normTarget and targetKey and norm and rank >= 1 and rank <= maxPref and not isExpired(exp, t) then
+                    if type(out.preferred[targetKey]) ~= "table" then out.preferred[targetKey] = {} end
+                    out.preferred[targetKey][rank] = {
+                        target = normTarget, targetKey = targetKey, player = player, norm = norm,
+                        rank = rank, note = note, expires = exp,
+                    }
+                end
+            elseif kind == "S" then
+                local player = trim(f[2] or "")
+                local slots = math.floor(tonumber(f[3]) or 0)
+                local exp = tonumber(f[4]) or 0
+                local norm = NS.NormalizeName(player)
+                if norm and slots >= 1 and not isExpired(exp, t) then
+                    out.serviceSlots[norm] = {
+                        player = player, norm = norm,
+                        maxSlots = math.min(maxSlotsCap, math.max(1, slots)),
+                        expires = exp,
+                    }
+                end
             end
         end
     end
@@ -1327,9 +1395,141 @@ function NS.PruneExpiredSpotlights(now)
     for prof, e in pairs(shard.spotlights.byProfession) do
         if type(e) == "table" and isExpired(e.expires, t) then shard.spotlights.byProfession[prof] = nil; pruned = pruned + 1 end
     end
-    if type(shard.signedSpotBlob) == "table" and isExpired(shard.signedSpotBlob.expires, t) then shard.signedSpotBlob = nil; pruned = pruned + 1 end
+    if type(shard.spotlights.preferred) == "table" then
+        for tKey, bucket in pairs(shard.spotlights.preferred) do
+            if type(bucket) == "table" then
+                local rem = 0
+                for rank, e in pairs(bucket) do
+                    if type(e) == "table" and isExpired(e.expires, t) then
+                        bucket[rank] = nil; pruned = pruned + 1
+                    elseif type(e) == "table" then
+                        rem = rem + 1
+                    end
+                end
+                if rem == 0 then shard.spotlights.preferred[tKey] = nil end
+            end
+        end
+    end
+    local slotsPruned = false
+    if type(shard.spotlights.serviceSlots) == "table" then
+        for norm, e in pairs(shard.spotlights.serviceSlots) do
+            if type(e) == "table" and isExpired(e.expires, t) then
+                shard.spotlights.serviceSlots[norm] = nil; pruned = pruned + 1; slotsPruned = true
+            end
+        end
+    end
+    if type(shard.signedSpotBlob) == "table" and isExpired(shard.signedSpotBlob.expires, t) then
+        shard.signedSpotBlob = nil; pruned = pruned + 1
+        if NS.REQUIRE_SIGNED_SPOTLIGHTS then
+            if hasAnyKey(shard.spotlights.serviceSlots) then shard.spotlights.serviceSlots = {}; slotsPruned = true end
+            if hasAnyKey(shard.spotlights.preferred) then shard.spotlights.preferred = {} end
+        end
+    end
+    if slotsPruned and NS.EnforceAllServiceLimits then NS.EnforceAllServiceLimits(shard, t) end
     if pruned > 0 then notifyUpdated(shard) end
     return pruned
+end
+
+function NS.GetPlayerServiceLimit(name, now)
+    local defaultMax = NS.DEFAULT_MAX_SERVICE_LISTINGS or 1
+    local norm = NS.NormalizeName(name)
+    if not norm then return defaultMax, false end
+    local shard, t = NS.GetActiveShard(), now or nowTime()
+    if NS.REQUIRE_SIGNED_SPOTLIGHTS and type(shard.signedSpotBlob) == "table" and isExpired(shard.signedSpotBlob.expires, t) then
+        shard.signedSpotBlob = nil
+        shard.spotlights.serviceSlots = {}
+        return defaultMax, false
+    end
+    local slotsMap = type(shard.spotlights) == "table" and shard.spotlights.serviceSlots or nil
+    local entry = type(slotsMap) == "table" and slotsMap[norm] or nil
+    if type(entry) ~= "table" then return defaultMax, false end
+    if isExpired(entry.expires, t) then
+        slotsMap[norm] = nil
+        return defaultMax, false
+    end
+    local cap = NS.MAX_SERVICE_LISTINGS_CAP or 20
+    local maxSlots = math.min(cap, math.max(defaultMax, math.floor(tonumber(entry.maxSlots) or defaultMax)))
+    return maxSlots, maxSlots > defaultMax, entry
+end
+
+function NS.GetPreferredList(target, now)
+    local shard, t = NS.GetActiveShard(), now or nowTime()
+    local prefMap = type(shard.spotlights) == "table" and shard.spotlights.preferred or nil
+    if type(prefMap) ~= "table" then return {} end
+    if NS.REQUIRE_SIGNED_SPOTLIGHTS and type(shard.signedSpotBlob) == "table" and isExpired(shard.signedSpotBlob.expires, t) then
+        shard.signedSpotBlob = nil
+        shard.spotlights.preferred = {}
+        return {}
+    end
+    local _, targetKey = normalizePreferredTarget(target)
+    if not targetKey then return {} end
+    local bucket = prefMap[targetKey]
+    if type(bucket) ~= "table" then return {} end
+    local maxPref, list = NS.MAX_PREFERRED_PER_TARGET or 5, {}
+    for rank = 1, maxPref do
+        local e = bucket[rank]
+        if type(e) == "table" then
+            if isExpired(e.expires, t) then bucket[rank] = nil
+            else list[#list + 1] = e end
+        end
+    end
+    return list
+end
+
+function NS.GetPreferredEntry(name, targets, now)
+    local norm = NS.NormalizeName(name)
+    if not norm then return false, nil end
+    local shard, t = NS.GetActiveShard(), now or nowTime()
+    local prefMap = type(shard.spotlights) == "table" and shard.spotlights.preferred or nil
+    if type(prefMap) ~= "table" then return false, nil end
+    if NS.REQUIRE_SIGNED_SPOTLIGHTS and type(shard.signedSpotBlob) == "table" and isExpired(shard.signedSpotBlob.expires, t) then
+        shard.signedSpotBlob = nil
+        shard.spotlights.preferred = {}
+        return false, nil
+    end
+
+    local targetList = {}
+    if type(targets) == "string" then
+        targetList[1] = targets
+    elseif type(targets) == "table" then
+        for i = 1, #targets do
+            if type(targets[i]) == "string" and trim(targets[i]) ~= "" then
+                targetList[#targetList + 1] = targets[i]
+            end
+        end
+    end
+    if #targetList == 0 then targetList[1] = "*" end
+
+    local maxPref, best, checked = NS.MAX_PREFERRED_PER_TARGET or 5, nil, {}
+    for i = 1, #targetList do
+        local rawT = targetList[i]
+        local keys = {}
+        local _, normKey = normalizePreferredTarget(rawT)
+        if normKey then keys[#keys + 1] = normKey end
+        local rawLower = trim(rawT):lower()
+        if rawLower ~= "" and rawLower ~= normKey then keys[#keys + 1] = rawLower end
+        for kIdx = 1, #keys do
+            local tKey = keys[kIdx]
+            if not checked[tKey] then
+                checked[tKey] = true
+                local bucket = prefMap[tKey]
+                if type(bucket) == "table" then
+                    for rank = 1, maxPref do
+                        local e = bucket[rank]
+                        if type(e) == "table" then
+                            if isExpired(e.expires, t) then
+                                bucket[rank] = nil
+                            elseif e.norm == norm or NS.NormalizeName(e.player) == norm then
+                                if (not best) or (e.rank < best.rank) then best = e end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if best then return true, best end
+    return false, nil
 end
 
 function NS.GetActiveMainSpotlights(now)
@@ -1495,6 +1695,7 @@ function NS.ApplySignedSpotlightBlob(blobStr, broadcastNow, now, pubKeyHexOverri
 
     shard.spotlights, shard.spotVersion = NS.ParseStructuredSpotlights(entriesStr, t), ver
     shard.signedSpotBlob = { shard = shardKey, version = ver, expires = expires, entries = entriesStr, sigB64 = sigB64, verifiedPQC = true, leafQ = leafOrErr }
+    if NS.EnforceAllServiceLimits then NS.EnforceAllServiceLimits(shard, t) end
 
     local pktCount = 0
     if broadcastNow then
@@ -1785,6 +1986,7 @@ end
 local function applyUnsignedSpotlights(shard, ver, bodyStr, now)
     shard.spotVersion, shard.signedSpotBlob = ver, nil
     shard.spotlights = NS.ParseStructuredSpotlights(bodyStr, now)
+    if NS.EnforceAllServiceLimits then NS.EnforceAllServiceLimits(shard, now) end
     notifyUpdated(shard)
     return true
 end

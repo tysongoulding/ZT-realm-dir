@@ -4007,7 +4007,12 @@ runTest("19. v1.0.0: Professions & Services Hub (12 Categories, Presets, SVC/SVC
     resetAddonState()
     mockState.playerName = "Playerb"
 
-    -- Player A publishes Summon: DM North and Dungeon Tank, then logs off (BYE:)
+    -- Grant Player A a verified NIST LMS S~ 3-slot unlock so Player A can hold 2 simultaneous listings before deleting 1
+    local TEST19_SLOTS_PK = "00000006000000032220cd88eec30e1dde2bb577047da9918f2ff7548ac7be3088bca9cf10cdce19ddaea817c1565f8d4753581477290354"
+    local TEST19_SLOTS_BLOB = "40|0|k1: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|S~Playera-ForeverNormal~3~0"
+    assertEqual(NS.ApplySignedSpotlightBlob(TEST19_SLOTS_BLOB, false, mockState.now, TEST19_SLOTS_PK), true, "Player B verified Player A S~ 3-slot unlock")
+
+    -- Player A publishes Summon: DM North and Keys, then logs off (BYE:)
     local pktA1 = NS.BuildServicePacket("Playera-ForeverNormal", mockState.now, {
         category = "Summons", role = "All", title = "Summon: DM North", fee = "15g", note = "3/3 clickers ready",
     })
@@ -4464,6 +4469,396 @@ runTest("22. v1.0.3: Profession Shorthand ([BS][AS], [LW][TR], [ENG][GN]), DB2 S
     assertTrue(#asRes.recipes >= 20, "Searching '[as]' returns Armorsmith recipes")
     local tribalRes = NS.QueryDirectory({ query = "tribal" })
     assertTrue(#tribalRes.recipes >= 20, "Searching 'tribal' returns Tribal Leatherworking recipes")
+end)
+
+-- ============================================================================
+-- Test 23: v1.1.0 Category-Unique Service Options, Anti-Spoof 1-Listing Cap,
+--          NIST SP 800-208 S~ Extra Slots & R~ Top-5 Recommended Star Ranking
+-- ============================================================================
+runTest("23. v1.1.0: Category-Unique Service Options, Anti-Spoof 1-Listing Cap, NIST LMS R~ Recommended Star & S~ Extra Slots", function()
+    resetAddonState()
+    mockState.now = 2000000
+    mockState.playerName = "Freebie"
+    mockState.realmName = "ForeverNormal"
+    mockState.faction = "Horde"
+
+    local f = NS.BuildUI(true)
+    f:Show()
+    f.modeServicesBtn:Click("LeftButton")
+    f.serviceAddBtn:Click("LeftButton")
+    assertEqual(f.serviceLinkerPanel:IsShown(), true, "+ List My Service panel opened")
+
+    -- 1. Category-unique listing options across all 5 service categories
+    NS.SetServiceFormCategory("Dungeons & Raids")
+    assertTrue(f.serviceOptionLabel:GetText():find("Role:", 1, true) ~= nil, "Dungeons & Raids shows Role: label")
+    assertEqual(f.serviceOptionBtns[1]._optionValue, "All", "Dungeons option #1 == All")
+    assertEqual(f.serviceOptionBtns[2]._optionValue, "Tank", "Dungeons option #2 == Tank")
+    assertEqual(f.serviceOptionBtns[3]._optionValue, "Healer", "Dungeons option #3 == Healer")
+    assertEqual(f.serviceOptionBtns[4]._optionValue, "DPS", "Dungeons option #4 == DPS")
+    assertEqual(f.serviceOptionBtns[4]:IsShown(), true, "Dungeons shows all 4 Role pills")
+
+    NS.SetServiceFormCategory("Travel & Water")
+    assertTrue(f.serviceOptionLabel:GetText():find("Type:", 1, true) ~= nil, "Travel & Water shows Type: label")
+    assertEqual(f.serviceOptionBtns[1]._optionValue, "All", "Travel option #1 == All")
+    assertEqual(f.serviceOptionBtns[2]._optionValue, "Portal", "Travel option #2 == Portal")
+    assertEqual(f.serviceOptionBtns[3]._optionValue, "Summon", "Travel option #3 == Summon")
+    assertEqual(f.serviceOptionBtns[4]._optionValue, "Water", "Travel option #4 == Water")
+    assertTrue(f.serviceNoteBox.placeholder:GetText():find("3/3 clickers", 1, true) ~= nil, "Travel note placeholder updated")
+
+    NS.SetServiceFormCategory("Keys & Lockpicking")
+    assertTrue(f.serviceOptionLabel:GetText():find("Type:", 1, true) ~= nil, "Keys & Lockpicking shows Type: label")
+    assertEqual(f.serviceOptionBtns[1]._optionValue, "All", "Keys option #1 == All")
+    assertEqual(f.serviceOptionBtns[2]._optionValue, "Key", "Keys option #2 == Key")
+    assertEqual(f.serviceOptionBtns[3]._optionValue, "Lockpicking", "Keys option #3 == Lockpicking")
+    assertEqual(f.serviceOptionBtns[4]:IsShown(), false, "Keys hides unused 4th option pill")
+
+    NS.SetServiceFormCategory("Cooldowns")
+    assertTrue(f.serviceOptionLabel:GetText():find("Ready:", 1, true) ~= nil, "Cooldowns shows Ready: label")
+    assertEqual(f.serviceOptionBtns[1]._optionValue, "Ready Now", "Cooldowns option #1 == Ready Now")
+    assertEqual(f.serviceOptionBtns[2]._optionValue, "Scheduled", "Cooldowns option #2 == Scheduled")
+    assertEqual(f.serviceOptionBtns[3]:IsShown(), false, "Cooldowns hides 3rd option pill")
+    assertEqual(f.serviceOptionBtns[4]:IsShown(), false, "Cooldowns hides 4th option pill")
+
+    NS.SetServiceFormCategory("Quests & Escorts")
+    assertTrue(f.serviceOptionLabel:GetText():find("Role:", 1, true) ~= nil, "Quests & Escorts shows Role: label")
+    assertEqual(f.serviceOptionBtns[2]._optionValue, "Tank", "Quests & Escorts restores Tank pill")
+    assertEqual(f.serviceOptionBtns[4]:IsShown(), true, "Quests & Escorts shows all 4 Role pills")
+
+    -- Tag pill auto-appends to note on non-role category when publishing
+    NS.SetServiceFormCategory("Cooldowns")
+    f.serviceOptionBtns[2]:Click("LeftButton") -- Scheduled
+    f.serviceTitleBox:SetText("Arcanite Bar Transmute CD")
+    f.serviceFeeBox:SetText("10g")
+    f.serviceNoteBox:SetText("Your mats")
+    f.servicePublishBtn:Click("LeftButton")
+    local mySvcs = NS.GetMyServices()
+    assertEqual(#mySvcs, 1, "1st free service published cleanly")
+    assertEqual(mySvcs[1].role, "All", "tag category publishes role == All")
+    assertTrue(mySvcs[1].note:find("[Scheduled]", 1, true) ~= nil, "selected Scheduled tag prepended to note")
+    assertTrue(f.serviceSlotStatusText:GetText():find("Slots: 1 / 1", 1, true) ~= nil, "slot counter shows 1 / 1")
+
+    -- 2. Local 1-listing cap: updating same ID allowed, 2nd distinct listing blocked with limit_reached + Contact Admin whisper
+    local updOk, updItem = NS.AddMyService("Cooldowns", "Arcanite Bar Transmute CD", "All", "8g", "Discounted")
+    assertEqual(updOk, true, "updating existing listing ID succeeds while at cap 1/1")
+    assertEqual(updItem.fee, "8g", "existing listing fee updated")
+
+    local blkOk, blkErr, blkMeta = NS.AddMyService("Travel & Water", "Portal: Orgrimmar", "All", "2g", "Org Bank")
+    assertEqual(blkOk, false, "2nd distinct listing strictly blocked on free 1-slot cap")
+    assertEqual(blkErr, "limit_reached", "returns limit_reached error code")
+    assertEqual(blkMeta.current, 1, "meta.current == 1")
+    assertEqual(blkMeta.limit, 1, "meta.limit == 1")
+    assertEqual(blkMeta.admin, "zerotier-forevernormal", "meta.admin resolves primary shard admin")
+
+    -- UI Unlock 1+ Slots button prefills admin contact whisper
+    resetMockEvents()
+    assertEqual(f.serviceUnlockBtn:IsShown(), true, "Unlock 1+ Slots button visible at free limit")
+    f.serviceUnlockBtn:Click("LeftButton")
+    assertEqual(#mockState.openedChats, 1, "Unlock 1+ Slots button prefilled admin whisper")
+    assertEqual(mockState.openedChats[1],
+        "/w zerotier-forevernormal Hey, I'd like to unlock 1+ service listings (or Preferred/Spotlight) on ZT-realm-dir",
+        "admin contact whisper targets primary shard admin")
+
+    -- 3. Anti-spoof network cap: hacked peer sending 3 different SVC: packets without S~ is strictly capped at 1 newest listing
+    local spam1 = NS.BuildServicePacket("Spammer-ForeverNormal", mockState.now, {
+        category = "Dungeons & Raids", role = "Tank", title = "Spam Listing 1", fee = "5g", note = "first",
+    })
+    local spam2 = NS.BuildServicePacket("Spammer-ForeverNormal", mockState.now + 1, {
+        category = "Travel & Water", role = "All", title = "Spam Listing 2", fee = "5g", note = "second",
+    })
+    local spam3 = NS.BuildServicePacket("Spammer-ForeverNormal", mockState.now + 2, {
+        category = "Keys & Lockpicking", role = "All", title = "Spam Listing 3", fee = "5g", note = "newest",
+    })
+    mockState.now = 2000000
+    assertEqual(NS.HandleAddonMessage(NS.PREFIX, spam1, "CHANNEL", "Spammer-ForeverNormal"), true, "accepted spam #1")
+    mockState.now = 2000001
+    assertEqual(NS.HandleAddonMessage(NS.PREFIX, spam2, "CHANNEL", "Spammer-ForeverNormal"), true, "accepted spam #2")
+    mockState.now = 2000002
+    assertEqual(NS.HandleAddonMessage(NS.PREFIX, spam3, "CHANNEL", "Spammer-ForeverNormal"), true, "accepted spam #3")
+    local spamItems, spamCount, spamOnlyTitle = NS.GetActiveShard().services["spammer-forevernormal"].items, 0, nil
+    for _, it in pairs(spamItems) do spamCount = spamCount + 1; spamOnlyTitle = it.title end
+    assertEqual(spamCount, 1, "anti-spoof cap strictly retains exactly 1 listing for unverified peer")
+    assertEqual(spamOnlyTitle, "Spam Listing 3", "anti-spoof cap retains the newest listing")
+
+    -- 4. Real NIST SP 800-208 / RFC 8554 LMS Signed Blob containing R~ (Top 5 Preferred) + S~ (Extra Service Slots)
+    local V110_TEST_PK = "00000006000000032220cd88eec30e1dde2bb577047da9918f2ff7548ac7be3088bca9cf10cdce19ddaea817c1565f8d4753581477290354"
+    local V110_TEST_BLOB = "75|2003600|k1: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|M1~Spotboss-ForeverNormal~Blacksmithing~Lionheart Helm~Realm #1 Smith~2003600;P~Travel & Water~Spotmage-ForeverNormal~Instant portals~2003600;R~Blacksmithing~Prefsmith1-ForeverNormal~1~Fast BS crafts~2003600;R~Lionheart Helm~Prefsmith2-ForeverNormal~2~Free Lionheart craft~2003600;R~Travel & Water~Prefwarlock1-ForeverNormal~1~3/3 DMN clickers~2003600;R~Travel & Water~Prefmage2-ForeverNormal~2~Org/IF portals~2003600;S~Multiprovider-ForeverNormal~3~2003600"
+
+    -- Tampered S~ slots MUST be cryptographically rejected!
+    local tamperedBlob = V110_TEST_BLOB:gsub("S~Multiprovider%-ForeverNormal~3~2003600", "S~Multiprovider-ForeverNormal~9~2003600")
+    local tampOk, tampErr = NS.ApplySignedSpotlightBlob(tamperedBlob, false, mockState.now, V110_TEST_PK)
+    assertEqual(tampOk, false, "tampered S~ LMS blob strictly rejected")
+    assertEqual(tampErr, "signature_mismatch", "tampered blob fails LMS signature check")
+
+    -- Genuine NIST SP 800-208 LMS blob verifies cleanly
+    local vOk, vVer = NS.ApplySignedSpotlightBlob(V110_TEST_BLOB, false, mockState.now, V110_TEST_PK)
+    assertEqual(vOk, true, "genuine v1.1.0 NIST LMS blob verified")
+    assertEqual(vVer, 75, "blob version == 75")
+
+    -- Serialize/Parse round-trip preserves R~ and S~
+    local ser = NS.SerializeStructuredSpotlights(NS.GetActiveShard().spotlights)
+    assertTrue(ser:find("R~Blacksmithing~Prefsmith1-ForeverNormal~1~", 1, true) ~= nil, "serialized blob includes R~ Preferred")
+    assertTrue(ser:find("S~Multiprovider-ForeverNormal~3~2003600", 1, true) ~= nil, "serialized blob includes S~ ServiceSlots")
+    local reparsed = NS.ParseStructuredSpotlights(ser, mockState.now)
+    assertEqual(reparsed.serviceSlots["multiprovider-forevernormal"].maxSlots, 3, "round-trip parsed S~ maxSlots == 3")
+    assertEqual(reparsed.preferred["blacksmithing"][1].norm, "prefsmith1-forevernormal", "round-trip parsed R~ rank 1")
+
+    -- Multiprovider now has 3 verified slots both locally AND on remote peers (4th still capped/blocked)
+    local mpLim, mpUnlocked = NS.GetPlayerServiceLimit("Multiprovider-ForeverNormal", mockState.now)
+    assertEqual(mpLim, 3, "Multiprovider limit == 3")
+    assertEqual(mpUnlocked, true, "Multiprovider isUnlocked == true")
+
+    -- Remote peer test: Multiprovider sends 4 SVC: packets -> strictly capped at 3 newest!
+    for idx = 1, 4 do
+        mockState.now = 2000010 + idx
+        local pkt = NS.BuildServicePacket("Multiprovider-ForeverNormal", mockState.now, {
+            category = "Travel & Water", role = "All", title = "Multi Remote Svc " .. idx, fee = "5g", note = "slot " .. idx,
+        })
+        assertEqual(NS.HandleAddonMessage(NS.PREFIX, pkt, "CHANNEL", "Multiprovider-ForeverNormal"), true, "accepted remote multi svc #" .. idx)
+    end
+    local mpRemoteCnt = 0
+    for _ in pairs(NS.GetActiveShard().services["multiprovider-forevernormal"].items) do mpRemoteCnt = mpRemoteCnt + 1 end
+    assertEqual(mpRemoteCnt, 3, "remote peer allows 3 verified slots for Multiprovider and caps 4th")
+
+    -- Local player test as Multiprovider: can publish 3 services locally, 4th blocked with limit_reached (limit=3)
+    mockState.playerName = "Multiprovider"
+    ZTRealmDirCharDB.myServices = {}
+    assertEqual(NS.AddMyService("Dungeons & Raids", "Tank for Hire", "Tank", "25g", "fast"), true, "Multiprovider local svc #1")
+    assertEqual(NS.AddMyService("Travel & Water", "Portal: Orgrimmar", "All", "2g", "Org"), true, "Multiprovider local svc #2")
+    assertEqual(NS.AddMyService("Keys & Lockpicking", "UBRS Key (Seal of Ascension)", "All", "10g", "Door"), true, "Multiprovider local svc #3")
+    local m4Ok, m4Err, m4Meta = NS.AddMyService("Cooldowns", "Mooncloth CD", "All", "15g", "CD")
+    assertEqual(m4Ok, false, "Multiprovider local 4th listing blocked at cap 3")
+    assertEqual(m4Err, "limit_reached", "4th listing returns limit_reached")
+    assertEqual(m4Meta.limit, 3, "meta.limit == 3")
+    NS.RefreshServiceLinkerPanel()
+    assertTrue(f.serviceSlotStatusText:GetText():find("Slots: 3 / 3 (Verified Extra Slots)", 1, true) ~= nil, "UI shows Verified Extra Slots 3 / 3")
+
+    -- 5. Professions & Services Top-5 Recommended Ranking + Warm-Gold Lucide Star Icon + Hover Tooltip
+    mockState.playerName = "Viewer"
+    local shard = NS.GetActiveShard()
+    local function seedCrafter(name, online)
+        local norm = NS.NormalizeName(name)
+        shard.crafters[norm] = {
+            source = "addon", online = online, lastSeen = online and mockState.now or (mockState.now - 3600),
+            zoneID = 1454, x = 0.50, y = 0.50, profession = "Blacksmithing",
+            professions = { Blacksmithing = true }, recipes = { ["Lionheart Helm"] = true },
+        }
+    end
+    seedCrafter("Aaregular-ForeverNormal", true)
+    seedCrafter("Prefsmith2-ForeverNormal", true)
+    seedCrafter("Prefsmith1-ForeverNormal", true)
+    seedCrafter("Spotboss-ForeverNormal", true)
+    seedCrafter("Offsmith-ForeverNormal", false)
+    NS.TouchShardData(shard)
+
+    local lhCrafters = NS.GetRecipeCrafters("Lionheart Helm", { now = mockState.now })
+    assertEqual(#lhCrafters, 5, "5 crafters for Lionheart Helm")
+    assertEqual(lhCrafters[1].name, "spotboss-forevernormal", "Rank 1: Spotlighted Spotboss")
+    assertEqual(lhCrafters[2].name, "prefsmith1-forevernormal", "Rank 2: Recommended #1 Prefsmith1 (Blacksmithing)")
+    assertEqual(lhCrafters[3].name, "prefsmith2-forevernormal", "Rank 3: Recommended #2 Prefsmith2 (Lionheart Helm)")
+    assertEqual(lhCrafters[4].name, "aaregular-forevernormal", "Rank 4: Regular online Aaregular")
+    assertEqual(lhCrafters[5].name, "offsmith-forevernormal", "Rank 5: Offline Offsmith")
+
+    -- Verify warm-gold Lucide star icon on Recommended crafters (NOT [Preferred] text) + tooltip
+    assertTrue(lhCrafters[2].formattedText:find("Media\\Icons\\star", 1, true) ~= nil, "Recommended #1 crafter row renders Lucide star icon")
+    assertEqual(lhCrafters[2].formattedText:find("[Preferred]", 1, true), nil, "Crafter row uses Lucide star icon instead of [Preferred] text")
+    assertTrue(lhCrafters[3].formattedText:find("Media\\Icons\\star", 1, true) ~= nil, "Recommended #2 crafter row renders Lucide star icon")
+    assertEqual(lhCrafters[4].formattedText:find("Media\\Icons\\star", 1, true), nil, "Regular crafter row has no Recommended star icon")
+
+    f.modeProfessionsBtn:Click("LeftButton")
+    NS.SelectRecipe("Lionheart Helm")
+    local prefCrafterRow = f.crafterRows[2]
+    assertTrue(prefCrafterRow ~= nil and prefCrafterRow.entryData.name == "prefsmith1-forevernormal", "UI crafter row #2 is Prefsmith1")
+    _G.GameTooltip.lines = {}
+    prefCrafterRow:GetScript("OnEnter")(prefCrafterRow)
+    local crTip = table.concat(_G.GameTooltip.lines, "\n")
+    assertTrue(crTip:find("Media\\Icons\\star", 1, true) ~= nil, "Crafter hover tooltip shows Lucide star icon")
+    assertTrue(crTip:find("Recommended (#1)", 1, true) ~= nil, "Crafter hover tooltip shows Recommended (#1)")
+    assertTrue(crTip:find("Fast BS crafts", 1, true) ~= nil, "Crafter hover tooltip includes preferred note")
+
+    -- Services ranking & Lucide star icon on Travel & Water
+    shard.services = {}
+    local function seedSvc(name, title, online)
+        local norm = NS.NormalizeName(name)
+        shard.services[norm] = {
+            name = norm, zoneID = 1454, x = 0.50, y = 0.50,
+            lastSeen = online and mockState.now or (mockState.now - 3600),
+            online = online,
+            items = {
+                ["travel & water:" .. title:lower()] = {
+                    id = "travel & water:" .. title:lower(), category = "Travel & Water",
+                    title = title, role = "All", fee = "5g", note = "fast", updatedAt = mockState.now,
+                },
+            },
+        }
+    end
+    seedSvc("Aaregularsvc-ForeverNormal", "Summon: DM North", true)
+    seedSvc("Prefmage2-ForeverNormal", "Portal: Orgrimmar", true)
+    seedSvc("Prefwarlock1-ForeverNormal", "Summon: DM North", true)
+    seedSvc("Spotmage-ForeverNormal", "Portal: Ironforge", true)
+    seedSvc("Offlinesvc-ForeverNormal", "Summon: BRM", false)
+    NS.TouchShardData(shard)
+
+    f.modeServicesBtn:Click("LeftButton")
+    NS.SelectServiceCategory("Travel & Water")
+    local svcRows = f.lastServiceQueryResult.services
+    assertEqual(#svcRows, 5, "5 Travel & Water services")
+    assertEqual(svcRows[1].provider, "spotmage-forevernormal", "Service Rank 1: Spotlighted Spotmage")
+    assertEqual(svcRows[2].provider, "prefwarlock1-forevernormal", "Service Rank 2: Recommended #1 Prefwarlock1")
+    assertEqual(svcRows[3].provider, "prefmage2-forevernormal", "Service Rank 3: Recommended #2 Prefmage2")
+    assertEqual(svcRows[4].provider, "aaregularsvc-forevernormal", "Service Rank 4: Regular online Aaregularsvc")
+    assertEqual(svcRows[5].provider, "offlinesvc-forevernormal", "Service Rank 5: Offline Offlinesvc")
+
+    local uiPrefSvcRow = f.serviceRows[2]
+    local uiRegSvcRow = f.serviceRows[4]
+    assertTrue(uiPrefSvcRow.providerText:GetText():find("Media\\Icons\\star", 1, true) ~= nil, "Recommended service row renders Lucide star icon")
+    assertEqual(uiPrefSvcRow.providerText:GetText():find("[Preferred]", 1, true), nil, "Service row uses Lucide star icon instead of [Preferred] text")
+    assertEqual(uiRegSvcRow.providerText:GetText():find("Media\\Icons\\star", 1, true), nil, "Regular service row has no Recommended star icon")
+
+    _G.GameTooltip.lines = {}
+    uiPrefSvcRow:GetScript("OnEnter")(uiPrefSvcRow)
+    local svcTip = table.concat(_G.GameTooltip.lines, "\n")
+    assertTrue(svcTip:find("Media\\Icons\\star", 1, true) ~= nil, "Service hover tooltip shows Lucide star icon")
+    assertTrue(svcTip:find("Recommended (#1)", 1, true) ~= nil, "Service hover tooltip shows Recommended (#1)")
+    assertTrue(svcTip:find("3/3 DMN clickers", 1, true) ~= nil, "Service hover tooltip includes preferred note")
+
+    -- 6. Automatic Expiry of S~ & R~ drops Multiprovider back to cap 1 and removes Recommended stars
+    -- Re-seed Multiprovider with 3 items in shard.services before advancing past expires (2003600)
+    shard.services["multiprovider-forevernormal"] = {
+        name = "multiprovider-forevernormal", zoneID = 1454, x = 0.5, y = 0.5, lastSeen = mockState.now, online = true,
+        items = {
+            ["travel & water:a"] = { id = "travel & water:a", category = "Travel & Water", title = "A", role = "All", fee = "1g", note = "", updatedAt = 2000011 },
+            ["travel & water:b"] = { id = "travel & water:b", category = "Travel & Water", title = "B", role = "All", fee = "1g", note = "", updatedAt = 2000012 },
+            ["travel & water:c"] = { id = "travel & water:c", category = "Travel & Water", title = "C", role = "All", fee = "1g", note = "", updatedAt = 2000013 },
+        },
+    }
+    mockState.now = 2004000
+    NS.PruneExpiredSpotlights(mockState.now)
+    local expLim, expUnlocked = NS.GetPlayerServiceLimit("Multiprovider-ForeverNormal", mockState.now)
+    assertEqual(expLim, 1, "expired S~ drops Multiprovider back to cap 1")
+    assertEqual(expUnlocked, false, "expired S~ clears isUnlocked")
+    local afterExpCnt = 0
+    for _ in pairs(shard.services["multiprovider-forevernormal"].items) do afterExpCnt = afterExpCnt + 1 end
+    assertEqual(afterExpCnt, 1, "expired S~ automatically pruned Multiprovider cached listings from 3 to 1")
+    local expPref = NS.GetPreferredEntry("Prefsmith1-ForeverNormal", { "Lionheart Helm", "Blacksmithing", "*" }, mockState.now)
+    assertEqual(expPref, false, "expired R~ removes Recommended status")
+    local expCrafters = NS.GetRecipeCrafters("Lionheart Helm", { now = mockState.now })
+    for i = 1, #expCrafters do
+        assertEqual(expCrafters[i].isPreferred, false, "no crafter retains Recommended after expiry")
+        assertEqual(expCrafters[i].formattedText:find("Media\\Icons\\star", 1, true), nil, "star icon removed after expiry")
+    end
+end)
+
+runTest("24. v1.1.0: Character Search 5-Tier Stacked Progress Bar, Inverse #/# Labels & Per-Profession % Tabs", function()
+    resetAddonState()
+    local shard = NS.GetActiveShard()
+
+    -- Seed a dual-profession crafter (Blacksmithing + Engineering) with recipes across rarities
+    local bsCommon, bsUncommon, bsRare, bsEpic = nil, nil, nil, nil
+    local engCommon, engRare, engEpic = nil, nil, nil
+    local bsCatTotal, engCatTotal = 0, 0
+    local _, catList = NS.BuildCatalogIndex()
+    for i = 1, #catList do
+        local c = catList[i]
+        if c.profession == "Blacksmithing" then
+            bsCatTotal = bsCatTotal + 1
+            if c.quality == 1 and not bsCommon then bsCommon = c.name
+            elseif c.quality == 2 and not bsUncommon then bsUncommon = c.name
+            elseif c.quality == 3 and not bsRare then bsRare = c.name
+            elseif c.quality == 4 and not bsEpic then bsEpic = c.name end
+        elseif c.profession == "Engineering" then
+            engCatTotal = engCatTotal + 1
+            if c.quality == 1 and not engCommon then engCommon = c.name
+            elseif c.quality == 3 and not engRare then engRare = c.name
+            elseif c.quality == 4 and not engEpic then engEpic = c.name end
+        end
+    end
+    assertTrue(bsCommon and bsUncommon and bsRare and bsEpic, "catalog has BS Common/Uncommon/Rare/Epic recipes")
+    assertTrue(engCommon and engRare and engEpic, "catalog has Eng Common/Rare/Epic recipes")
+
+    local norm = NS.NormalizeName("Xerotier-ForeverNormal")
+    shard.crafters[norm] = {
+        name = norm, profession = "Blacksmithing", zoneID = 1454, x = 0.50, y = 0.50,
+        lastSeen = mockState.now, online = true,
+        recipes = {
+            [bsCommon] = true, [bsUncommon] = true, [bsRare] = true, [bsEpic] = true,
+            [engCommon] = true, [engRare] = true, [engEpic] = true,
+        },
+    }
+    NS.TouchShardData(shard)
+
+    -- 1. Pure data helper returns exact per-profession 5-tier breakdown (no Overall tab)
+    local prog = NS.GetCharacterRecipeProgress("Xerotier-ForeverNormal", { now = mockState.now })
+    assertTrue(prog ~= nil, "GetCharacterRecipeProgress returned progress table")
+    assertEqual(#prog.professions, 2, "exactly 2 professions detected (Blacksmithing, Engineering)")
+    assertEqual(prog.professions[1].profession, "Blacksmithing", "prof 1 is Blacksmithing")
+    assertEqual(prog.professions[1].learned, 4, "Blacksmithing has 4 learned recipes")
+    assertEqual(prog.professions[1].total, bsCatTotal, "Blacksmithing catalog total matches catalog")
+    assertEqual(#prog.professions[1].tiers, 5, "Blacksmithing has all 5 quality tiers")
+    assertEqual(prog.professions[1].tiers[1].key, "Common", "tier 1 Common")
+    assertEqual(prog.professions[1].tiers[1].learned, 1, "tier 1 learned == 1")
+    assertEqual(prog.professions[1].tiers[5].key, "Legendary", "tier 5 Legendary")
+    assertEqual(prog.professions[1].tiers[5].learned, 0, "tier 5 learned == 0")
+    assertEqual(prog.professions[1].tiers[5].total, 1, "tier 5 total == 1")
+    assertEqual(prog.professions[2].profession, "Engineering", "prof 2 is Engineering")
+    assertEqual(prog.professions[2].learned, 3, "Engineering has 3 learned recipes")
+    assertEqual(prog.professions[2].total, engCatTotal, "Engineering catalog total matches catalog")
+
+    -- 2. UI hides progress card when no character is searched, and shows it on character search
+    local f = NS.BuildUI(true)
+    f:Show()
+    assertEqual(f.charProgressCard:IsShown(), false, "charProgressCard hidden during normal browsing")
+    assertEqual(f.recipeListCard:GetHeight(), 178, "recipeListCard full 178px when card hidden")
+
+    NS.SetSearchScope("players")
+    f.searchBox:SetText("xerotier")
+    NS.RefreshDirectory()
+
+    assertEqual(f.charProgressCard:IsShown(), true, "charProgressCard shown when searching Xerotier")
+    assertEqual(f.recipeListCard:GetHeight(), 120, "recipeListCard shrinks cleanly to 120px below card")
+    assertTrue(f.charProgressCard.nameText:GetText():find("Xerotier", 1, true) ~= nil, "card displays player name")
+
+    -- Verify per-profession % tabs only (2 shown, no Overall/All tab)
+    local t1, t2, t3 = f.charProgressCard.profTabs[1], f.charProgressCard.profTabs[2], f.charProgressCard.profTabs[3]
+    assertEqual(t1:IsShown(), true, "tab 1 shown")
+    assertEqual(t2:IsShown(), true, "tab 2 shown")
+    assertEqual(t3:IsShown(), false, "tab 3 hidden (no Overall/All tab)")
+    assertTrue(t1:GetText():find("Blacksmithing", 1, true) ~= nil and t1:GetText():find("%", 1, true) ~= nil, "tab 1 shows Blacksmithing %")
+    assertTrue(t2:GetText():find("Engineering", 1, true) ~= nil and t2:GetText():find("%", 1, true) ~= nil, "tab 2 shows Engineering %")
+
+    -- Verify all 5 stacked segments with inverse-color #/# labels
+    local totalSegW = 0
+    for i = 1, 5 do
+        local seg = f.charProgressCard.barSegments[i]
+        assertEqual(seg:IsShown(), true, "tier segment " .. i .. " shown")
+        assertTrue(seg.shadowLabel:GetText():find("/", 1, true) ~= nil, "segment " .. i .. " shadowLabel contains #/#")
+        assertTrue(seg.solidLabel:GetText():find("|cff05070d", 1, true) ~= nil, "segment " .. i .. " solidLabel uses inverse dark text")
+        totalSegW = totalSegW + seg:GetWidth()
+    end
+    assertTrue(totalSegW <= 452, "all 5 stacked segments fit within 452px barTrack")
+    assertEqual(f.charProgressCard.barSegments[5].fillClip:IsShown(), false, "Legendary 0/1 hides solid fillClip")
+    assertEqual(f.charProgressCard.barSegments[5]._labelText, "0/1", "Legendary label is 0/1")
+
+    -- Hovering a segment displays profession + rarity learned/missing breakdown in tooltip
+    _G.GameTooltip.lines = {}
+    f.charProgressCard.barSegments[3]:GetScript("OnEnter")(f.charProgressCard.barSegments[3])
+    local segTip = table.concat(_G.GameTooltip.lines, "\n")
+    assertTrue(segTip:find("Blacksmithing - Rare", 1, true) ~= nil, "segment tooltip shows Blacksmithing - Rare")
+    assertTrue(segTip:find("Learned: 1 /", 1, true) ~= nil, "segment tooltip shows Learned count")
+    assertTrue(segTip:find("Missing:", 1, true) ~= nil, "segment tooltip shows Missing count")
+
+    -- 3. Clicking Engineering tab switches stacked bar AND filters recipes underneath to Engineering
+    t2:Click("LeftButton")
+    assertEqual(NS.UIState.selectedCharProgressProf, "Engineering", "clicking tab 2 switches active card profession to Engineering")
+    assertEqual(NS.UIState.selectedProfession, "Engineering", "clicking tab 2 filters recipe list to Engineering")
+    assertEqual(#f.lastQueryResult.recipes, 3, "recipe list filtered to Xerotier's 3 Engineering recipes")
+    assertEqual(f.charProgressCard.barSegments[2].fillClip:IsShown(), false, "Engineering Uncommon 0 learned hides solid fillClip")
+
+    -- 4. Clearing search hides progress card and restores full 178px recipe list
+    f.searchBox:SetText("")
+    NS.SelectProfession(nil)
+    assertEqual(f.charProgressCard:IsShown(), false, "clearing search hides charProgressCard")
+    assertEqual(f.recipeListCard:GetHeight(), 178, "clearing search restores recipeListCard to 178px")
+    assertEqual(NS.GetRecipeScrollState().visibleRows, 4, "restores 4 visible recipe rows")
 end)
 
 -- ============================================================================

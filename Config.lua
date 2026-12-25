@@ -2,9 +2,10 @@ local ADDON_NAME, NS = ...
 if type(NS) ~= "table" then NS = {} end
 
 NS.ADDON_NAME = ADDON_NAME or "ZT-realm-dir"
-NS.VERSION = "1.0.6"
+NS.VERSION = "1.1.0"
 NS.ICON_TEXTURE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon"
 NS.LUCIDE_ICON_BASE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icons\\"
+NS.RECOMMENDED_STAR_ICON = NS.LUCIDE_ICON_BASE .. "star"
 NS.PREFIX = "ZTRDIR"
 NS.CUSTOM_CHANNEL_NAME = "ZTRealmDir"
 
@@ -23,6 +24,9 @@ NS.MAX_SEND_QUEUE = 120
 NS.ONLINE_WINDOW = 600
 NS.TRADE_WINDOW = 1200
 NS.MAX_PACKET_LEN = 200
+NS.DEFAULT_MAX_SERVICE_LISTINGS = 1
+NS.MAX_SERVICE_LISTINGS_CAP = 20
+NS.MAX_PREFERRED_PER_TARGET = 5
 
 NS.PROFESSIONS = {
     "Alchemy", "Blacksmithing", "Enchanting", "Engineering",
@@ -204,6 +208,10 @@ function NS.FormatLucideInlineIcon(path, size)
     if type(path) ~= "string" or path == "" then return "" end
     local sz = math.max(10, math.floor(tonumber(size) or 13))
     return string.format("|T%s:%d:%d:0:0|t", path, sz, sz)
+end
+
+function NS.FormatRecommendedStar(size)
+    return NS.FormatLucideInlineIcon(NS.RECOMMENDED_STAR_ICON, size or 13)
 end
 
 function NS.FormatProfessionIconBadge(prof, specCode, size)
@@ -408,6 +416,18 @@ function NS.IsAdmin(name, shardKey)
     local norm = NS.NormalizeName(name)
     local shardAdmins = norm and RAW_ADMINS_BY_SHARD[shardKey or NS.GetShardKey()]
     return type(shardAdmins) == "table" and shardAdmins[norm] == true
+end
+
+function NS.GetPrimaryShardAdmin(shardKey)
+    local shardAdmins = RAW_ADMINS_BY_SHARD[shardKey or NS.GetShardKey()]
+    if type(shardAdmins) ~= "table" then return nil end
+    local keys = {}
+    for k, on in pairs(shardAdmins) do
+        if on == true and type(k) == "string" then keys[#keys + 1] = k end
+    end
+    if #keys == 0 then return nil end
+    table.sort(keys)
+    return keys[1]
 end
 
 function NS.GetLocalPlayerKey()

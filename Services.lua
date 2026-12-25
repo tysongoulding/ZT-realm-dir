@@ -26,6 +26,50 @@ NS.SERVICE_PRESETS = {
     ["Quests & Escorts"] = { "Warlock Dreadsteed Ritual", "Paladin Charger Ritual", "Onyxia / BWL Attunement", "Elite Quest Help", "Hardcore Safe Escort", "PvP Zone Bodyguard" },
 }
 
+NS.SERVICE_CATEGORY_OPTIONS = {
+    ["Dungeons & Raids"] = {
+        optionKind = "role",
+        optionLabel = "Role:",
+        options = { "All", "Tank", "Healer", "DPS" },
+        placeholder = "e.g. Full T2 Prot, fast Strat Live / Scholo",
+        titlePlaceholder = "e.g. Tank for Hire, DM North Library/Tribute",
+    },
+    ["Travel & Water"] = {
+        optionKind = "tag",
+        optionLabel = "Type:",
+        options = { "All", "Portal", "Summon", "Water" },
+        placeholder = "e.g. 3/3 clickers at DMN, or Org bank",
+        titlePlaceholder = "e.g. Portal: Orgrimmar, Summon: DMN, Water (55)",
+    },
+    ["Keys & Lockpicking"] = {
+        optionKind = "tag",
+        optionLabel = "Type:",
+        options = { "All", "Key", "Lockpicking" },
+        placeholder = "e.g. At UBRS door, or Org bank LP 300",
+        titlePlaceholder = "e.g. UBRS Key, Scholo Key, Lockpicking 300",
+    },
+    Cooldowns = {
+        optionKind = "tag",
+        optionLabel = "Ready:",
+        options = { "Ready Now", "Scheduled" },
+        placeholder = "e.g. Your mats, ready now in Org",
+        titlePlaceholder = "e.g. Arcanite Bar Transmute CD, Mooncloth CD",
+    },
+    ["Quests & Escorts"] = {
+        optionKind = "role",
+        optionLabel = "Role:",
+        options = { "All", "Tank", "Healer", "DPS" },
+        placeholder = "e.g. 60 Prot/Healer, safe HC clear",
+        titlePlaceholder = "e.g. Dreadsteed Ritual, Elite Quest, HC Escort",
+    },
+}
+
+local svcInsertSeq = 0
+local function nextSeq()
+    svcInsertSeq = svcInsertSeq + 1
+    return svcInsertSeq
+end
+
 local function sanitizeField(val, maxLen)
     local s = trim(tostring(val or "")):gsub("[|~^;\r\n]", " "):gsub("%s+", " ")
     return (maxLen and #s > maxLen) and trim(s:sub(1, maxLen)) or s
@@ -55,6 +99,75 @@ end
 function NS.GetServicePresets(category)
     local norm = NS.NormalizeServiceCategory(category)
     return (norm and NS.SERVICE_PRESETS[norm]) or {}
+end
+
+function NS.GetServiceCategoryOptions(category)
+    local norm = NS.NormalizeServiceCategory(category)
+    return (norm and NS.SERVICE_CATEGORY_OPTIONS[norm]) or NS.SERVICE_CATEGORY_OPTIONS["Dungeons & Raids"]
+end
+
+function NS.InferServiceTagFromTitle(category, title)
+    local norm = NS.NormalizeServiceCategory(category)
+    local opts = NS.GetServiceCategoryOptions(norm)
+    if opts.optionKind ~= "tag" then return nil end
+    local l = trim(tostring(title or "")):lower()
+    if norm == "Travel & Water" then
+        if l:find("portal", 1, true) then return "Portal" end
+        if l:find("summon", 1, true) then return "Summon" end
+        if l:find("water", 1, true) then return "Water" end
+        return "All"
+    elseif norm == "Keys & Lockpicking" then
+        if l:find("lockpick", 1, true) then return "Lockpicking" end
+        if l:find("key", 1, true) or l:find("mallet", 1, true) or l:find("seal", 1, true) or l:find("scepter", 1, true) then return "Key" end
+        return "All"
+    elseif norm == "Cooldowns" then
+        return "Ready Now"
+    end
+    return opts.options and opts.options[1] or "All"
+end
+
+function NS.EnforceProviderServiceLimit(shard, normProvider, now)
+    if type(shard) ~= "table" or type(shard.services) ~= "table" or type(normProvider) ~= "string" or normProvider == "" then return 0 end
+    local rec = shard.services[normProvider]
+    if type(rec) ~= "table" or type(rec.items) ~= "table" then return 0 end
+
+    local limit = (type(NS.GetPlayerServiceLimit) == "function" and NS.GetPlayerServiceLimit(normProvider, now))
+        or (NS.DEFAULT_MAX_SERVICE_LISTINGS or 1)
+    limit = math.max(1, math.floor(tonumber(limit) or 1))
+
+    local list = {}
+    for k, it in pairs(rec.items) do
+        if type(it) == "table" then
+            list[#list + 1] = { key = k, item = it, updatedAt = tonumber(it.updatedAt) or 0, seq = tonumber(it._seq) or 0, id = tostring(it.id or k) }
+        end
+    end
+    if #list <= limit then return 0 end
+
+    table.sort(list, function(a, b)
+        if a.updatedAt ~= b.updatedAt then return a.updatedAt > b.updatedAt end
+        if a.seq ~= b.seq then return a.seq > b.seq end
+        return a.id < b.id
+    end)
+
+    local pruned = 0
+    for i = limit + 1, #list do
+        rec.items[list[i].key] = nil
+        pruned = pruned + 1
+    end
+    if not hasAnyItems(rec.items) then shard.services[normProvider] = nil end
+    return pruned
+end
+
+function NS.EnforceAllServiceLimits(shard, now)
+    local s = type(shard) == "table" and shard or NS.EnsureServicesDB()
+    if type(s) ~= "table" or type(s.services) ~= "table" then return 0 end
+    local totalPruned, keys = 0, {}
+    for provNorm in pairs(s.services) do keys[#keys + 1] = provNorm end
+    for i = 1, #keys do
+        totalPruned = totalPruned + NS.EnforceProviderServiceLimit(s, keys[i], now)
+    end
+    if totalPruned > 0 and NS.TouchShardData then NS.TouchShardData(s) end
+    return totalPruned
 end
 
 function NS.InferServiceRoleFromTitle(title)
@@ -94,6 +207,7 @@ function NS.HydrateLocalServicesToShard()
                 local entry = {
                     id = id, category = normCat, title = cleanTitle, role = NS.NormalizeServiceRole(svc.role),
                     fee = sanitizeField(svc.fee, 24), note = sanitizeField(svc.note, 80), updatedAt = tonumber(svc.updatedAt) or nowTime(),
+                    _seq = tonumber(svc._seq) or nextSeq(),
                 }
                 items[id] = entry
                 if rawKey ~= id then charDB.myServices[rawKey] = nil; charDB.myServices[id] = entry end
@@ -110,6 +224,12 @@ function NS.HydrateLocalServicesToShard()
             name = me, zoneID = mapID, x = x, y = y, zoneName = type(ex) == "table" and ex.zoneName or nil,
             lastSeen = nowTime(), online = true, items = items,
         }
+        NS.EnforceProviderServiceLimit(shard, me, nowTime())
+        count = 0
+        local curRec = shard.services[me]
+        if type(curRec) == "table" and type(curRec.items) == "table" then
+            for _, v in pairs(curRec.items) do if type(v) == "table" then count = count + 1 end end
+        end
     else
         shard.services[me] = nil
     end
@@ -180,14 +300,28 @@ function NS.AddMyService(category, title, role, fee, note)
     if cleanTitle == "" then return false, "Service title is required." end
 
     local id, now = NS.MakeServiceId(normCat, cleanTitle), nowTime()
+    local me = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey() or nil
+    if charDB.myServices[id] == nil then
+        local currentCount = 0
+        for _, svc in pairs(charDB.myServices) do
+            if type(svc) == "table" and type(svc.title) == "string" and svc.title ~= "" then
+                currentCount = currentCount + 1
+            end
+        end
+        local limit = (me and type(NS.GetPlayerServiceLimit) == "function" and NS.GetPlayerServiceLimit(me, now))
+            or (NS.DEFAULT_MAX_SERVICE_LISTINGS or 1)
+        if currentCount >= limit then
+            local adminKey = type(NS.GetPrimaryShardAdmin) == "function" and NS.GetPrimaryShardAdmin() or nil
+            return false, "limit_reached", { current = currentCount, limit = limit, admin = adminKey }
+        end
+    end
     local item = {
         id = id, category = normCat, title = cleanTitle, role = NS.NormalizeServiceRole(role),
-        fee = sanitizeField(fee, 24), note = sanitizeField(note, 80), updatedAt = now,
+        fee = sanitizeField(fee, 24), note = sanitizeField(note, 80), updatedAt = now, _seq = nextSeq(),
     }
     charDB.myServices[id] = item
     NS.HydrateLocalServicesToShard()
 
-    local me = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey() or nil
     if me and NS.EnqueuePacket then
         local pkt = NS.BuildServicePacket(me, now, item)
         if pkt then NS.EnqueuePacket(pkt, "BROADCAST", nil, "SVC:" .. me .. ":" .. id) end
@@ -292,7 +426,8 @@ function NS.HandleServicePacket(body, sender)
     end
 
     local id = NS.MakeServiceId(cat, title)
-    ex.items[id] = { id = id, category = cat, title = title, role = role, fee = fee, note = note, updatedAt = isDirect and now or (relayedTs > 0 and relayedTs or now) }
+    ex.items[id] = { id = id, category = cat, title = title, role = role, fee = fee, note = note, updatedAt = isDirect and now or (relayedTs > 0 and relayedTs or now), _seq = nextSeq() }
+    NS.EnforceProviderServiceLimit(shard, provNorm, now)
     notifyUpdated(shard)
     return true
 end
@@ -327,11 +462,20 @@ function NS.HandleServiceDeletePacket(body, sender)
 end
 
 function NS.BroadcastMyServices(targetChatType, targetPlayer)
-    NS.EnsureServicesDB()
+    local shard = NS.EnsureServicesDB()
     local me = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey() or nil
     if not me or not NS.EnqueuePacket then return 0 end
     local queued, now = 0, nowTime()
-    for _, svc in ipairs(NS.GetMyServices()) do
+    NS.EnforceProviderServiceLimit(shard, me, now)
+    local rec = shard.services and shard.services[me]
+    local items = {}
+    if type(rec) == "table" and type(rec.items) == "table" then
+        for _, svc in pairs(rec.items) do
+            if type(svc) == "table" and type(svc.title) == "string" and svc.title ~= "" then items[#items + 1] = svc end
+        end
+        table.sort(items, function(a, b) return tostring(a.id or "") < tostring(b.id or "") end)
+    end
+    for _, svc in ipairs(items) do
         local pkt = NS.BuildServicePacket(me, now, svc)
         if pkt and NS.EnqueuePacket(pkt, targetChatType or "BROADCAST", targetPlayer, "SVC:" .. me .. ":" .. svc.id) then queued = queued + 1 end
     end
@@ -432,13 +576,20 @@ function NS.QueryServices(opts)
                             if matchesQuery then
                                 local isSpot, spotEnt = false, nil
                                 if NS.IsCrafterSpotlighted then isSpot, spotEnt = NS.IsCrafterSpotlighted(provNorm, normCat, now) end
+                                local isPref, prefEnt = false, nil
+                                if NS.GetPreferredEntry then isPref, prefEnt = NS.GetPreferredEntry(provNorm, { normCat, "*" }, now) end
                                 if isOnline then onlineCount = onlineCount + 1 end
                                 rows[#rows + 1] = {
                                     id = item.id or svcId, provider = provNorm, name = provNorm, displayName = displayName,
                                     category = normCat, title = item.title, role = normRole, fee = feeStr, note = noteStr,
                                     updatedAt = tonumber(item.updatedAt) or 0, status = status, statusRank = statusRank,
                                     isOnline = isOnline, isOffline = not isOnline, canWhisper = isOnline,
-                                    isSpotlight = isSpot, spotlight = spotEnt, sameZone = sameZone, distance = dist, locationText = finalLoc,
+                                    isSpotlight = isSpot, spotlight = spotEnt,
+                                    isPreferred = isPref == true,
+                                    preferredRank = (isPref and prefEnt and tonumber(prefEnt.rank)) or 99,
+                                    preferredNote = (isPref and prefEnt and type(prefEnt.note) == "string") and prefEnt.note or "",
+                                    preferred = prefEnt,
+                                    sameZone = sameZone, distance = dist, locationText = finalLoc,
                                 }
                             end
                         end
@@ -451,7 +602,13 @@ function NS.QueryServices(opts)
     table.sort(rows, function(a, b)
         if a.isOffline ~= b.isOffline then return not a.isOffline end
         if sortMode == "alpha" then if a.title ~= b.title then return a.title < b.title end; return a.displayName < b.displayName end
-        if sortMode ~= "closest" and a.isSpotlight ~= b.isSpotlight then return a.isSpotlight end
+        if sortMode ~= "closest" then
+            if a.isSpotlight ~= b.isSpotlight then return a.isSpotlight end
+            if a.isPreferred ~= b.isPreferred then return a.isPreferred end
+            if a.isPreferred and b.isPreferred and (a.preferredRank or 99) ~= (b.preferredRank or 99) then
+                return (a.preferredRank or 99) < (b.preferredRank or 99)
+            end
+        end
         if a.sameZone ~= b.sameZone then return a.sameZone end
         if a.distance ~= b.distance then return a.distance < b.distance end
         if a.title ~= b.title then return a.title < b.title end
@@ -469,6 +626,24 @@ end
 
 function NS.PrefillServiceWhisper(providerName, serviceTitle)
     local text = NS.BuildServiceWhisperText(providerName, serviceTitle)
+    if type(ChatFrame_OpenChat) == "function" then ChatFrame_OpenChat(text)
+    elseif type(DEFAULT_CHAT_FRAME) == "table" and type(DEFAULT_CHAT_FRAME.editBox) == "table" then
+        local eb = DEFAULT_CHAT_FRAME.editBox
+        if type(eb.Show) == "function" then eb:Show() end
+        if type(eb.SetText) == "function" then eb:SetText(text) end
+        if type(eb.SetFocus) == "function" then eb:SetFocus() end
+    end
+    return text
+end
+
+function NS.BuildServiceContactAdminWhisper(shardKey)
+    local adminKey = type(NS.GetPrimaryShardAdmin) == "function" and NS.GetPrimaryShardAdmin(shardKey) or nil
+    local target = (adminKey and type(NS.FormatWhisperTarget) == "function" and NS.FormatWhisperTarget(adminKey)) or tostring(adminKey or "Admin")
+    return string.format("/w %s Hey, I'd like to unlock 1+ service listings (or Preferred/Spotlight) on ZT-realm-dir", target)
+end
+
+function NS.PrefillAdminContactWhisper(shardKey)
+    local text = NS.BuildServiceContactAdminWhisper(shardKey)
     if type(ChatFrame_OpenChat) == "function" then ChatFrame_OpenChat(text)
     elseif type(DEFAULT_CHAT_FRAME) == "table" and type(DEFAULT_CHAT_FRAME.editBox) == "table" then
         local eb = DEFAULT_CHAT_FRAME.editBox

@@ -16,6 +16,14 @@ local SORT_LABELS = { online_first = "Sort: Online First", closest = "Sort: Clos
 local RECIPE_VISIBLE_ROWS, CRAFTER_VISIBLE_ROWS = NS.RECIPE_VISIBLE_ROWS, NS.CRAFTER_VISIBLE_ROWS
 local SERVICE_VISIBLE_ROWS, SERVICE_CAT_VISIBLE_ROWS = NS.SERVICE_VISIBLE_ROWS or 9, NS.SERVICE_CAT_VISIBLE_ROWS or 8
 local MAX_MY_PROF_SLOTS, MY_PROF_MAX_TOTAL_WIDTH = 7, 378
+local CHAR_PROGRESS_CARD_H, CHAR_PROGRESS_GAP, CHAR_PROGRESS_MAX_TABS = 54, 4, 4
+local CHAR_PROGRESS_TIERS = {
+    { quality = 1, key = "Common",    hex = "e2e8f0", bright = { 0.89, 0.91, 0.94, 1.00 }, shadow = { 0.89, 0.91, 0.94, 0.16 }, border = { 0.89, 0.91, 0.94, 0.38 } },
+    { quality = 2, key = "Uncommon",  hex = "1eff00", bright = { 0.12, 1.00, 0.00, 1.00 }, shadow = { 0.12, 1.00, 0.00, 0.15 }, border = { 0.12, 1.00, 0.00, 0.38 } },
+    { quality = 3, key = "Rare",      hex = "389bff", bright = { 0.22, 0.61, 1.00, 1.00 }, shadow = { 0.00, 0.44, 0.87, 0.22 }, border = { 0.22, 0.61, 1.00, 0.50 } },
+    { quality = 4, key = "Epic",      hex = "b854fa", bright = { 0.72, 0.33, 0.98, 1.00 }, shadow = { 0.64, 0.21, 0.93, 0.22 }, border = { 0.72, 0.33, 0.98, 0.50 } },
+    { quality = 5, key = "Legendary", hex = "ff8000", bright = { 1.00, 0.50, 0.00, 1.00 }, shadow = { 1.00, 0.50, 0.00, 0.24 }, border = { 1.00, 0.50, 0.00, 0.50 } },
+}
 local mainFrame, recipeRows, crafterRows, serviceRows, serviceCatRows, pendingMyProfRefresh = nil, {}, {}, {}, {}, false
 
 -- Zero-GC Cached Search Index & Unified Directory Query Engine
@@ -120,8 +128,14 @@ local function sortCrafterRows(rows, sortMode)
     table.sort(rows, function(a, b)
         if a.isOffline ~= b.isOffline then return not a.isOffline end
         if sortMode == "alpha" then return a.name < b.name end
-        if sortMode ~= "closest" and a.isSpotlight ~= b.isSpotlight then return a.isSpotlight end
-        if sortMode ~= "closest" and a.statusRank ~= b.statusRank then return a.statusRank < b.statusRank end
+        if sortMode ~= "closest" then
+            if a.isSpotlight ~= b.isSpotlight then return a.isSpotlight end
+            if a.statusRank ~= b.statusRank then return a.statusRank < b.statusRank end
+            if a.isPreferred ~= b.isPreferred then return a.isPreferred end
+            if a.isPreferred and b.isPreferred and (a.preferredRank or 99) ~= (b.preferredRank or 99) then
+                return (a.preferredRank or 99) < (b.preferredRank or 99)
+            end
+        end
         if a.sameZone ~= b.sameZone then return a.sameZone end
         if a.distance ~= b.distance then return a.distance < b.distance end
         if sortMode == "closest" and a.statusRank ~= b.statusRank then return a.statusRank < b.statusRank end
@@ -130,13 +144,18 @@ local function sortCrafterRows(rows, sortMode)
     return rows
 end
 
-local function buildCrafterRow(id, st, rk, sz, d, loc, isS, ent)
+local function buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt)
     local isOff = (st == "offline")
     local isTrOff = isOff and (id.crafter.source == "trade")
     local row = {
         name = id.name, displayName = id.displayName, crafter = id.crafter, status = st, statusRank = rk,
         isOnline = (st == "online"), isTrade = (st == "trade"), isTradeOffline = isTrOff, isOffline = isOff,
-        isSpotlight = isS, spotlight = ent, sameZone = sz, distance = d, canWhisper = not isOff,
+        isSpotlight = isS, spotlight = ent,
+        isPreferred = isP == true,
+        preferredRank = (isP and pEnt and tonumber(pEnt.rank)) or 99,
+        preferredNote = (isP and pEnt and type(pEnt.note) == "string") and pEnt.note or "",
+        preferred = pEnt,
+        sameZone = sz, distance = d, canWhisper = not isOff,
         locationText = isOff and (isTrOff and "Offline (Trade)" or "Offline") or loc,
         colorPrefix = isOff and "|cff777777" or "|cffffffff",
     }
@@ -146,6 +165,117 @@ end
 function NS.GetSearchScope() return uiState.searchScope or "all" end
 function NS.GetQualityFilter() return uiState.qualityFilter end
 function NS.GetLevelRange() return uiState.minLevel or 1, uiState.maxLevel or 60 end
+
+function NS.GetCharacterRecipeProgress(nameOrNorm, opts)
+    opts = type(opts) == "table" and opts or {}
+    local shard = NS.GetActiveShard and NS.GetActiveShard() or { crafters = {}, recipes = {} }
+    local now = opts.now or nowTime()
+    local raw = trim(tostring(nameOrNorm or ""))
+    if raw == "" then return nil end
+
+    local norm = (NS.NormalizeName and NS.NormalizeName(raw)) or raw:lower()
+    local cr = shard.crafters and shard.crafters[norm] or nil
+    if not cr and shard.crafters then
+        local q = raw:lower()
+        for k, v in pairs(shard.crafters) do
+            local dn = ((NS.FormatDisplayName and NS.FormatDisplayName(k)) or k):lower()
+            if k:lower() == q or dn == q then norm, cr = k, v; break end
+        end
+    end
+    if type(cr) ~= "table" then return nil end
+
+    local mergedList, _, byKey = getSearchIndex(shard)
+    local hasProf = {}
+    local learnedByProfTier = {}
+
+    local function ensureProf(pName)
+        local np = (NS.NormalizeProfession and NS.NormalizeProfession(pName)) or nil
+        if type(np) ~= "string" or np == "" then return nil end
+        hasProf[np] = true
+        if not learnedByProfTier[np] then learnedByProfTier[np] = { 0, 0, 0, 0, 0 } end
+        return np
+    end
+
+    if type(cr.profession) == "string" and cr.profession ~= "" then ensureProf(cr.profession) end
+    if type(cr.professions) == "table" then
+        for k, v in pairs(cr.professions) do
+            if type(v) == "string" then ensureProf(v) elseif v then ensureProf(k) end
+        end
+    end
+
+    local seenLearnedKey = {}
+    if type(cr.recipes) == "table" then
+        for rName, on in pairs(cr.recipes) do
+            if on then
+                local rk = tostring(rName):lower()
+                if not seenLearnedKey[rk] then
+                    seenLearnedKey[rk] = true
+                    local meta = byKey[rk]
+                    local np = ensureProf((meta and meta.profession) or cr.profession)
+                    if np then
+                        local q = math.max(1, math.min(5, math.floor(tonumber(meta and meta.quality) or 1)))
+                        learnedByProfTier[np][q] = (learnedByProfTier[np][q] or 0) + 1
+                    end
+                end
+            end
+        end
+    end
+
+    local totalByProfTier = {}
+    for i = 1, #mergedList do
+        local m = mergedList[i]
+        local p = m.profession
+        if p and hasProf[p] then
+            local b = totalByProfTier[p]
+            if not b then b = { 0, 0, 0, 0, 0 }; totalByProfTier[p] = b end
+            local q = math.max(1, math.min(5, math.floor(tonumber(m.quality) or 1)))
+            b[q] = (b[q] or 0) + 1
+        end
+    end
+
+    local professions = {}
+    local profList = NS.PROFESSIONS or {}
+    for i = 1, #profList do
+        local p = profList[i]
+        if hasProf[p] then
+            local lArr = learnedByProfTier[p] or { 0, 0, 0, 0, 0 }
+            local tArr = totalByProfTier[p] or { 0, 0, 0, 0, 0 }
+            local tiers, sumL, sumT = {}, 0, 0
+            for qi = 1, #CHAR_PROGRESS_TIERS do
+                local td = CHAR_PROGRESS_TIERS[qi]
+                local lCnt = lArr[qi] or 0
+                local tCnt = math.max(lCnt, tArr[qi] or 0)
+                sumL = sumL + lCnt
+                sumT = sumT + tCnt
+                tiers[qi] = {
+                    quality = td.quality,
+                    key = td.key,
+                    hex = td.hex,
+                    learned = lCnt,
+                    total = tCnt,
+                    missing = math.max(0, tCnt - lCnt),
+                    pct = tCnt > 0 and ((lCnt / tCnt) * 100) or 0,
+                }
+            end
+            professions[#professions + 1] = {
+                profession = p,
+                learned = sumL,
+                total = sumT,
+                missing = math.max(0, sumT - sumL),
+                pct = sumT > 0 and ((sumL / sumT) * 100) or 0,
+                tiers = tiers,
+            }
+        end
+    end
+
+    local st = NS.GetCrafterStatus and NS.GetCrafterStatus(cr, now) or "offline"
+    return {
+        norm = norm,
+        displayName = (NS.FormatDisplayName and NS.FormatDisplayName(norm)) or norm,
+        status = st,
+        professions = professions,
+    }
+end
 
 function NS.GetRecipeCrafters(recipeName, opts)
     opts = type(opts) == "table" and opts or {}
@@ -163,8 +293,10 @@ function NS.GetRecipeCrafters(recipeName, opts)
         if (not onlineOnly) or (st ~= "offline") then
             local isS, ent = false, nil
             if NS.IsCrafterSpotlighted then isS, ent = NS.IsCrafterSpotlighted(id.name, rProf or id.crafter.profession, now) end
+            local isP, pEnt = false, nil
+            if NS.GetPreferredEntry then isP, pEnt = NS.GetPreferredEntry(id.name, { meta and meta.name or target, rProf or id.crafter.profession, "*" }, now) end
             local sz, d, loc = NS.GetCrafterLocationInfo(id.crafter, pMap, pX, pY)
-            rows[#rows + 1] = buildCrafterRow(id, st, rk, sz, d, loc, isS, ent)
+            rows[#rows + 1] = buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt)
         end
     end
     return sortCrafterRows(rows, sortMode)
@@ -241,15 +373,22 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                     end
                 end
                 if mRec or mMat or mPl then
-                    local allCrafters, onCnt, trCnt, hasOnSpot = {}, 0, 0, false
+                    local allCrafters, onCnt, trCnt, hasOnSpot, hasOnPref = {}, 0, 0, false, false
                     if bucket then
                         for j = 1, #bucket do
                             local id, lc = bucket[j], getLive(bucket[j])
                             if (not onlineOnly) or (not lc.isOffline) then
-                                local isS, ent = getSpot(id.name, m.profession ~= "" and m.profession or id.crafter.profession)
-                                local row = buildCrafterRow(id, lc.status, lc.rank, lc.sameZone, lc.dist, lc.loc, isS, ent)
+                                local profForCheck = m.profession ~= "" and m.profession or id.crafter.profession
+                                local isS, ent = getSpot(id.name, profForCheck)
+                                local isP, pEnt = false, nil
+                                if NS.GetPreferredEntry then isP, pEnt = NS.GetPreferredEntry(id.name, { m.name, profForCheck, "*" }, now) end
+                                local row = buildCrafterRow(id, lc.status, lc.rank, lc.sameZone, lc.dist, lc.loc, isS, ent, isP, pEnt)
                                 allCrafters[#allCrafters + 1] = row
-                                if row.isOnline then onCnt = onCnt + 1; if isS then hasOnSpot = true end elseif row.isTrade then trCnt = trCnt + 1 end
+                                if row.isOnline then
+                                    onCnt = onCnt + 1
+                                    if isS then hasOnSpot = true end
+                                    if isP then hasOnPref = true end
+                                elseif row.isTrade then trCnt = trCnt + 1 end
                                 if mPl and (id.nameLower:find(q, 1, true) or id.displayLower:find(q, 1, true)) then matchedPlayersMap[row.name] = row end
                             end
                         end
@@ -261,7 +400,7 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                         isCatalog = m.isCatalog, reagents = m.reagents,
                         reagentsSummary = NS.FormatReagentsSummary(m.reagents, chkMat and q or ""),
                         matchedMaterial = matchedMat, matchReasons = { recipe = mRec, material = mMat, player = mPl },
-                        hasOnlineSpotlight = hasOnSpot, onlineCount = onCnt, tradeCount = trCnt,
+                        hasOnlineSpotlight = hasOnSpot, hasOnlinePreferred = hasOnPref, onlineCount = onCnt, tradeCount = trCnt,
                         totalCount = #allCrafters, crafters = allCrafters, addedAt = m.addedAt,
                     }
                 end
@@ -272,6 +411,7 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
     table.sort(results, function(a, b)
         if sortMode == "alpha" then return a.name < b.name end
         if a.hasOnlineSpotlight ~= b.hasOnlineSpotlight then return a.hasOnlineSpotlight end
+        if a.hasOnlinePreferred ~= b.hasOnlinePreferred then return a.hasOnlinePreferred end
         if a.onlineCount ~= b.onlineCount then return a.onlineCount > b.onlineCount end
         if a.tradeCount ~= b.tradeCount then return a.tradeCount > b.tradeCount end
         if a.totalCount ~= b.totalCount then return a.totalCount > b.totalCount end
@@ -440,9 +580,21 @@ local function createCrafterRow(parent, idx)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); local dn = e.displayName or e.name or ""
             if e.isOnline then
                 GameTooltip:AddLine("|cffffffff" .. dn .. " (Online)|r")
+                if e.isPreferred then
+                    local star = (type(NS.FormatRecommendedStar) == "function" and (NS.FormatRecommendedStar(13) .. " ")) or ""
+                    local noteSuffix = (type(e.preferredNote) == "string" and e.preferredNote ~= "") and (" - " .. e.preferredNote) or ""
+                    GameTooltip:AddLine(star .. "|cfff5c43dRecommended (#" .. tostring(e.preferredRank or 1) .. ")|r" .. noteSuffix)
+                end
                 if e.locationText and e.locationText ~= "" then GameTooltip:AddLine(e.locationText, 0.65, 0.75, 0.85) end
                 GameTooltip:AddLine("Right-click to whisper", 0.10, 0.85, 0.42)
-            elseif e.isTrade then GameTooltip:AddLine("|cffffd27f" .. dn .. " (Seen in Trade)|r"); GameTooltip:AddLine("Right-click to whisper", 0.95, 0.68, 0.14)
+            elseif e.isTrade then
+                GameTooltip:AddLine("|cffffd27f" .. dn .. " (Seen in Trade)|r")
+                if e.isPreferred then
+                    local star = (type(NS.FormatRecommendedStar) == "function" and (NS.FormatRecommendedStar(13) .. " ")) or ""
+                    local noteSuffix = (type(e.preferredNote) == "string" and e.preferredNote ~= "") and (" - " .. e.preferredNote) or ""
+                    GameTooltip:AddLine(star .. "|cfff5c43dRecommended (#" .. tostring(e.preferredRank or 1) .. ")|r" .. noteSuffix)
+                end
+                GameTooltip:AddLine("Right-click to whisper", 0.95, 0.68, 0.14)
             elseif e.isTradeOffline or (type(e.crafter) == "table" and e.crafter.source == "trade") then
                 GameTooltip:AddLine("|cff777777" .. dn .. " (Offline (Trade))|r"); GameTooltip:AddLine("Previously seen in Trade chat (local directory)", 0.50, 0.55, 0.62)
             else GameTooltip:AddLine("|cff777777" .. dn .. " (Offline)|r"); GameTooltip:AddLine("Crafter is currently offline", 0.50, 0.55, 0.62) end
@@ -456,6 +608,7 @@ local function createCrafterRow(parent, idx)
 end
 
 local function clampOff(cur, total, vis) return math.max(0, math.min(cur or 0, math.max(0, total - vis))) end
+local function getEffRecipeVis() return math.max(1, math.min(RECIPE_VISIBLE_ROWS, uiState.recipeVisibleRows or RECIPE_VISIBLE_ROWS)) end
 local function getEffCrafterVis() return math.max(1, math.min(CRAFTER_VISIBLE_ROWS, uiState.crafterVisibleRows or CRAFTER_VISIBLE_ROWS)) end
 
 local function getServiceCategoryItems()
@@ -542,6 +695,11 @@ local function createServiceRow(parent, idx)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             local dn = e.displayName or e.provider or ""
             GameTooltip:AddLine((e.isOnline and "|cffffffff" or "|cff777777") .. dn .. (e.isOnline and " (Online)|r" or " (Offline)|r"))
+            if e.isPreferred and not e.isOffline then
+                local star = (type(NS.FormatRecommendedStar) == "function" and (NS.FormatRecommendedStar(13) .. " ")) or ""
+                local noteSuffix = (type(e.preferredNote) == "string" and e.preferredNote ~= "") and (" - " .. e.preferredNote) or ""
+                GameTooltip:AddLine(star .. "|cfff5c43dRecommended (#" .. tostring(e.preferredRank or 1) .. ")|r" .. noteSuffix)
+            end
             GameTooltip:AddLine("Service: " .. tostring(e.title or ""), 1.0, 0.85, 0.25)
             GameTooltip:AddLine("Category: " .. tostring(e.category or "") .. ((e.role and e.role ~= "All") and ("  |  Role: " .. e.role) or ""), 0.70, 0.82, 0.95)
             if e.fee and e.fee ~= "" then GameTooltip:AddLine("Fee: " .. e.fee, 0.96, 0.82, 0.24) end
@@ -600,7 +758,8 @@ function NS.RenderServiceList()
                 row.titleText:SetText("|cff777777" .. tostring(e.title or "") .. (e.note ~= "" and (" - " .. e.note) or "") .. "|r")
                 row.locText:SetText("|cff64748bOffline|r")
             else
-                row.providerText:SetText(star .. "|cffffffff" .. tostring(e.displayName or "") .. "|r" .. roleTag .. catTag)
+                local prefStar = (e.isPreferred and type(NS.FormatRecommendedStar) == "function") and (" " .. NS.FormatRecommendedStar(13)) or ""
+                row.providerText:SetText(star .. "|cffffffff" .. tostring(e.displayName or "") .. "|r" .. prefStar .. roleTag .. catTag)
                 row.feeText:SetText(e.fee ~= "" and ("|cffffd100" .. e.fee .. "|r") or "|cff64748bTip/Ask|r")
                 row.titleText:SetText("|cffe2e8f0" .. tostring(e.title or "") .. "|r" .. (e.note ~= "" and (" |cff94a3b8- " .. e.note .. "|r") or ""))
                 row.locText:SetText("|cff94a3b8" .. tostring(e.locationText or "Online") .. "|r")
@@ -737,21 +896,21 @@ end
 
 
 function NS.GetRecipeScrollState()
-    local total = #((uiState.lastQueryResult and uiState.lastQueryResult.recipes) or {})
-    local off = clampOff(uiState.recipeScrollOffset, total, RECIPE_VISIBLE_ROWS)
-    return { offset = off, recipeScrollOffset = off, visibleRows = RECIPE_VISIBLE_ROWS, total = total, maxOffset = math.max(0, total - RECIPE_VISIBLE_ROWS),
-        firstVisible = total > 0 and (off + 1) or 0, lastVisible = total > 0 and math.min(total, off + RECIPE_VISIBLE_ROWS) or 0, poolSize = #recipeRows }
+    local total, vis = #((uiState.lastQueryResult and uiState.lastQueryResult.recipes) or {}), getEffRecipeVis()
+    local off = clampOff(uiState.recipeScrollOffset, total, vis)
+    return { offset = off, recipeScrollOffset = off, visibleRows = vis, total = total, maxOffset = math.max(0, total - vis),
+        firstVisible = total > 0 and (off + 1) or 0, lastVisible = total > 0 and math.min(total, off + vis) or 0, poolSize = #recipeRows }
 end
 
 function NS.RenderRecipeList()
     if not mainFrame then return NS.GetRecipeScrollState() end
-    local recipes = (uiState.lastQueryResult and uiState.lastQueryResult.recipes) or {}
-    local total = #recipes; local off = clampOff(uiState.recipeScrollOffset, total, RECIPE_VISIBLE_ROWS); uiState.recipeScrollOffset = off
-    local fV, lV = total > 0 and (off + 1) or 0, total > 0 and math.min(total, off + RECIPE_VISIBLE_ROWS) or 0
+    local recipes, vis = (uiState.lastQueryResult and uiState.lastQueryResult.recipes) or {}, getEffRecipeVis()
+    local total = #recipes; local off = clampOff(uiState.recipeScrollOffset, total, vis); uiState.recipeScrollOffset = off
+    local fV, lV = total > 0 and (off + 1) or 0, total > 0 and math.min(total, off + vis) or 0
     call(mainFrame.recipeHeaderLabel, "SetText", total > 0 and string.format("|cff94a3b8Recipes (%d-%d of %d)|r", fV, lV, total) or "|cff94a3b8Recipes (0)|r")
     call(mainFrame.recipeCountLabel, "SetText", total > 0 and string.format("|cff94a3b8%d-%d / %d|r", fV, lV, total) or "|cff94a3b80 recipe(s)|r")
-    local rowW = (call(mainFrame.recipeScrollbar, "UpdateState", total, RECIPE_VISIBLE_ROWS, off) == true) and 440 or 452
-    local visCnt = math.max(0, math.min(RECIPE_VISIBLE_ROWS, total - off))
+    local rowW = (call(mainFrame.recipeScrollbar, "UpdateState", total, vis, off) == true) and 440 or 452
+    local visCnt = math.max(0, math.min(vis, total - off))
     for s = 1, RECIPE_VISIBLE_ROWS do
         local row = recipeRows[s]
         if s <= visCnt then
@@ -770,8 +929,217 @@ function NS.RenderRecipeList()
 end
 
 function NS.ScrollRecipes(delta)
-    uiState.recipeScrollOffset = clampOff((uiState.recipeScrollOffset or 0) + (tonumber(delta) or 0), #((uiState.lastQueryResult and uiState.lastQueryResult.recipes) or {}), RECIPE_VISIBLE_ROWS)
+    uiState.recipeScrollOffset = clampOff((uiState.recipeScrollOffset or 0) + (tonumber(delta) or 0), #((uiState.lastQueryResult and uiState.lastQueryResult.recipes) or {}), getEffRecipeVis())
     NS.RenderRecipeList(); return uiState.recipeScrollOffset
+end
+
+local function layoutRecipeCardForCharProgress(showCard)
+    if not mainFrame or not mainFrame.recipeListCard then return end
+    if showCard then
+        local yOff = -(CHAR_PROGRESS_CARD_H + CHAR_PROGRESS_GAP)
+        local cardH = 178 - (CHAR_PROGRESS_CARD_H + CHAR_PROGRESS_GAP)
+        local scrollH = math.max(76, cardH - 26)
+        call(mainFrame.recipeListCard, "ClearAllPoints")
+        mainFrame.recipeListCard:SetPoint("TOPLEFT", mainFrame.centerDirPanel, "TOPLEFT", 0, yOff)
+        mainFrame.recipeListCard:SetSize(468, cardH)
+        call(mainFrame.recipeScroll, "SetSize", 454, scrollH)
+        call(mainFrame.recipeContent, "SetSize", 454, scrollH)
+        uiState.recipeVisibleRows = math.max(1, math.min(RECIPE_VISIBLE_ROWS, math.floor((scrollH + 2) / 38)))
+    else
+        call(mainFrame.recipeListCard, "ClearAllPoints")
+        mainFrame.recipeListCard:SetPoint("TOPLEFT", mainFrame.centerDirPanel, "TOPLEFT", 0, 0)
+        mainFrame.recipeListCard:SetSize(468, 178)
+        call(mainFrame.recipeScroll, "SetSize", 454, 152)
+        call(mainFrame.recipeContent, "SetSize", 454, 152)
+        uiState.recipeVisibleRows = RECIPE_VISIBLE_ROWS
+    end
+end
+
+local function resolveCharacterSearchTarget(query, scope, matchedPlayers)
+    local q = trim(tostring(query or "")):lower()
+    if q == "" then return nil end
+    if scope ~= "players" and scope ~= "all" then return nil end
+
+    if type(matchedPlayers) == "table" and #matchedPlayers > 0 then
+        for i = 1, #matchedPlayers do
+            local p = matchedPlayers[i]
+            local dn = tostring(p.displayName or ""):lower()
+            local nm = tostring(p.name or ""):lower()
+            if dn == q or nm == q then return p.name end
+        end
+        if scope == "players" or #matchedPlayers == 1 then return matchedPlayers[1].name end
+    end
+
+    if scope == "players" then
+        local shard = NS.GetActiveShard and NS.GetActiveShard() or nil
+        if shard and type(shard.crafters) == "table" then
+            local fallback = nil
+            for norm, _ in pairs(shard.crafters) do
+                local dn = ((NS.FormatDisplayName and NS.FormatDisplayName(norm)) or norm):lower()
+                if norm:lower() == q or dn == q then return norm end
+                if not fallback and (norm:lower():find(q, 1, true) or dn:find(q, 1, true)) then fallback = norm end
+            end
+            return fallback
+        end
+    end
+    return nil
+end
+
+function NS.SelectCharacterProgressProfession(profName)
+    local np = (NS.NormalizeProfession and NS.NormalizeProfession(profName)) or profName
+    if type(np) ~= "string" or np == "" then return nil end
+    uiState.selectedCharProgressProf = np
+    uiState.selectedProfession = np
+    uiState.selectedRecipe = nil
+    NS.RefreshDirectory()
+    return np
+end
+
+function NS.RefreshCharacterProgressCard(query, scope, res)
+    if not mainFrame or not mainFrame.charProgressCard then return nil end
+    local card = mainFrame.charProgressCard
+    local targetNorm = resolveCharacterSearchTarget(query, scope, res and res.matchedPlayers)
+    local progress = targetNorm and NS.GetCharacterRecipeProgress(targetNorm) or nil
+
+    if not progress or #progress.professions == 0 then
+        uiState.charProgressNorm = nil
+        uiState.selectedCharProgressProf = nil
+        card._progressData, card._activeProfData = nil, nil
+        card:Hide()
+        layoutRecipeCardForCharProgress(false)
+        return nil
+    end
+
+    if uiState.charProgressNorm ~= progress.norm then
+        uiState.charProgressNorm = progress.norm
+        uiState.selectedCharProgressProf = nil
+    end
+
+    local activeProf = nil
+    local desired = uiState.selectedProfession or uiState.selectedCharProgressProf
+    if desired then
+        for i = 1, #progress.professions do
+            if progress.professions[i].profession == desired then activeProf = progress.professions[i]; break end
+        end
+    end
+    if not activeProf then activeProf = progress.professions[1] end
+    uiState.selectedCharProgressProf = activeProf.profession
+
+    setTextureColor(card.statusDot, progress.status == "online" and THEME.statusOnline or (progress.status == "trade" and THEME.statusTrade or THEME.statusOffline))
+    card.nameText:SetText("|cffffffff" .. tostring(progress.displayName or progress.norm) .. "|r")
+
+    -- Render clickable per-profession % tabs (no Overall tab)
+    local shownTabs = math.min(#progress.professions, CHAR_PROGRESS_MAX_TABS)
+    local tabGap = 5
+    local availTabW = 324
+    local rawTabW, totalTabW = {}, 0
+    for i = 1, shownTabs do
+        local p = progress.professions[i]
+        local txt = string.format("%s %.1f%%", p.profession, p.pct)
+        rawTabW[i] = math.max(76, math.floor(#txt * 5.6 + 14))
+        totalTabW = totalTabW + rawTabW[i]
+    end
+    local maxPerTab = (totalTabW + math.max(0, shownTabs - 1) * tabGap > availTabW) and math.max(66, math.floor((availTabW - math.max(0, shownTabs - 1) * tabGap) / shownTabs)) or nil
+
+    for i = 1, CHAR_PROGRESS_MAX_TABS do
+        local tab = card.profTabs[i]
+        if i <= shownTabs then
+            local p = progress.professions[i]
+            local isAct = (p.profession == activeProf.profession)
+            local w = maxPerTab and math.min(rawTabW[i], maxPerTab) or rawTabW[i]
+            tab._profName = p.profession
+            tab._profData = p
+            tab:SetSize(w, 18)
+            call(tab, "SetActive", isAct)
+            updateBackdropColors(tab, isAct and THEME.rowSelectedBg or THEME.insetBg, isAct and THEME.goldBorder or THEME.btnDefaultBorder)
+            tab:SetText(string.format("%s%s|r %s%.1f%%|r", isAct and "|cffffffff" or "|cff94a3b8", p.profession, isAct and "|cfff5c43d" or "|cff7dd3fc", p.pct))
+            call(tab, "ClearAllPoints")
+            if i == 1 then
+                tab:SetPoint("TOPRIGHT", card, "TOPRIGHT", -8, -5)
+            else
+                tab:SetPoint("RIGHT", card.profTabs[i - 1], "LEFT", -tabGap, 0)
+            end
+            tab:Show()
+        elseif tab then
+            tab._profName, tab._profData = nil, nil
+            tab:Hide()
+        end
+    end
+    -- Keep tabs visually ordered left-to-right (Prof 1 on the left, Prof N on the right)
+    if shownTabs > 1 then
+        for i = shownTabs, 1, -1 do
+            local tab = card.profTabs[i]
+            call(tab, "ClearAllPoints")
+            if i == shownTabs then
+                tab:SetPoint("TOPRIGHT", card, "TOPRIGHT", -8, -5)
+            else
+                tab:SetPoint("RIGHT", card.profTabs[i + 1], "LEFT", -tabGap, 0)
+            end
+        end
+    end
+
+    -- Render 5-tier proportional stacked bar with inverse-color #/# inside solid vs shadow
+    local barTrackW = 448
+    local segGap = 3
+    local activeTiers = {}
+    for i = 1, #activeProf.tiers do
+        if activeProf.tiers[i].total > 0 then activeTiers[#activeTiers + 1] = activeProf.tiers[i] end
+    end
+    local nSeg = #activeTiers
+    local usableW = math.max(40, barTrackW - math.max(0, nSeg - 1) * segGap)
+    local rawPcts, sumPct = {}, 0
+    for i = 1, nSeg do
+        local p = (activeProf.total > 0) and ((activeTiers[i].total / activeProf.total) * 100) or (100 / math.max(1, nSeg))
+        if p < 10.5 then p = 10.5 end
+        rawPcts[i] = p
+        sumPct = sumPct + p
+    end
+
+    local xCursor, assignedW = 2, 0
+    for i = 1, #card.barSegments do
+        local seg = card.barSegments[i]
+        if i <= nSeg then
+            local td = activeTiers[i]
+            local style = CHAR_PROGRESS_TIERS[td.quality] or CHAR_PROGRESS_TIERS[1]
+            local segW = (i == nSeg) and math.max(34, usableW - assignedW) or math.max(34, math.floor((usableW * (rawPcts[i] / sumPct)) + 0.5))
+            assignedW = assignedW + segW
+
+            seg._tierData = td
+            seg._profName = activeProf.profession
+            seg:SetSize(segW, 18)
+            call(seg, "ClearAllPoints")
+            seg:SetPoint("LEFT", card.barTrack, "LEFT", xCursor, 0)
+            updateBackdropColors(seg, style.shadow, style.border)
+
+            local fillRatio = td.total > 0 and (td.learned / td.total) or 0
+            local fillW = math.max(0, math.min(segW, math.floor((segW * fillRatio) + 0.5)))
+            local labelStr = string.format("%d/%d", td.learned, td.total)
+
+            seg.shadowLabel:SetText("|cff" .. style.hex .. labelStr .. "|r")
+            seg.solidLabel:SetText("|cff05070d" .. labelStr .. "|r")
+            seg._labelText = labelStr
+            seg._fillWidth = fillW
+
+            if fillW > 0 then
+                setTextureColor(seg.fillTex, style.bright)
+                seg.fillClip:SetSize(fillW, 18)
+                seg.fillClip:Show()
+            else
+                seg.fillClip:SetSize(0, 18)
+                seg.fillClip:Hide()
+            end
+            seg:Show()
+            xCursor = xCursor + segW + segGap
+        else
+            seg._tierData, seg._profName, seg._fillWidth = nil, nil, 0
+            seg:Hide()
+        end
+    end
+
+    card._progressData, card._activeProfData = progress, activeProf
+    card:Show()
+    layoutRecipeCardForCharProgress(true)
+    return progress, activeProf
 end
 
 function NS.GetCrafterScrollState()
@@ -928,7 +1296,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.0.6")
+    local cur = tostring(NS.VERSION or "1.1.0")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end
@@ -1094,6 +1462,7 @@ function NS.RefreshDirectory()
     elseif #res.recipes == 0 then uiState.selectedRecipe = nil end
     if prevSel ~= uiState.selectedRecipe then uiState.crafterScrollOffset = 0 end
 
+    NS.RefreshCharacterProgressCard(query, uiState.searchScope, res)
     NS.RenderRecipeList(); NS.RefreshSelectedRecipeCrafters(selEntry); NS.RefreshLeftColumn(); NS.RefreshRightColumn()
     return res
 end
@@ -1247,13 +1616,86 @@ local function buildCenterColumn(f)
     end), "RIGHT", f.levelFilterBar, "RIGHT", -8, 0); f.levelResetBtn:Hide()
 
     f.centerDirPanel = place(makeBox(f.centerColumn, 468, 398), "TOPLEFT", f.centerColumn, "TOPLEFT", 0, -84)
+
+    -- Character Search 5-Tier Stacked Progress Card (shown when searching a player)
+    local cpc = place(NS.CreateElevatedCard(f.centerDirPanel, 468, CHAR_PROGRESS_CARD_H, nil), "TOPLEFT", f.centerDirPanel, "TOPLEFT", 0, 0)
+    updateBackdropColors(cpc, THEME.cardBg, THEME.goldBorder)
+    cpc.statusDot = createColorBar(cpc, "OVERLAY", THEME.statusOffline)
+    if cpc.statusDot then cpc.statusDot:SetSize(8, 8); cpc.statusDot:SetPoint("TOPLEFT", cpc, "TOPLEFT", 10, -10) end
+    cpc.nameText = place(addText(cpc, "GameFontNormalSmall", "", "LEFT", true), "TOPLEFT", cpc, "TOPLEFT", 22, -7)
+    cpc.nameText:SetSize(112, 16)
+    cpc.profTabs = {}
+    for i = 1, CHAR_PROGRESS_MAX_TABS do
+        local tab = makeBtn(cpc, 92, 18, "pill", "")
+        tab:SetScript("OnClick", function(self)
+            if self._profName then NS.SelectCharacterProgressProfession(self._profName) end
+        end)
+        tab:SetScript("OnEnter", function(self)
+            self._hovered = true; applyFlatButtonVisuals(self)
+            if self._profData and type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
+                local p = self._profData
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                GameTooltip:AddLine(string.format("|cffffd100%s (%.1f%%)|r", p.profession, p.pct))
+                GameTooltip:AddLine(string.format("Learned: %d / %d  |  Missing: %d", p.learned, p.total, p.missing), 0.80, 0.86, 0.92)
+                GameTooltip:AddLine("Click to view profession breakdown & recipes", 0.45, 0.85, 0.60)
+                GameTooltip:Show()
+            end
+        end)
+        tab:SetScript("OnLeave", function(self)
+            self._hovered = false
+            local isAct = (self._profName ~= nil and self._profName == uiState.selectedCharProgressProf)
+            updateBackdropColors(self, isAct and THEME.rowSelectedBg or THEME.insetBg, isAct and THEME.goldBorder or THEME.btnDefaultBorder)
+            hideTooltip()
+        end)
+        tab:Hide()
+        cpc.profTabs[i] = tab
+    end
+
+    cpc.barTrack = place(makeBox(cpc, 452, 22, THEME.searchBg, THEME.insetBorder), "TOPLEFT", cpc, "TOPLEFT", 8, -27)
+    cpc.barSegments = {}
+    for i = 1, #CHAR_PROGRESS_TIERS do
+        local td = CHAR_PROGRESS_TIERS[i]
+        local seg = makeBox(cpc.barTrack, 86, 18, td.shadow, td.border, "Frame")
+        call(seg, "EnableMouse", true)
+        seg.shadowLabel = place(addText(seg, "GameFontHighlightSmall", "", "CENTER", true), "CENTER", seg, "CENTER", 0, 0)
+        seg.fillClip = makeBox(seg, 0, 18)
+        seg.fillClip:SetPoint("TOPLEFT", seg, "TOPLEFT", 0, 0)
+        seg.fillClip:SetPoint("BOTTOMLEFT", seg, "BOTTOMLEFT", 0, 0)
+        call(seg.fillClip, "SetClipsChildren", true)
+        if type(seg.GetFrameLevel) == "function" then call(seg.fillClip, "SetFrameLevel", (tonumber(seg:GetFrameLevel()) or 1) + 2) end
+        seg.fillTex = createColorBar(seg.fillClip, "BACKGROUND", td.bright)
+        if seg.fillTex then call(seg.fillTex, "SetAllPoints", seg.fillClip) end
+        seg.solidLabel = seg.fillClip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        seg.solidLabel:SetPoint("CENTER", seg, "CENTER", 0, 0)
+        call(seg.solidLabel, "SetJustifyH", "CENTER")
+        call(seg.solidLabel, "SetWordWrap", false)
+        call(seg.solidLabel, "SetMaxLines", 1)
+        call(seg.solidLabel, "SetShadowOffset", 0, 0)
+        seg.fillClip:Hide()
+        seg:SetScript("OnEnter", function(self)
+            if self._tierData and type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
+                local t = self._tierData
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                GameTooltip:AddLine(string.format("|cff%s%s - %s|r", t.hex or "ffffff", tostring(self._profName or ""), tostring(t.key or "")))
+                GameTooltip:AddLine(string.format("Learned: %d / %d (%.0f%%)", t.learned, t.total, t.pct or 0), 0.90, 0.94, 0.98)
+                GameTooltip:AddLine(string.format("Missing: %d", t.missing), 0.62, 0.68, 0.76)
+                GameTooltip:Show()
+            end
+        end)
+        seg:SetScript("OnLeave", hideTooltip)
+        seg:Hide()
+        cpc.barSegments[i] = seg
+    end
+    cpc:Hide()
+    f.charProgressCard = cpc
+
     f.recipeListCard = place(NS.CreateElevatedCard(f.centerDirPanel, 468, 178, nil), "TOPLEFT", f.centerDirPanel, "TOPLEFT", 0, 0)
     f.recipeHeaderLabel = place(addText(f.recipeListCard, "GameFontNormalSmall", "|cff94a3b8Recipes (0)|r"), "TOPLEFT", f.recipeListCard, "TOPLEFT", 10, -5)
     f.recipeCountLabel = place(addText(f.recipeListCard, "GameFontHighlightSmall", "|cff94a3b80 recipe(s)|r", "RIGHT"), "TOPRIGHT", f.recipeListCard, "TOPRIGHT", -10, -5)
     addDivider(f.recipeListCard, -20, 8)
     f.recipeScroll, f.recipeContent, f.recipeScrollbar = makeScrollViewport(f.recipeListCard, 454, 152, 7, -23,
         function(_, d) NS.ScrollRecipes(-(d or 0) * 2) end,
-        function(off) uiState.recipeScrollOffset = clampOff(off, #((uiState.lastQueryResult and uiState.lastQueryResult.recipes) or {}), RECIPE_VISIBLE_ROWS); NS.RenderRecipeList() end)
+        function(off) uiState.recipeScrollOffset = clampOff(off, #((uiState.lastQueryResult and uiState.lastQueryResult.recipes) or {}), getEffRecipeVis()); NS.RenderRecipeList() end)
 
     local cs = place(NS.CreateElevatedCard(f.centerDirPanel, 468, 215, "top"), "BOTTOMLEFT", f.centerDirPanel, "BOTTOMLEFT", 0, 0); f.crafterSection = cs
     f.selectedRecipeIconBorder = place(makeBox(cs, 20, 20, THEME.insetBg, THEME.goldBorder), "TOPLEFT", cs, "TOPLEFT", 10, -5); f.selectedRecipeIconBorder:Hide()
@@ -1378,6 +1820,7 @@ function NS.BuildUI(forceRebuild)
     uiState.tipsSubTab, uiState.tipsScrollOffset, uiState.tipsAdminScrollOffset = "mine", 0, 0
     uiState.minLevel, uiState.maxLevel, uiState.linkerRecipeFocused = 1, 60, false
     uiState.recipeScrollOffset, uiState.crafterScrollOffset, uiState.lastFilterSig, uiState.lastStatusRecipe = 0, 0, nil, nil
+    uiState.recipeVisibleRows, uiState.charProgressNorm, uiState.selectedCharProgressProf = RECIPE_VISIBLE_ROWS, nil, nil
     uiState.serviceScrollOffset, uiState.serviceCatScrollOffset, uiState.lastServiceFilterSig = 0, 0, nil
 
     local f = makeBox(UIParent, 900, 540, THEME.windowBg, THEME.windowBorder, "Frame", "ZTRealmDirFrame")

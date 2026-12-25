@@ -69,8 +69,16 @@ end
 
 function NS.RefreshAdminPanel() if NS.RefreshRightColumn then NS.RefreshRightColumn() end; return NS.MainFrame ~= nil end
 function NS.SetServiceFormCategory(cat)
-    local norm = (NS.NormalizeServiceCategory and NS.NormalizeServiceCategory(cat)) or (NS.SERVICE_CATEGORIES and NS.SERVICE_CATEGORIES[1]) or "Dungeons"
+    local norm = (NS.NormalizeServiceCategory and NS.NormalizeServiceCategory(cat)) or (NS.SERVICE_CATEGORIES and NS.SERVICE_CATEGORIES[1]) or "Dungeons & Raids"
     uiState.serviceFormCategory = norm
+    local opts = type(NS.GetServiceCategoryOptions) == "function" and NS.GetServiceCategoryOptions(norm) or { optionKind = "role", options = { "All" } }
+    if opts.optionKind == "role" then
+        uiState.serviceFormRole = (NS.NormalizeServiceRole and NS.NormalizeServiceRole(uiState.serviceFormRole)) or "All"
+        uiState.serviceFormTag = nil
+    else
+        uiState.serviceFormRole = "All"
+        uiState.serviceFormTag = (opts.options and opts.options[1]) or "All"
+    end
     if NS.RefreshServiceLinkerPanel then NS.RefreshServiceLinkerPanel() end
     return norm
 end
@@ -80,12 +88,23 @@ function NS.SetServiceFormRole(role)
     if NS.RefreshServiceLinkerPanel then NS.RefreshServiceLinkerPanel() end
     return norm
 end
+function NS.SetServiceFormTag(tag)
+    local opts = type(NS.GetServiceCategoryOptions) == "function" and NS.GetServiceCategoryOptions(uiState.serviceFormCategory) or { optionKind = "tag", options = { "All" } }
+    local chosen = (type(tag) == "string" and trim(tag) ~= "") and trim(tag) or ((opts.options and opts.options[1]) or "All")
+    uiState.serviceFormTag = chosen
+    if NS.RefreshServiceLinkerPanel then NS.RefreshServiceLinkerPanel() end
+    return chosen
+end
 function NS.RefreshServiceLinkerPanel()
     local f = NS.MainFrame; if not f or not f.serviceLinkerPanel then return false end
-    local cat = (NS.NormalizeServiceCategory and NS.NormalizeServiceCategory(uiState.serviceFormCategory)) or (NS.SERVICE_CATEGORIES and NS.SERVICE_CATEGORIES[1]) or "Dungeons"
+    local cat = (NS.NormalizeServiceCategory and NS.NormalizeServiceCategory(uiState.serviceFormCategory)) or (NS.SERVICE_CATEGORIES and NS.SERVICE_CATEGORIES[1]) or "Dungeons & Raids"
     uiState.serviceFormCategory = cat
     local role = (NS.NormalizeServiceRole and NS.NormalizeServiceRole(uiState.serviceFormRole)) or "All"
     uiState.serviceFormRole = role
+    local opts = type(NS.GetServiceCategoryOptions) == "function" and NS.GetServiceCategoryOptions(cat) or {
+        optionKind = "role", optionLabel = "Role:", options = { "All", "Tank", "Healer", "DPS" },
+        placeholder = "e.g. Full T2 Prot, fast run", titlePlaceholder = "e.g. Tank for Hire",
+    }
 
     if f.serviceCatSelectBtn then
         f.serviceCatSelectBtn:SetText("|cffffd100" .. cat .. "|r")
@@ -105,13 +124,59 @@ function NS.RefreshServiceLinkerPanel()
             end
         end
     end
-    for _, r in ipairs(NS.SERVICE_ROLES or { "All", "Tank", "Healer", "DPS" }) do
-        local rb = f.serviceRoleOptionBtns and f.serviceRoleOptionBtns[r]
-        if rb then call(rb, "SetActive", role == r); rb:SetText((role == r and "|cffffd100" or "|cffcbd5e1") .. r .. "|r") end
+
+    call(f.serviceOptionLabel, "SetText", "|cffcbd5e1" .. tostring(opts.optionLabel or "Role:") .. "|r")
+    local optList = type(opts.options) == "table" and opts.options or {}
+    local activeTag = uiState.serviceFormTag or optList[1] or "All"
+    if opts.optionKind == "tag" then
+        local validTag = false
+        for i = 1, #optList do if optList[i] == activeTag then validTag = true; break end end
+        if not validTag then activeTag = optList[1] or "All"; uiState.serviceFormTag = activeTag end
+    end
+    f.serviceRoleOptionBtns = {}
+    for i = 1, 4 do
+        local ob = f.serviceOptionBtns and f.serviceOptionBtns[i]
+        local val = optList[i]
+        if ob then
+            if val then
+                ob._optionValue = val
+                local isActive = (opts.optionKind == "role") and (role == val) or (activeTag == val)
+                call(ob, "SetActive", isActive)
+                ob:SetText((isActive and "|cffffd100" or "|cffcbd5e1") .. val .. "|r")
+                ob:Show()
+                if opts.optionKind == "role" then f.serviceRoleOptionBtns[val] = ob end
+            else
+                ob._optionValue = nil; ob:Hide()
+            end
+        end
+    end
+
+    if f.serviceTitleBox and f.serviceTitleBox.placeholder and type(opts.titlePlaceholder) == "string" then
+        call(f.serviceTitleBox.placeholder, "SetText", "|cff64748b" .. opts.titlePlaceholder .. "|r")
+    end
+    if f.serviceNoteBox and f.serviceNoteBox.placeholder and type(opts.placeholder) == "string" then
+        call(f.serviceNoteBox.placeholder, "SetText", "|cff64748b" .. opts.placeholder .. "|r")
     end
 
     local mine = (type(NS.GetMyServices) == "function" and NS.GetMyServices()) or {}
+    local me = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey() or nil
+    local limit, isUnlocked = NS.DEFAULT_MAX_SERVICE_LISTINGS or 1, false
+    if me and type(NS.GetPlayerServiceLimit) == "function" then
+        limit, isUnlocked = NS.GetPlayerServiceLimit(me)
+    end
     call(f.myServicesHeader, "SetText", string.format("|cffffd100MY ACTIVE SERVICES|r |cff94a3b8(%d)|r", #mine))
+    if f.serviceSlotStatusText then
+        if isUnlocked then
+            f.serviceSlotStatusText:SetText(string.format("|cff22c55eSlots: %d / %d (Verified Extra Slots)|r", #mine, limit))
+        elseif #mine >= limit then
+            f.serviceSlotStatusText:SetText(string.format("|cfff59e0bSlots: %d / %d (Free Limit)|r", #mine, limit))
+        else
+            f.serviceSlotStatusText:SetText(string.format("|cff94a3b8Slots: %d / %d (Free)|r", #mine, limit))
+        end
+    end
+    if f.serviceUnlockBtn then
+        if (not isUnlocked) or (#mine >= limit) then f.serviceUnlockBtn:Show() else f.serviceUnlockBtn:Hide() end
+    end
     call(f.myServicesEmptyText, #mine == 0 and "Show" or "Hide")
     for s = 1, 5 do
         local r = f.myServicesRows and f.myServicesRows[s]
@@ -486,40 +551,63 @@ local function buildServiceLinkerPanel(f)
         local pb = place(makeBtn(slp, 144, 20, "default", "", function(self)
             if self._presetTitle then
                 f.serviceTitleBox:SetText(self._presetTitle)
-                if type(NS.InferServiceRoleFromTitle) == "function" then
+                local opts = type(NS.GetServiceCategoryOptions) == "function" and NS.GetServiceCategoryOptions(uiState.serviceFormCategory) or { optionKind = "role" }
+                if opts.optionKind == "role" and type(NS.InferServiceRoleFromTitle) == "function" then
                     NS.SetServiceFormRole(NS.InferServiceRoleFromTitle(self._presetTitle))
+                elseif opts.optionKind == "tag" and type(NS.InferServiceTagFromTitle) == "function" then
+                    NS.SetServiceFormTag(NS.InferServiceTagFromTitle(uiState.serviceFormCategory, self._presetTitle))
                 end
             end
         end), "TOPLEFT", slp, "TOPLEFT", 12 + col * 150, -(90 + row * 24))
         f.servicePresetBtns[i] = pb
     end
 
-    local rLbl = place(addText(slp, "GameFontNormalSmall", "|cffcbd5e1Role:|r"), "TOPLEFT", slp, "TOPLEFT", 12, -144)
+    f.serviceOptionLabel = place(addText(slp, "GameFontNormalSmall", "|cffcbd5e1Role:|r"), "TOPLEFT", slp, "TOPLEFT", 12, -144)
+    f.serviceOptionBtns = {}
     f.serviceRoleOptionBtns = {}
-    local roles = NS.SERVICE_ROLES or { "All", "Tank", "Healer", "DPS" }
-    local prevR = rLbl
-    for i = 1, #roles do
-        local r = roles[i]
-        local rb = place(makeBtn(slp, 64, 20, "pill", r, function() NS.SetServiceFormRole(r) end), "LEFT", prevR, "RIGHT", i == 1 and 10 or 6, 0)
-        f.serviceRoleOptionBtns[r] = rb
-        prevR = rb
+    local prevO = f.serviceOptionLabel
+    for i = 1, 4 do
+        local ob = place(makeBtn(slp, 82, 20, "pill", "", function(self)
+            local opts = type(NS.GetServiceCategoryOptions) == "function" and NS.GetServiceCategoryOptions(uiState.serviceFormCategory) or { optionKind = "role" }
+            if opts.optionKind == "role" then
+                NS.SetServiceFormRole(self._optionValue or "All")
+            else
+                NS.SetServiceFormTag(self._optionValue or "All")
+            end
+        end), "LEFT", prevO, "RIGHT", i == 1 and 10 or 6, 0)
+        f.serviceOptionBtns[i] = ob
+        prevO = ob
     end
 
     local tLbl = place(addText(slp, "GameFontNormalSmall", "|cffcbd5e1Service Title:|r"), "TOPLEFT", slp, "TOPLEFT", 12, -172)
-    f.serviceTitleBox = place(NS.CreateModernInput(slp, 444, 24, "e.g. Tank for Hire, Summon: DM North, UBRS Key..."), "TOPLEFT", tLbl, "BOTTOMLEFT", 0, -4)
+    f.serviceTitleBox = place(NS.CreateModernInput(slp, 444, 24, "e.g. Tank for Hire, DM North Library/Tribute"), "TOPLEFT", tLbl, "BOTTOMLEFT", 0, -4)
 
     local feeLbl = place(addText(slp, "GameFontNormalSmall", "|cffcbd5e1Fee / Price:|r"), "TOPLEFT", f.serviceTitleBox, "BOTTOMLEFT", 0, -8)
     f.serviceFeeBox = place(NS.CreateModernInput(slp, 156, 24, "e.g. 15g, Tip, Free"), "TOPLEFT", feeLbl, "BOTTOMLEFT", 0, -4)
     local noteLbl = place(addText(slp, "GameFontNormalSmall", "|cffcbd5e1Note (optional):|r"), "LEFT", feeLbl, "RIGHT", 96, 0)
-    f.serviceNoteBox = place(NS.CreateModernInput(slp, 280, 24, "e.g. 3/3 clickers ready, fast run"), "LEFT", f.serviceFeeBox, "RIGHT", 8, 0)
+    f.serviceNoteBox = place(NS.CreateModernInput(slp, 280, 24, "e.g. Full T2 Prot, fast Strat Live / Scholo"), "LEFT", f.serviceFeeBox, "RIGHT", 8, 0)
 
     f.servicePublishBtn = place(makeBtn(slp, 138, 26, "primary", "Add & Publish", function()
-        local ok, res = NS.AddMyService(uiState.serviceFormCategory, f.serviceTitleBox:GetText() or "", uiState.serviceFormRole, f.serviceFeeBox:GetText() or "", f.serviceNoteBox:GetText() or "")
+        local opts = type(NS.GetServiceCategoryOptions) == "function" and NS.GetServiceCategoryOptions(uiState.serviceFormCategory) or { optionKind = "role" }
+        local rawTitle = f.serviceTitleBox:GetText() or ""
+        local rawNote = f.serviceNoteBox:GetText() or ""
+        local roleToSend = (opts.optionKind == "role") and uiState.serviceFormRole or "All"
+        if opts.optionKind == "tag" and type(uiState.serviceFormTag) == "string" and uiState.serviceFormTag ~= "" and uiState.serviceFormTag ~= "All" then
+            local tagLower = uiState.serviceFormTag:lower()
+            if not rawTitle:lower():find(tagLower, 1, true) and not rawNote:lower():find(tagLower, 1, true) then
+                rawNote = trim(rawNote) ~= "" and ("[" .. uiState.serviceFormTag .. "] " .. trim(rawNote)) or ("[" .. uiState.serviceFormTag .. "]")
+            end
+        end
+        local ok, res, meta = NS.AddMyService(uiState.serviceFormCategory, rawTitle, roleToSend, f.serviceFeeBox:GetText() or "", rawNote)
         if ok then
             f.serviceTitleBox:SetText(""); f.serviceFeeBox:SetText(""); f.serviceNoteBox:SetText("")
             call(f.serviceFormStatusText, "SetText", "|cff22c55ePublished: " .. tostring(res.title) .. "|r")
             printMsg("Published service: [" .. tostring(res.category) .. "] " .. tostring(res.title))
             NS.RefreshServiceLinkerPanel(); NS.RefreshDirectory()
+        elseif res == "limit_reached" then
+            local lim = (type(meta) == "table" and tonumber(meta.limit)) or (NS.DEFAULT_MAX_SERVICE_LISTINGS or 1)
+            call(f.serviceFormStatusText, "SetText", "|cfff59e0bLimit: " .. tostring(lim) .. " free listing. Remove current or click 'Unlock 1+ Slots'.|r")
+            NS.RefreshServiceLinkerPanel()
         else
             call(f.serviceFormStatusText, "SetText", "|cfff87171" .. tostring(res or "Failed to publish.") .. "|r")
         end
@@ -528,6 +616,10 @@ local function buildServiceLinkerPanel(f)
 
     addDivider(slp, -304, 10)
     f.myServicesHeader = place(addText(slp, "GameFontNormalSmall", "|cffffd100MY ACTIVE SERVICES|r |cff94a3b8(0)|r"), "TOPLEFT", slp, "TOPLEFT", 12, -312)
+    f.serviceSlotStatusText = place(addText(slp, "GameFontHighlightSmall", "|cff94a3b8Slots: 0 / 1 (Free)|r", "LEFT", true), "LEFT", f.myServicesHeader, "RIGHT", 8, 0)
+    f.serviceUnlockBtn = place(makeBtn(slp, 106, 18, "pill", "|cffffd100Unlock 1+ Slots|r", function()
+        if type(NS.PrefillAdminContactWhisper) == "function" then NS.PrefillAdminContactWhisper() end
+    end), "TOPRIGHT", slp, "TOPRIGHT", -12, -309)
     f.myServicesBox = place(makeBox(slp, 444, 142, THEME.insetBg, THEME.insetBorder), "TOPLEFT", slp, "TOPLEFT", 12, -330)
     f.myServicesEmptyText = place(addText(f.myServicesBox, "GameFontHighlightSmall", "|cff64748bNo services listed on this character yet.|r"), "CENTER", f.myServicesBox, "CENTER", 0, 0)
     f.myServicesRows = {}
@@ -619,11 +711,15 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
         local parts = {}
         for seg in (rest .. "|"):gmatch("(.-)|") do parts[#parts + 1] = trim(seg) end
         local cat, title, role, fee, note = parts[1] or "", parts[2] or "", parts[3] or "All", parts[4] or "", parts[5] or ""
-        local ok, res = NS.AddMyService(cat, title, role, fee, note)
+        local ok, res, meta = NS.AddMyService(cat, title, role, fee, note)
         if ok then
             printMsg("Published service [" .. tostring(res.category) .. "]: " .. tostring(res.title) .. ".")
             local f = NS.BuildUI(false); if not f:IsShown() then f:Show() end; NS.SetActiveMode("services")
             return true, res
+        elseif res == "limit_reached" then
+            local lim = (type(meta) == "table" and tonumber(meta.limit)) or (NS.DEFAULT_MAX_SERVICE_LISTINGS or 1)
+            printMsg("Service listing limit reached (" .. tostring(lim) .. " max). Remove an existing service or contact a shard admin to unlock 1+ slots.")
+            return false, "limit_reached", meta
         end
         printMsg(res or "Usage: /ztrd service <category> | <title> [| <role> | <fee> [| <note>]]")
         return false

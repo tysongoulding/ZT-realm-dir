@@ -90,11 +90,12 @@ NS.UIState = {
     settingsOpen = false, tipsOpen = false, tipsSubTab = "mine",
     tipsScrollOffset = 0, tipsAdminScrollOffset = 0, linkerRecipeFocused = false,
     _updatingLevelBoxes = false, recipeScrollOffset = 0, crafterScrollOffset = 0,
+    recipeVisibleRows = NS.RECIPE_VISIBLE_ROWS, charProgressNorm = nil, selectedCharProgressProf = nil,
     lastFilterSig = nil, lastQueryResult = nil, lastCrafterRows = {}, lastStatusRecipe = nil,
     selectedServiceCategory = nil, serviceRoleFilter = "All", serviceQuery = "",
     serviceOnlineOnly = false, serviceSortMode = "online_first",
     serviceScrollOffset = 0, serviceCatScrollOffset = 0, serviceLinkerOpen = false,
-    serviceFormCategory = "Dungeons & Raids", serviceFormRole = "All",
+    serviceFormCategory = "Dungeons & Raids", serviceFormRole = "All", serviceFormTag = "All",
     lastServiceQueryResult = nil, lastServiceFilterSig = nil,
 }
 
@@ -377,11 +378,13 @@ function NS.FormatCrafterRow(e)
     local ind, dn = NS.FormatStatusIndicator(e.status, e.isSpotlight), e.displayName or (NS.FormatDisplayName and NS.FormatDisplayName(e.name)) or tostring(e.name or "")
     if e.isOffline or e.status == "offline" then
         return string.format("%s |cff777777%s  %s|r", ind, dn, (e.isTradeOffline or (type(e.crafter) == "table" and e.crafter.source == "trade")) and "Offline (Trade)" or "Offline")
-    elseif e.status == "trade" then
-        return string.format("%s |cffffd27f%s|r  |cfff59e0bSeen in Trade|r  |cff64748bRight-click to whisper|r", ind, dn)
+    end
+    local prefStar = (e.isPreferred and type(NS.FormatRecommendedStar) == "function") and (" " .. NS.FormatRecommendedStar(13)) or ""
+    if e.status == "trade" then
+        return string.format("%s |cffffd27f%s|r%s  |cfff59e0bSeen in Trade|r  |cff64748bRight-click to whisper|r", ind, dn, prefStar)
     end
     local note = (e.spotlight and type(e.spotlight.note) == "string" and e.spotlight.note ~= "") and (" |cffffd100(" .. e.spotlight.note .. ")|r") or ""
-    return string.format("%s |cffffffff%s|r%s  |cff94a3b8%s|r  |cff64748bRight-click to whisper|r", ind, dn, note, e.locationText or "Online")
+    return string.format("%s |cffffffff%s|r%s%s  |cff94a3b8%s|r  |cff64748bRight-click to whisper|r", ind, dn, prefStar, note, e.locationText or "Online")
 end
 
 -- Draggable Minimap Button & Taint-Free ChatEdit_InsertLink Hook
