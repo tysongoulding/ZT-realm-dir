@@ -1,8 +1,13 @@
-# ZT-realm-dir v0.8.0 (WoW: Forever — Interface `16001`)
+# ZT-realm-dir v1.0.0 (WoW: Forever — Interface `16001`)
 
-`ZT-realm-dir` is a modern 3-column professions directory addon for **WoW: Forever** (`## Interface: 16001`) featuring the **complete WoW: Forever Build `1.60.1.71619` Recipe Catalog (2,376 recipes across all 7 professions)**, **Scalable `Player A -> Player B -> Player C` Transitive Directory Relay + Anti-Noise Distributed Sync** engineered for **thousands of concurrent players**, **Persistent & User-Locked "Seen in Trade" Discovery**, **Zero-Noise Version Check piggybacked on `HB:`**, **Level Range Filter (`1-60`) & Rarity Dropdown**, **Real In-Game Item/Spell Links & Mouseover Tooltips (`GameTooltip`)**, **Auctionator API v1 Connector with Live Active Pricing & One-Click Shopping List Creation**, **Private Tip & Creation Tracker (Crafts, Enchants, Spikes/Kits & Mail CoD) + Admin-Only Shard Tip Economy**, **NIST SP 800-208 / RFC 8554 Post-Quantum LMS Signed Spotlights (enforced by default) & Cross-Guild Epidemic Relay**, a **Dedicated Settings Page**, **60 FPS virtual scrolling**, **Right-click-to-whisper crafter list**, **8 isolated ServerType x Faction shards**, and **signed external `ZTRealmDirSnapshot` imports**.
+`ZT-realm-dir` is a modern 3-column **Professions & Services Hub** directory addon for **WoW: Forever** (`## Interface: 16001`) featuring a top-level **`[ Professions ] | [ Services ]`** mode switcher, **12 Player Service Categories with 1-Click Presets, Role Filtering (`All`/`Tank`/`Healer`/`DPS`) & Compact `SVC:`/`SVCD:` P2P Sync**, the **complete WoW: Forever Build `1.60.1.71619` Recipe Catalog (2,376 recipes across all 7 professions)**, **Scalable `Player A -> Player B -> Player C` Transitive Directory Relay + Anti-Noise Distributed Sync** engineered for **thousands of concurrent players**, **Persistent & User-Locked "Seen in Trade" Discovery**, **Zero-Noise Version Check piggybacked on `HB:`**, **Level Range Filter (`1-60`) & Rarity Dropdown**, **Real In-Game Item/Spell Links & Mouseover Tooltips (`GameTooltip`)**, **Auctionator API v1 Connector with Live Active Pricing & One-Click Shopping List Creation**, **Private Tip & Creation Tracker (Crafts, Enchants, Spikes/Kits, Services & Mail CoD) + Admin-Only Shard Tip Economy**, **NIST SP 800-208 / RFC 8554 Post-Quantum LMS Signed Spotlights (Professions & Services, enforced by default) & Cross-Guild Epidemic Relay**, a **Dedicated Settings Page**, **60 FPS virtual scrolling**, **Right-click-to-whisper crafter & service provider lists**, **8 isolated ServerType x Faction shards**, and **signed external `ZTRealmDirSnapshot` imports**.
 
 ## Features
+- **Professions & Services Hub (`Services.lua`, `UI_Main.lua`, `UI_Panels.lua`)**:
+  - Top-level **`[ Professions ] | [ Services ]`** segmented mode switcher in the left sidebar switches seamlessly between Crafting Professions and all **12 Player Service Categories**: **Dungeons**, **Raids**, **Portals**, **Water (55)**, **Summons**, **Keys**, **Lockpicking**, **World Buffs**, **Quests & Mounts**, **Boosts & Carries**, **Cooldowns**, and **Escorts & Guard**.
+  - Scrollable Services sidebar (`All Services` + 12 categories with real cropped WoW icons and sleek `6px` yellow right-aligned scrollbar) and dynamic bottom-left **Per-Category Spotlight** card supporting NIST SP 800-208 `P~<Category>~...` Spotlights for both Professions and Services.
+  - Virtual-scrolled Service Listings with **Role Filter (`All`/`Tank`/`Healer`/`DPS`)**, `Online Only`, `Sort`, free-text search (title, category, player, role, fee, note, or zone), vivid green online dots (**Right-click to whisper** with `(via ZT-realm-dir)` tip attribution), and muted grey offline dots (right-click blocked).
+  - **`+ List My Service` Overlay Panel**: category selector, **1-click Preset Chips** per category, Role selector, Title/Fee/Note inputs, persistent per-character `ZTRealmDirCharDB.myServices` auto-hydrated on login, and compact `<= 200`-byte `SVC:` / `SVCD:` P2P sync (with owner-only `SVCD:` spoof protection and `Player A -> B -> C` offline relay).
 - **Full WoW: Forever Recipe Catalog (`RecipesCatalog.lua`, 2,376 Recipes)**:
   - All 7 professions are immediately browsable and searchable by recipe name, crafting material, or player name: **Alchemy (196)**, **Blacksmithing (487)**, **Enchanting (261)**, **Engineering (276)**, **Leatherworking (571)**, **Tailoring (453)**, and **Cooking (132)**.
   - Smart ranking surfaces recipes with online spotlighted crafters and online crafters first, followed by total crafters and the full WoW: Forever catalog (`minSkill` / A-Z).
@@ -70,6 +75,7 @@
    ├── Connectors.lua
    ├── Snapshot.lua
    ├── Sync.lua
+   ├── Services.lua
    ├── Tips.lua
    ├── UI_Widgets.lua
    ├── UI_Main.lua
@@ -82,6 +88,9 @@
 ## Slash Commands
 All commands work with `/ztrealmdir`, `/ztrd`, `/rd` (plus backward-compatible aliases `/profdir` and `/pd`):
 - `/ztrealmdir` or `/ztrd` or `/rd` — Toggle the 3-column ZT-realm-dir window.
+- `/ztrd services` — Open the ZT-realm-dir window directly to the Services Hub.
+- `/ztrd service <category> | <title> [| <role> | <fee> [| <note>]]` — Publish a service listing to `ZTRealmDirCharDB.myServices` and broadcast via compact `SVC:`.
+- `/ztrd unservice <id or title>` — Remove one of your active service listings and broadcast `SVCD:`.
 - `/ztrd tips` — Open the private Tips & Creations tracker (plus Admin Shard Economy view for shard admins).
 - `/ztrd settings` — Open the ZT-realm-dir Settings page.
 - `/ztrd link <link or name> [prof: <Profession>] [mats: <mat1 xN, mat2 xM>]` — Manually link a recipe & materials into `ZTRealmDirCharDB` (auto-backfilling from `RecipesCatalog.lua` when omitted) and publish a compact delta.
@@ -97,7 +106,7 @@ All commands work with `/ztrealmdir`, `/ztrd`, `/rd` (plus backward-compatible a
 
 ## Verification
 ```bash
-for f in Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Tips.lua UI_Widgets.lua UI_Main.lua UI_Panels.lua; do
+for f in Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Services.lua Tips.lua UI_Widgets.lua UI_Main.lua UI_Panels.lua; do
   luac -p "$f"
 done
 luac -p tests/test_zt_realm_dir.lua

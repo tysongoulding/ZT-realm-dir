@@ -465,6 +465,12 @@ local function findRecipeMentionInText(text)
         if ok then return canon end
         if clean:lower() ~= "an item" then return clean end
     end
+    local svcTmpl = text:match("[Ii]nterested%s+in%s+your%s+(.-)%s+service%s*%([Vv]ia%s+[Zz][Tt]%-[Rr]ealm%-[Dd]ir%)")
+        or text:match("[Ii]nterested%s+in%s+your%s+(.-)%s+service%s*%([Vv]ia%s+[Pp]rof[Dd]ir%)")
+    if svcTmpl and trim(svcTmpl) ~= "" then
+        local clean = trim(svcTmpl)
+        if clean:lower() ~= "listed" then return clean end
+    end
 
     local lowerText, best, bestLen = text:lower(), nil, 0
     for rName in pairs((NS.GetLocalCatalog and NS.GetLocalCatalog()) or {}) do

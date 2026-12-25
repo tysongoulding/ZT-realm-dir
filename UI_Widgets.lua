@@ -81,7 +81,9 @@ for i = 1, #NS.QUALITY_FILTERS do
 end
 
 NS.RECIPE_VISIBLE_ROWS, NS.CRAFTER_VISIBLE_ROWS = 4, 3
+NS.SERVICE_VISIBLE_ROWS, NS.SERVICE_CAT_VISIBLE_ROWS = 9, 8
 NS.UIState = {
+    activeMode = "professions",
     query = "", searchScope = "all", selectedProfession = nil, selectedRecipe = nil,
     minLevel = 1, maxLevel = 60, qualityFilter = nil, onlineOnly = false,
     sortMode = "online_first", linkerOpen = false, adminOpen = false,
@@ -89,6 +91,11 @@ NS.UIState = {
     tipsScrollOffset = 0, tipsAdminScrollOffset = 0, linkerRecipeFocused = false,
     _updatingLevelBoxes = false, recipeScrollOffset = 0, crafterScrollOffset = 0,
     lastFilterSig = nil, lastQueryResult = nil, lastCrafterRows = {}, lastStatusRecipe = nil,
+    selectedServiceCategory = nil, serviceRoleFilter = "All", serviceQuery = "",
+    serviceOnlineOnly = false, serviceSortMode = "online_first",
+    serviceScrollOffset = 0, serviceCatScrollOffset = 0, serviceLinkerOpen = false,
+    serviceFormCategory = "Dungeons", serviceFormRole = "All",
+    lastServiceQueryResult = nil, lastServiceFilterSig = nil,
 }
 
 local function normalizeSearchScope(scope)
@@ -349,7 +356,7 @@ function NS.GetCrafterLocationInfo(crafter, pMap, pX, pY)
         return true, dist, string.format("Same Zone (%d%%)", math.floor(dist * 100 + 0.5))
     end
     if type(crafter.zoneName) == "string" and crafter.zoneName ~= "" then return false, math.huge, crafter.zoneName end
-    local info = type(C_Map) == "table" and call(C_Map, "GetMapInfo", z)
+    local info = type(C_Map) == "table" and type(C_Map.GetMapInfo) == "function" and C_Map.GetMapInfo(z) or nil
     return false, math.huge, (type(info) == "table" and type(info.name) == "string" and info.name ~= "") and info.name or ("Zone " .. tostring(z))
 end
 function NS.FormatReagentsSummary(reagents, hq)
@@ -483,6 +490,6 @@ NS._UI = {
     getBackdropTemplate = getBackdropTemplate, getSecureBackdropTemplate = getSecureBackdropTemplate,
     setTextureColor = setTextureColor, updateBackdropColors = updateBackdropColors, createColorBar = createColorBar,
     addDivider = addDivider, applyFlatButtonVisuals = applyFlatButtonVisuals, setButtonEnabled = setButtonEnabled,
-    registerEscapeClose = registerEscapeClose,
+    registerEscapeClose = registerEscapeClose, ICON_STAR = ICON_STAR,
 }
 return NS

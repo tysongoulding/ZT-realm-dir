@@ -107,22 +107,22 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y lua5.1 zip curl jq
 
-      - name: Syntax check all 10 Lua files (luac -p)
+      - name: Syntax check all 11 Lua files (luac -p)
         run: |
-          for f in Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Tips.lua UI_Widgets.lua UI_Main.lua UI_Panels.lua; do
+          for f in Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Services.lua Tips.lua UI_Widgets.lua UI_Main.lua UI_Panels.lua; do
             luac5.1 -p "$f"
           done
           luac5.1 -p tests/test_zt_realm_dir.lua
 
-      - name: Enforce 0 non-ASCII bytes across all 10 addon Lua files
+      - name: Enforce 0 non-ASCII bytes across all 11 addon Lua files
         run: |
           python3 -c '
-          files = ["Config.lua", "Crypto.lua", "RecipesCatalog.lua", "Connectors.lua", "Snapshot.lua", "Sync.lua", "Tips.lua", "UI_Widgets.lua", "UI_Main.lua", "UI_Panels.lua"]
+          files = ["Config.lua", "Crypto.lua", "RecipesCatalog.lua", "Connectors.lua", "Snapshot.lua", "Sync.lua", "Services.lua", "Tips.lua", "UI_Widgets.lua", "UI_Main.lua", "UI_Panels.lua"]
           for fn in files:
               data = open(fn, "rb").read()
               non_ascii = [i for i, b in enumerate(data) if b >= 128]
               assert len(non_ascii) == 0, f"{fn} has {len(non_ascii)} non-ASCII bytes"
-          print("ASCII check passed for all 10 addon Lua files.")
+          print("ASCII check passed for all 11 addon Lua files.")
           '
 
       - name: Run full ZT-realm-dir Lua 5.1 test suite
@@ -148,7 +148,7 @@ jobs:
         run: |
           rm -rf dist
           mkdir -p dist/ZT-realm-dir/Media
-          cp ZT-realm-dir.toc Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Tips.lua UI_Widgets.lua UI_Main.lua UI_Panels.lua README.md dist/ZT-realm-dir/
+          cp ZT-realm-dir.toc Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Services.lua Tips.lua UI_Widgets.lua UI_Main.lua UI_Panels.lua README.md dist/ZT-realm-dir/
           cp Media/Icon.tga dist/ZT-realm-dir/Media/
           (cd dist && zip -r "../ZT-realm-dir-${{ steps.meta.outputs.tag }}.zip" ZT-realm-dir)
           ls -lh "ZT-realm-dir-${{ steps.meta.outputs.tag }}.zip"

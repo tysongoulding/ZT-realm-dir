@@ -2,7 +2,7 @@ local ADDON_NAME, NS = ...
 if type(NS) ~= "table" then NS = {} end
 
 NS.ADDON_NAME = ADDON_NAME or "ZT-realm-dir"
-NS.VERSION = "0.9.0"
+NS.VERSION = "1.0.0"
 NS.ICON_TEXTURE = "Interface\\AddOns\\ZT-realm-dir\\Media\\Icon"
 NS.PREFIX = "ZTRDIR"
 NS.CUSTOM_CHANNEL_NAME = "ZTRealmDir"
@@ -27,6 +27,12 @@ NS.PROFESSIONS = {
     "Alchemy", "Blacksmithing", "Enchanting", "Engineering",
     "Leatherworking", "Tailoring", "Cooking",
 }
+NS.SERVICE_CATEGORIES = {
+    "Dungeons", "Raids", "Portals", "Water (55)", "Summons", "Keys",
+    "Lockpicking", "World Buffs", "Quests & Mounts", "Boosts & Carries",
+    "Cooldowns", "Escorts & Guard",
+}
+NS.SERVICE_ROLES = { "All", "Tank", "Healer", "DPS" }
 NS.SERVER_TYPES = { "normal", "pvp", "rp", "hardcore" }
 NS.FACTIONS = { "alliance", "horde" }
 NS.REALM_SERVER_TYPES = {
@@ -34,10 +40,19 @@ NS.REALM_SERVER_TYPES = {
     foreverrp = "rp", foreverhardcore = "hardcore",
 }
 
-local PROF_BY_LOWER = {}
+local PROF_BY_LOWER, SVC_CAT_BY_LOWER, SVC_CAT_INDEX, SVC_ROLE_BY_LOWER = {}, {}, {}, {}
 for i = 1, #NS.PROFESSIONS do
     PROF_BY_LOWER[NS.PROFESSIONS[i]:lower()] = NS.PROFESSIONS[i]
 end
+for i = 1, #NS.SERVICE_CATEGORIES do
+    local cat = NS.SERVICE_CATEGORIES[i]
+    SVC_CAT_BY_LOWER[cat:lower()] = cat
+    SVC_CAT_INDEX[cat] = i
+end
+for i = 1, #NS.SERVICE_ROLES do
+    SVC_ROLE_BY_LOWER[NS.SERVICE_ROLES[i]:lower()] = NS.SERVICE_ROLES[i]
+end
+SVC_ROLE_BY_LOWER["any"] = "All"
 local SERVER_LABELS = { normal = "Normal", pvp = "PvP", rp = "RP", hardcore = "Hardcore" }
 local FACTION_LABELS = { alliance = "Alliance", horde = "Horde" }
 
@@ -71,6 +86,43 @@ end
 function NS.IsKnownProfession(prof)
     local cleaned = trim(prof)
     return cleaned ~= "" and PROF_BY_LOWER[cleaned:lower()] ~= nil
+end
+
+function NS.NormalizeServiceCategory(cat)
+    local cleaned = trim(cat)
+    return cleaned ~= "" and SVC_CAT_BY_LOWER[cleaned:lower()] or nil
+end
+
+function NS.IsKnownServiceCategory(cat)
+    local cleaned = trim(cat)
+    return cleaned ~= "" and SVC_CAT_BY_LOWER[cleaned:lower()] ~= nil
+end
+
+function NS.GetServiceCategoryIndex(cat)
+    local norm = NS.NormalizeServiceCategory(cat)
+    return norm and SVC_CAT_INDEX[norm] or nil
+end
+
+function NS.GetServiceCategoryByIndex(idx)
+    local n = tonumber(idx)
+    return n and NS.SERVICE_CATEGORIES[math.floor(n)] or nil
+end
+
+function NS.NormalizeServiceRole(role)
+    local cleaned = trim(role)
+    if cleaned == "" then return "All" end
+    return SVC_ROLE_BY_LOWER[cleaned:lower()] or "All"
+end
+
+function NS.IsKnownSpotlightCategory(cat)
+    return NS.IsKnownProfession(cat) or NS.IsKnownServiceCategory(cat)
+end
+
+function NS.NormalizeSpotlightCategory(cat)
+    local cleaned = trim(cat)
+    if cleaned == "" then return nil end
+    local l = cleaned:lower()
+    return PROF_BY_LOWER[l] or SVC_CAT_BY_LOWER[l] or cleaned
 end
 
 function NS.GetNormalizedRealm()

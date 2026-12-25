@@ -14,8 +14,9 @@ local normalizeQualityFilter, formatQualityButtonLabel = U.normalizeQualityFilte
 local SORT_MODES = { "online_first", "closest", "alpha" }
 local SORT_LABELS = { online_first = "Sort: Online First", closest = "Sort: Closest", alpha = "Sort: A-Z" }
 local RECIPE_VISIBLE_ROWS, CRAFTER_VISIBLE_ROWS = NS.RECIPE_VISIBLE_ROWS, NS.CRAFTER_VISIBLE_ROWS
+local SERVICE_VISIBLE_ROWS, SERVICE_CAT_VISIBLE_ROWS = NS.SERVICE_VISIBLE_ROWS or 9, NS.SERVICE_CAT_VISIBLE_ROWS or 8
 local MAX_MY_PROF_SLOTS, MY_PROF_MAX_TOTAL_WIDTH = 7, 378
-local mainFrame, recipeRows, crafterRows, pendingMyProfRefresh = nil, {}, {}, false
+local mainFrame, recipeRows, crafterRows, serviceRows, serviceCatRows, pendingMyProfRefresh = nil, {}, {}, {}, {}, false
 
 -- Zero-GC Cached Search Index & Unified Directory Query Engine
 local idxCache = { shardRef = nil, shardKey = nil, dataRev = -1, catCount = -1, liveRecCnt = -1, cCnt = -1, cRecCnt = -1 }
@@ -372,6 +373,11 @@ local function searchCrafter(displayName, clearProf)
     uiState.searchScope, uiState.query = "all", displayName
     call(mainFrame and mainFrame.searchBox, "SetText", displayName); NS.RefreshDirectory()
 end
+local function searchServiceProvider(displayName, clearCat)
+    if clearCat then uiState.selectedServiceCategory = nil end
+    uiState.serviceQuery = displayName
+    call(mainFrame and mainFrame.serviceSearchBox, "SetText", displayName); NS.RefreshDirectory()
+end
 
 local function createRecipeRow(parent, idx)
     local row = place(makeBox(parent, 452, 36, (idx % 2 == 0) and THEME.rowEvenBg or THEME.rowOddBg, THEME.btnGhostBorder, "Button"), "TOPLEFT", parent, "TOPLEFT", 0, -((idx - 1) * 38))
@@ -423,42 +429,223 @@ local function createCrafterRow(parent, idx)
     return row
 end
 
+local function clampOff(cur, total, vis) return math.max(0, math.min(cur or 0, math.max(0, total - vis))) end
+local function getEffCrafterVis() return math.max(1, math.min(CRAFTER_VISIBLE_ROWS, uiState.crafterVisibleRows or CRAFTER_VISIBLE_ROWS)) end
+
+local function getServiceCategoryItems()
+    local icons = NS.SERVICE_ICONS or {}
+    local list = { { key = nil, label = "All Services", icon = icons.All } }
+    for i = 1, #(NS.SERVICE_CATEGORIES or {}) do
+        local cat = NS.SERVICE_CATEGORIES[i]
+        list[#list + 1] = { key = cat, label = cat, icon = icons[cat] or icons.All }
+    end
+    return list
+end
+
+local function createServiceCatRow(parent, idx)
+    local btn = place(makeBtn(parent, 158, 28, "nav", ""), "TOPLEFT", parent, "TOPLEFT", 2, -((idx - 1) * 30))
+    btn._rowIndex = idx
+    btn:SetScript("OnClick", function(self) NS.SelectServiceCategory(self._serviceCatKey) end)
+    return btn
+end
+
+function NS.GetServiceCategoryScrollState()
+    local total = #getServiceCategoryItems()
+    local off = clampOff(uiState.serviceCatScrollOffset, total, SERVICE_CAT_VISIBLE_ROWS)
+    return { offset = off, visibleRows = SERVICE_CAT_VISIBLE_ROWS, total = total, maxOffset = math.max(0, total - SERVICE_CAT_VISIBLE_ROWS), poolSize = #serviceCatRows }
+end
+
+function NS.RenderServiceCategories()
+    if not mainFrame or not mainFrame.serviceCatContent then return NS.GetServiceCategoryScrollState() end
+    local items = getServiceCategoryItems()
+    local total = #items
+    local off = clampOff(uiState.serviceCatScrollOffset, total, SERVICE_CAT_VISIBLE_ROWS)
+    uiState.serviceCatScrollOffset = off
+    local rowW = (call(mainFrame.serviceCatScrollbar, "UpdateState", total, SERVICE_CAT_VISIBLE_ROWS, off) == true) and 158 or 166
+    local visCnt = math.max(0, math.min(SERVICE_CAT_VISIBLE_ROWS, total - off))
+    mainFrame.serviceCategoryButtons = {}
+    for s = 1, SERVICE_CAT_VISIBLE_ROWS do
+        local btn = serviceCatRows[s]
+        if s <= visCnt then
+            local it = items[off + s]
+            if not btn then btn = createServiceCatRow(mainFrame.serviceCatContent, s); serviceCatRows[s] = btn end
+            btn:SetWidth(rowW)
+            btn._serviceCatKey = it.key
+            local active = (uiState.selectedServiceCategory == it.key)
+            btn:SetIcon(it.icon)
+            btn:SetActive(active)
+            btn:SetText((active and "|cffffd100" or "|cffcbd5e1") .. it.label .. "|r")
+            btn:Show()
+            mainFrame.serviceCategoryButtons[it.key or "All"] = btn
+        elseif btn then
+            btn._serviceCatKey = nil; btn:Hide()
+        end
+    end
+    mainFrame.serviceCatRows = serviceCatRows
+    return NS.GetServiceCategoryScrollState()
+end
+
+function NS.ScrollServiceCategories(delta)
+    local total = #getServiceCategoryItems()
+    uiState.serviceCatScrollOffset = clampOff((uiState.serviceCatScrollOffset or 0) + (tonumber(delta) or 0), total, SERVICE_CAT_VISIBLE_ROWS)
+    NS.RenderServiceCategories()
+    return uiState.serviceCatScrollOffset
+end
+
+local function createServiceRow(parent, idx)
+    local row = place(makeBox(parent, 452, 42, (idx % 2 == 0) and THEME.rowEvenBg or THEME.rowOddBg, THEME.btnGhostBorder, "Button"), "TOPLEFT", parent, "TOPLEFT", 0, -((idx - 1) * 43))
+    row._rowIndex, row._hovered = idx, false
+    call(row, "RegisterForClicks", "LeftButtonUp", "RightButtonUp")
+    row.statusDot = createColorBar(row, "OVERLAY", THEME.statusOffline)
+    if row.statusDot then row.statusDot:SetSize(8, 8); row.statusDot:SetPoint("LEFT", row, "LEFT", 8, 0) end
+    row.feeText = place(addText(row, "GameFontHighlightSmall", "", "RIGHT", true), "TOPRIGHT", row, "TOPRIGHT", -8, -5); row.feeText:SetSize(84, 14)
+    row.providerText = place(addText(row, "GameFontNormalSmall", "", "LEFT", true), "TOPLEFT", row, "TOPLEFT", 22, -5, "TOPRIGHT", row, "TOPRIGHT", -96, -5); row.providerText:SetHeight(14)
+    row.locText = place(addText(row, "GameFontHighlightSmall", "", "RIGHT", true), "BOTTOMRIGHT", row, "BOTTOMRIGHT", -8, 5); row.locText:SetSize(124, 13)
+    row.titleText = place(addText(row, "GameFontHighlightSmall", "", "LEFT", true), "BOTTOMLEFT", row, "BOTTOMLEFT", 22, 5, "BOTTOMRIGHT", row, "BOTTOMRIGHT", -136, 5); row.titleText:SetHeight(14)
+    row:SetScript("OnClick", function(self, mb)
+        local e = self.entryData
+        if e and mb == "RightButton" and e.canWhisper and not e.isOffline and type(NS.PrefillServiceWhisper) == "function" then
+            NS.PrefillServiceWhisper(e.provider, e.title)
+        end
+    end)
+    row:SetScript("OnEnter", function(self)
+        self._hovered = true
+        local e = self.entryData
+        if e and not e.isOffline then updateBackdropColors(self, THEME.rowHoverBg, THEME.cardBorder) end
+        if e and type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            local dn = e.displayName or e.provider or ""
+            GameTooltip:AddLine((e.isOnline and "|cffffffff" or "|cff777777") .. dn .. (e.isOnline and " (Online)|r" or " (Offline)|r"))
+            GameTooltip:AddLine("Service: " .. tostring(e.title or ""), 1.0, 0.85, 0.25)
+            GameTooltip:AddLine("Category: " .. tostring(e.category or "") .. ((e.role and e.role ~= "All") and ("  |  Role: " .. e.role) or ""), 0.70, 0.82, 0.95)
+            if e.fee and e.fee ~= "" then GameTooltip:AddLine("Fee: " .. e.fee, 0.96, 0.82, 0.24) end
+            if e.note and e.note ~= "" then GameTooltip:AddLine("Note: " .. e.note, 0.82, 0.86, 0.92) end
+            if e.locationText and e.locationText ~= "" then GameTooltip:AddLine("Location: " .. e.locationText, 0.65, 0.75, 0.85) end
+            if e.isOnline then GameTooltip:AddLine("Right-click to whisper", 0.10, 0.85, 0.42)
+            else GameTooltip:AddLine("Provider is currently offline", 0.50, 0.55, 0.62) end
+            GameTooltip:Show()
+        end
+    end)
+    row:SetScript("OnLeave", function(self)
+        self._hovered = false
+        updateBackdropColors(self, ((self._rowIndex or 1) % 2 == 0) and THEME.rowEvenBg or THEME.rowOddBg, THEME.btnGhostBorder)
+        hideTooltip()
+    end)
+    return row
+end
+
+function NS.GetServiceScrollState()
+    local total = #((uiState.lastServiceQueryResult and uiState.lastServiceQueryResult.services) or {})
+    local off = clampOff(uiState.serviceScrollOffset, total, SERVICE_VISIBLE_ROWS)
+    return { offset = off, serviceScrollOffset = off, visibleRows = SERVICE_VISIBLE_ROWS, total = total, maxOffset = math.max(0, total - SERVICE_VISIBLE_ROWS), poolSize = #serviceRows }
+end
+
+function NS.RenderServiceList()
+    if not mainFrame or not mainFrame.serviceContent then return NS.GetServiceScrollState() end
+    local list = (uiState.lastServiceQueryResult and uiState.lastServiceQueryResult.services) or {}
+    local onlineCnt = (uiState.lastServiceQueryResult and uiState.lastServiceQueryResult.onlineCount) or 0
+    local total = #list
+    local off = clampOff(uiState.serviceScrollOffset, total, SERVICE_VISIBLE_ROWS)
+    uiState.serviceScrollOffset = off
+    local fV, lV = total > 0 and (off + 1) or 0, total > 0 and math.min(total, off + SERVICE_VISIBLE_ROWS) or 0
+    local catTitle = uiState.selectedServiceCategory or "All Services"
+    call(mainFrame.serviceHeaderLabel, "SetText", total > 0 and string.format("|cff94a3b8%s (%d-%d of %d)|r", catTitle, fV, lV, total) or ("|cff94a3b8" .. catTitle .. " (0)|r"))
+    call(mainFrame.serviceCountLabel, "SetText", string.format("%s%d online|r |cff64748b/ %d total|r", onlineCnt > 0 and "|cff22c55e" or "|cff64748b", onlineCnt, total))
+
+    local rowW = (call(mainFrame.serviceScrollbar, "UpdateState", total, SERVICE_VISIBLE_ROWS, off) == true) and 440 or 452
+    call(mainFrame.serviceEmptyText, total == 0 and "Show" or "Hide")
+    local roleColors = NS.SERVICE_ROLE_COLORS or { Tank = "38bdf8", Healer = "22c55e", DPS = "f59e0b" }
+    local visCnt = math.max(0, math.min(SERVICE_VISIBLE_ROWS, total - off))
+    for s = 1, SERVICE_VISIBLE_ROWS do
+        local row = serviceRows[s]
+        if s <= visCnt then
+            local e = list[off + s]
+            if not row then row = createServiceRow(mainFrame.serviceContent, s); serviceRows[s] = row end
+            row:SetWidth(rowW)
+            setTextureColor(row.statusDot, e.isOnline and THEME.statusOnline or THEME.statusOffline)
+            local star = e.isSpotlight and ((U.ICON_STAR or "*") .. " ") or ""
+            local roleTag = (e.role and e.role ~= "All") and (" |cff" .. (roleColors[e.role] or "94a3b8") .. "[" .. e.role .. "]|r") or ""
+            local catTag = " |cff7dd3fc[" .. tostring(e.category or "") .. "]|r"
+            if e.isOffline then
+                row.providerText:SetText(star .. "|cff777777" .. tostring(e.displayName or "") .. ((e.role and e.role ~= "All") and (" [" .. e.role .. "]") or "") .. " [" .. tostring(e.category or "") .. "]|r")
+                row.feeText:SetText(e.fee ~= "" and ("|cff64748b" .. e.fee .. "|r") or "")
+                row.titleText:SetText("|cff777777" .. tostring(e.title or "") .. (e.note ~= "" and (" - " .. e.note) or "") .. "|r")
+                row.locText:SetText("|cff64748bOffline|r")
+            else
+                row.providerText:SetText(star .. "|cffffffff" .. tostring(e.displayName or "") .. "|r" .. roleTag .. catTag)
+                row.feeText:SetText(e.fee ~= "" and ("|cffffd100" .. e.fee .. "|r") or "|cff64748bTip/Ask|r")
+                row.titleText:SetText("|cffe2e8f0" .. tostring(e.title or "") .. "|r" .. (e.note ~= "" and (" |cff94a3b8- " .. e.note .. "|r") or ""))
+                row.locText:SetText("|cff94a3b8" .. tostring(e.locationText or "Online") .. "|r")
+            end
+            row.entryData = e
+            row:Show()
+        elseif row then
+            row.entryData = nil; row:Hide()
+        end
+    end
+    mainFrame.serviceRows = serviceRows
+    return NS.GetServiceScrollState()
+end
+
+function NS.ScrollServices(delta)
+    local total = #((uiState.lastServiceQueryResult and uiState.lastServiceQueryResult.services) or {})
+    uiState.serviceScrollOffset = clampOff((uiState.serviceScrollOffset or 0) + (tonumber(delta) or 0), total, SERVICE_VISIBLE_ROWS)
+    NS.RenderServiceList()
+    return uiState.serviceScrollOffset
+end
+
 function NS.RefreshLeftColumn()
     if not mainFrame then return end
-    local function syncNav(btn, active, lbl) if btn then call(btn, "SetActive", active); btn:SetText((active and "|cffffd100" or "|cffcbd5e1") .. lbl .. "|r") end end
-    syncNav(mainFrame.professionsHeaderBtn, uiState.selectedProfession == nil, "All Professions")
-    for i = 1, #NS.PROFESSIONS do local p = NS.PROFESSIONS[i]; syncNav(mainFrame.professionButtons and mainFrame.professionButtons[p], uiState.selectedProfession == p, p) end
+    local isSvc = (uiState.activeMode == "services")
+    if isSvc then
+        NS.RenderServiceCategories()
+    else
+        local function syncNav(btn, active, lbl) if btn then call(btn, "SetActive", active); btn:SetText((active and "|cffffd100" or "|cffcbd5e1") .. lbl .. "|r") end end
+        syncNav(mainFrame.professionsHeaderBtn, uiState.selectedProfession == nil, "All Professions")
+        for i = 1, #NS.PROFESSIONS do local p = NS.PROFESSIONS[i]; syncNav(mainFrame.professionButtons and mainFrame.professionButtons[p], uiState.selectedProfession == p, p) end
+    end
 
     local card = mainFrame.profSpotlightCard; if not card then return end
-    local activeProf, spot, hdr = uiState.selectedProfession, nil, "PROFESSION SPOTLIGHT"
-    if activeProf then
-        hdr, spot = string.upper(activeProf) .. " SPOTLIGHT", NS.GetActiveProfessionSpotlight and NS.GetActiveProfessionSpotlight(activeProf)
+    local activeCat = isSvc and uiState.selectedServiceCategory or uiState.selectedProfession
+    local spot, hdr = nil, isSvc and "SERVICE SPOTLIGHT" or "PROFESSION SPOTLIGHT"
+    if activeCat then
+        hdr, spot = string.upper(activeCat) .. " SPOTLIGHT", NS.GetActiveProfessionSpotlight and NS.GetActiveProfessionSpotlight(activeCat)
     else
         local shard = NS.GetActiveShard and NS.GetActiveShard()
         if shard and type(shard.spotlights) == "table" then
-            for i = 1, #NS.PROFESSIONS do
-                local s = NS.GetActiveProfessionSpotlight and NS.GetActiveProfessionSpotlight(NS.PROFESSIONS[i])
-                if s then spot, hdr = s, string.upper(NS.PROFESSIONS[i]) .. " SPOTLIGHT"; break end
+            local catList = isSvc and (NS.SERVICE_CATEGORIES or {}) or (NS.PROFESSIONS or {})
+            for i = 1, #catList do
+                local s = NS.GetActiveProfessionSpotlight and NS.GetActiveProfessionSpotlight(catList[i])
+                if s then spot, hdr = s, string.upper(catList[i]) .. " SPOTLIGHT"; break end
             end
             if not spot and NS.GetActiveMainSpotlights then
-                local mains = NS.GetActiveMainSpotlights(); spot = mains[3] or mains[1]; if spot then hdr = "FEATURED CRAFTER" end
+                local mains = NS.GetActiveMainSpotlights(); spot = mains[3] or mains[1]
+                if spot then hdr = isSvc and "FEATURED PROVIDER" or "FEATURED CRAFTER" end
             end
         end
     end
     card.titleText:SetText("|cffffd100" .. hdr .. "|r"); card.spotlightData = spot
     if spot then
         local shard = NS.GetActiveShard and NS.GetActiveShard()
-        local st, dn = NS.GetCrafterStatus(shard and shard.crafters[spot.norm]), (NS.FormatDisplayName and NS.FormatDisplayName(spot.norm)) or spot.player
+        local provRec = isSvc and shard and shard.services and shard.services[spot.norm] or nil
+        local crRec = shard and shard.crafters and shard.crafters[spot.norm] or nil
+        local st = NS.GetCrafterStatus(crRec or provRec)
+        local dn = (NS.FormatDisplayName and NS.FormatDisplayName(spot.norm)) or spot.player
         card.playerText:SetText(NS.FormatStatusIndicator(st, true) .. " |cfff1f5f9" .. dn .. "|r")
-        card.profText:SetText("|cff7dd3fc" .. tostring(spot.profession or activeProf or "") .. "|r")
+        card.profText:SetText("|cff7dd3fc" .. tostring(spot.profession or activeCat or "") .. "|r")
         card.noteText:SetText("|cff94a3b8" .. tostring(spot.note or "") .. "|r")
         call(card.actionBtn, "SetActiveStyle", st ~= "offline"); setButtonEnabled(card.actionBtn, true)
-        card.actionBtn:SetText(st ~= "offline" and "Whisper / Inspect" or "Inspect Crafter")
+        card.actionBtn:SetText(st ~= "offline" and "Whisper / Inspect" or (isSvc and "Inspect Provider" or "Inspect Crafter"))
         card.actionBtn:SetScript("OnClick", function()
-            if st ~= "offline" then NS.PrefillWhisper(spot.norm, spot.profession) else searchCrafter(dn, false) end
+            if st ~= "offline" then
+                if isSvc and type(NS.PrefillServiceWhisper) == "function" then NS.PrefillServiceWhisper(spot.norm, spot.profession)
+                else NS.PrefillWhisper(spot.norm, spot.profession) end
+            elseif isSvc then searchServiceProvider(dn, false)
+            else searchCrafter(dn, false) end
         end)
     else
-        card.playerText:SetText("|cff64748bNo spotlight set|r"); card.profText:SetText("|cff94a3b8" .. tostring(activeProf or "Select a profession") .. "|r")
+        card.playerText:SetText("|cff64748bNo spotlight set|r")
+        card.profText:SetText("|cff94a3b8" .. tostring(activeCat or (isSvc and "Select a service category" or "Select a profession")) .. "|r")
         card.noteText:SetText(""); call(card.actionBtn, "SetActiveStyle", false); card.actionBtn:SetText("|cff64748bWhisper / Inspect|r")
         setButtonEnabled(card.actionBtn, false); card.actionBtn:SetScript("OnClick", nil)
     end
@@ -511,8 +698,6 @@ function NS.RefreshRightColumn()
     end
 end
 
-local function clampOff(cur, total, vis) return math.max(0, math.min(cur or 0, math.max(0, total - vis))) end
-local function getEffCrafterVis() return math.max(1, math.min(CRAFTER_VISIBLE_ROWS, uiState.crafterVisibleRows or CRAFTER_VISIBLE_ROWS)) end
 
 function NS.GetRecipeScrollState()
     local total = #((uiState.lastQueryResult and uiState.lastQueryResult.recipes) or {})
@@ -704,7 +889,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "0.9.0")
+    local cur = tostring(NS.VERSION or "1.0.0")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end
@@ -715,11 +900,123 @@ local function updateLevelQualityResetButton()
     if mainFrame and mainFrame.levelResetBtn then call(mainFrame.levelResetBtn, ((uiState.minLevel or 1) > 1 or (uiState.maxLevel or 60) < 60 or uiState.qualityFilter ~= nil) and "Show" or "Hide") end
 end
 
+function NS.GetActiveMode() return uiState.activeMode == "services" and "services" or "professions" end
+
+function NS.ApplyActiveModeLayout()
+    if not mainFrame then return end
+    local isSvc = (NS.GetActiveMode() == "services")
+    if mainFrame.modeProfessionsBtn then
+        call(mainFrame.modeProfessionsBtn, "SetActive", not isSvc)
+        mainFrame.modeProfessionsBtn:SetText((not isSvc and "|cffffd100" or "|cffcbd5e1") .. "Professions|r")
+    end
+    if mainFrame.modeServicesBtn then
+        call(mainFrame.modeServicesBtn, "SetActive", isSvc)
+        mainFrame.modeServicesBtn:SetText((isSvc and "|cffffd100" or "|cffcbd5e1") .. "Services|r")
+    end
+    call(mainFrame.sidebarCard, isSvc and "Hide" or "Show")
+    call(mainFrame.servicesSidebarCard, isSvc and "Show" or "Hide")
+
+    local anyOverlay = uiState.settingsOpen or uiState.tipsOpen or uiState.linkerOpen or uiState.adminOpen or uiState.serviceLinkerOpen
+    if not anyOverlay then
+        call(mainFrame.searchBarContainer, isSvc and "Hide" or "Show")
+        call(mainFrame.filterBar, isSvc and "Hide" or "Show")
+        call(mainFrame.levelFilterBar, isSvc and "Hide" or "Show")
+        call(mainFrame.centerDirPanel, isSvc and "Hide" or "Show")
+        call(mainFrame.servicesCenterPanel, isSvc and "Show" or "Hide")
+    end
+end
+
+function NS.SetActiveMode(mode)
+    local nextMode = (tostring(mode or ""):lower() == "services") and "services" or "professions"
+    uiState.activeMode = nextMode
+    if mainFrame then
+        uiState.settingsOpen, uiState.tipsOpen, uiState.linkerOpen, uiState.adminOpen, uiState.serviceLinkerOpen = false, false, false, false, false
+        call(mainFrame.settingsPanel, "Hide"); call(mainFrame.tipsPanel, "Hide"); call(mainFrame.linkerPanel, "Hide")
+        call(mainFrame.adminPanel, "Hide"); call(mainFrame.serviceLinkerPanel, "Hide")
+        call(mainFrame.searchScopeMenu, "Hide"); call(mainFrame.qualityFilterMenu, "Hide")
+        NS.ApplyActiveModeLayout()
+        NS.RefreshDirectory()
+    end
+    return nextMode
+end
+
+function NS.RefreshServicesView()
+    if not mainFrame or not mainFrame.servicesCenterPanel then return { services = {}, totalServices = 0, onlineCount = 0 } end
+    local sQuery = uiState.serviceQuery or ""
+    if mainFrame.serviceSearchBox and type(mainFrame.serviceSearchBox.GetText) == "function" then
+        sQuery = mainFrame.serviceSearchBox:GetText() or ""
+        uiState.serviceQuery = sQuery
+    end
+    call(mainFrame.serviceSearchClearBtn, sQuery ~= "" and "Show" or "Hide")
+    if mainFrame.serviceOnlineOnlyBtn then
+        call(mainFrame.serviceOnlineOnlyBtn, "SetActiveStyle", uiState.serviceOnlineOnly == true)
+        mainFrame.serviceOnlineOnlyBtn:SetText(uiState.serviceOnlineOnly and "Online Only: ON" or "Online Only: OFF")
+    end
+    local role = NS.NormalizeServiceRole and NS.NormalizeServiceRole(uiState.serviceRoleFilter) or (uiState.serviceRoleFilter or "All")
+    uiState.serviceRoleFilter = role
+    if mainFrame.serviceRoleBtn then
+        call(mainFrame.serviceRoleBtn, "SetActiveStyle", role ~= "All")
+        mainFrame.serviceRoleBtn:SetText("Role: " .. role)
+    end
+    call(mainFrame.serviceSortBtn, "SetText", SORT_LABELS[uiState.serviceSortMode] or "Sort: Online First")
+    call(mainFrame.serviceAddBtn, "SetActive", uiState.serviceLinkerOpen == true)
+
+    local sSig = table.concat({ sQuery, tostring(uiState.selectedServiceCategory or ""), role, tostring(uiState.serviceOnlineOnly == true), tostring(uiState.serviceSortMode or "online_first") }, "|")
+    if uiState.lastServiceFilterSig ~= sSig then uiState.serviceScrollOffset, uiState.lastServiceFilterSig = 0, sSig end
+
+    local res = (type(NS.QueryServices) == "function" and NS.QueryServices({
+        category = uiState.selectedServiceCategory,
+        role = role,
+        onlineOnly = uiState.serviceOnlineOnly,
+        query = sQuery,
+        sortMode = uiState.serviceSortMode,
+    })) or { services = {}, totalServices = 0, onlineCount = 0 }
+    uiState.lastServiceQueryResult, mainFrame.lastServiceQueryResult = res, res
+    NS.RenderServiceList()
+    return res
+end
+
+function NS.SelectServiceCategory(cat)
+    if cat == nil or cat == "" or tostring(cat):lower() == "all" then uiState.selectedServiceCategory = nil
+    else uiState.selectedServiceCategory = (NS.NormalizeServiceCategory and NS.NormalizeServiceCategory(cat)) or tostring(cat) end
+    uiState.activeMode = "services"
+    if uiState.settingsOpen and NS.ToggleSettingsPanel then NS.ToggleSettingsPanel(false) end
+    if uiState.tipsOpen and NS.ToggleTipsPanel then NS.ToggleTipsPanel(false) end
+    if uiState.serviceLinkerOpen and NS.ToggleServiceLinkerPanel then NS.ToggleServiceLinkerPanel(false) end
+    NS.ApplyActiveModeLayout()
+    return NS.RefreshDirectory()
+end
+
+function NS.SetServiceRole(role)
+    local norm = (NS.NormalizeServiceRole and NS.NormalizeServiceRole(role)) or "All"
+    uiState.serviceRoleFilter = norm
+    NS.RefreshDirectory()
+    return norm
+end
+
+function NS.CycleServiceRole()
+    local roles = NS.SERVICE_ROLES or { "All", "Tank", "Healer", "DPS" }
+    local nextIdx = 1
+    for i = 1, #roles do if roles[i] == uiState.serviceRoleFilter then nextIdx = (i % #roles) + 1; break end end
+    return NS.SetServiceRole(roles[nextIdx])
+end
+
+function NS.SetServiceOnlineOnly(flag) uiState.serviceOnlineOnly = (flag == true); return NS.RefreshDirectory() end
+
+function NS.CycleServiceSortMode()
+    local nextIdx = 1
+    for i = 1, #SORT_MODES do if SORT_MODES[i] == uiState.serviceSortMode then nextIdx = (i % #SORT_MODES) + 1; break end end
+    uiState.serviceSortMode = SORT_MODES[nextIdx]
+    NS.RefreshDirectory()
+    return uiState.serviceSortMode
+end
+
 function NS.RefreshDirectory()
     if not mainFrame then return { recipes = {}, matchedPlayers = {}, totalRecipes = 0 } end
     call(mainFrame.TitleText, "SetText", "|cffffd100ZT-realm-dir|r")
     call(mainFrame.shardBadgeText, "SetText", "|cffcbd5e1" .. ((NS.FormatShardLabel and NS.FormatShardLabel()) or "Normal - Horde") .. "|r")
-    NS.RefreshVersionText(); call(mainFrame.searchScopeBtn, "SetText", formatScopeButtonLabel(uiState.searchScope))
+    NS.RefreshVersionText(); NS.ApplyActiveModeLayout()
+    call(mainFrame.searchScopeBtn, "SetText", formatScopeButtonLabel(uiState.searchScope))
     if mainFrame.searchScopeOptionButtons then
         for i = 1, #NS.SEARCH_SCOPES do call(mainFrame.searchScopeOptionButtons[NS.SEARCH_SCOPES[i]], "SetActive", NS.SEARCH_SCOPES[i] == (uiState.searchScope or "all")) end
     end
@@ -728,7 +1025,14 @@ function NS.RefreshDirectory()
     call(mainFrame.linkerToggleBtn, "SetActive", uiState.linkerOpen == true); call(mainFrame.adminToggleBtn, "SetActive", uiState.adminOpen == true)
     call(mainFrame.settingsBtn, "SetActive", uiState.settingsOpen == true); call(mainFrame.tipsBtn, "SetActive", uiState.tipsOpen == true)
     if uiState.tipsOpen and type(NS.RefreshTipsPanel) == "function" then NS.RefreshTipsPanel() end
+    if uiState.serviceLinkerOpen and type(NS.RefreshServiceLinkerPanel) == "function" then NS.RefreshServiceLinkerPanel() end
     updateLevelQualityResetButton()
+
+    if NS.GetActiveMode() == "services" then
+        local sRes = NS.RefreshServicesView()
+        NS.RefreshLeftColumn(); NS.RefreshRightColumn()
+        return sRes
+    end
 
     local query = uiState.query or ""
     if mainFrame.searchBox and type(mainFrame.searchBox.GetText) == "function" then query = mainFrame.searchBox:GetText() or ""; uiState.query = query end
@@ -819,17 +1123,31 @@ end
 
 local function buildLeftColumn(f)
     f.leftColumn = place(makeBox(f, 180, 482), "TOPLEFT", f, "TOPLEFT", 12, -46)
-    f.sidebarCard = place(NS.CreateElevatedCard(f.leftColumn, 180, 288, nil), "TOPLEFT", f.leftColumn, "TOPLEFT", 0, 0)
-    place(addText(f.sidebarCard, "GameFontNormalSmall", "|cff94a3b8PROFESSIONS|r"), "TOPLEFT", f.sidebarCard, "TOPLEFT", 10, -8)
-    f.professionsHeaderBtn = place(makeBtn(f.sidebarCard, 166, 28, "nav", "|cffffd100All Professions|r", function() NS.SelectProfession(nil) end), "TOPLEFT", f.sidebarCard, "TOPLEFT", 7, -24)
-    f.professionsHeaderBtn:SetIcon(PROFESSION_ICONS.All); f.professionsHeaderBtn:SetActive(true); addDivider(f.sidebarCard, -56, 10)
+
+    f.modeSwitcherBar = place(makeBox(f.leftColumn, 180, 26), "TOPLEFT", f.leftColumn, "TOPLEFT", 0, 0)
+    f.modeProfessionsBtn = place(makeBtn(f.modeSwitcherBar, 88, 24, "pill", "|cffffd100Professions|r", function() NS.SetActiveMode("professions") end), "LEFT", f.modeSwitcherBar, "LEFT", 0, 0)
+    f.modeProfessionsBtn:SetActive(true)
+    f.modeServicesBtn = place(makeBtn(f.modeSwitcherBar, 88, 24, "pill", "|cffcbd5e1Services|r", function() NS.SetActiveMode("services") end), "LEFT", f.modeProfessionsBtn, "RIGHT", 4, 0)
+
+    f.sidebarCard = place(NS.CreateElevatedCard(f.leftColumn, 180, 272, nil), "TOPLEFT", f.leftColumn, "TOPLEFT", 0, -30)
+    place(addText(f.sidebarCard, "GameFontNormalSmall", "|cff94a3b8PROFESSIONS|r"), "TOPLEFT", f.sidebarCard, "TOPLEFT", 10, -6)
+    f.professionsHeaderBtn = place(makeBtn(f.sidebarCard, 166, 26, "nav", "|cffffd100All Professions|r", function() NS.SelectProfession(nil) end), "TOPLEFT", f.sidebarCard, "TOPLEFT", 7, -21)
+    f.professionsHeaderBtn:SetIcon(PROFESSION_ICONS.All); f.professionsHeaderBtn:SetActive(true); addDivider(f.sidebarCard, -50, 10)
     f.professionButtons = {}
     for i = 1, #NS.PROFESSIONS do
         local p = NS.PROFESSIONS[i]
-        local b = place(makeBtn(f.sidebarCard, 166, 28, "nav", "|cffcbd5e1" .. p .. "|r", function() NS.SelectProfession(p) end), "TOPLEFT", f.sidebarCard, "TOPLEFT", 7, -(62 + (i - 1) * 31))
+        local b = place(makeBtn(f.sidebarCard, 166, 26, "nav", "|cffcbd5e1" .. p .. "|r", function() NS.SelectProfession(p) end), "TOPLEFT", f.sidebarCard, "TOPLEFT", 7, -(55 + (i - 1) * 29))
         b:SetIcon(PROFESSION_ICONS[p] or PROFESSION_ICONS.All); f.professionButtons[p], f.professionButtons[i] = b, b
     end
-    local psc = place(NS.CreateElevatedCard(f.leftColumn, 180, 184, "top"), "BOTTOMLEFT", f.leftColumn, "BOTTOMLEFT", 0, 0); f.profSpotlightCard = psc
+
+    f.servicesSidebarCard = place(NS.CreateElevatedCard(f.leftColumn, 180, 272, nil), "TOPLEFT", f.leftColumn, "TOPLEFT", 0, -30)
+    place(addText(f.servicesSidebarCard, "GameFontNormalSmall", "|cff94a3b8SERVICES|r"), "TOPLEFT", f.servicesSidebarCard, "TOPLEFT", 10, -6)
+    f.serviceCatScroll, f.serviceCatContent, f.serviceCatScrollbar = makeScrollViewport(f.servicesSidebarCard, 172, 244, 4, -22,
+        function(_, d) NS.ScrollServiceCategories(-(d or 0)) end,
+        function(off) uiState.serviceCatScrollOffset = clampOff(off, #getServiceCategoryItems(), SERVICE_CAT_VISIBLE_ROWS); NS.RenderServiceCategories() end)
+    f.servicesSidebarCard:Hide()
+
+    local psc = place(NS.CreateElevatedCard(f.leftColumn, 180, 172, "top"), "BOTTOMLEFT", f.leftColumn, "BOTTOMLEFT", 0, 0); f.profSpotlightCard = psc
     psc.titleText = place(addText(psc, "GameFontNormalSmall", "", "LEFT"), "TOPLEFT", psc, "TOPLEFT", 10, -10, "RIGHT", psc, "RIGHT", -10, 0)
     psc.playerText = place(addText(psc, "GameFontHighlightSmall", "", "LEFT"), "TOPLEFT", psc.titleText, "BOTTOMLEFT", 0, -8, "RIGHT", psc, "RIGHT", -10, 0)
     psc.profText = place(addText(psc, "GameFontNormalSmall", "", "LEFT"), "TOPLEFT", psc.playerText, "BOTTOMLEFT", 0, -5, "RIGHT", psc, "RIGHT", -10, 0)
@@ -953,6 +1271,30 @@ local function buildCenterColumn(f)
         if self._recipeEntry and type(NS.GetRecipeHyperlink) == "function" and type(NS.InsertLinkIntoChat) == "function" then NS.InsertLinkIntoChat(NS.GetRecipeHyperlink(self._recipeEntry)) end
     end), "LEFT", f.auctionatorShopBtn, "RIGHT", 6, 0); setButtonEnabled(f.linkRecipeChatBtn, false)
     f.auctionatorStatusText = place(addText(f.crafterActionBar, "GameFontHighlightSmall", "", "LEFT", true), "LEFT", f.linkRecipeChatBtn, "RIGHT", 8, 0, "RIGHT", f.crafterActionBar, "RIGHT", 0, 0); f.auctionatorStatusText:SetHeight(16)
+
+    -- Services Center Panel (Hidden by default; shown when activeMode == "services")
+    f.servicesCenterPanel = place(makeBox(f.centerColumn, 468, 482), "TOPLEFT", f.centerColumn, "TOPLEFT", 0, 0)
+    f.serviceSearchBar = place(makeBox(f.servicesCenterPanel, 468, 26, THEME.searchBg, THEME.insetBorder), "TOPLEFT", f.servicesCenterPanel, "TOPLEFT", 0, 0)
+    f.serviceSearchBox = place(NS.CreateModernInput(f.serviceSearchBar, 438, 24, "Search services, players, roles, zones, or fees...", { borderless = true, focusFrame = f.serviceSearchBar, rightInset = 24 }), "LEFT", f.serviceSearchBar, "LEFT", 2, 0)
+    f.serviceSearchBox._onTextChanged = function() NS.RefreshDirectory() end
+    f.serviceSearchClearBtn = place(makeBtn(f.serviceSearchBar, 22, 22, "ghost", "|cff94a3b8X|r", function() f.serviceSearchBox:SetText(""); call(f.serviceSearchBox, "ClearFocus") end), "RIGHT", f.serviceSearchBar, "RIGHT", -4, 0)
+    f.serviceSearchClearBtn:Hide()
+
+    f.serviceFilterBar = place(makeBox(f.servicesCenterPanel, 468, 24), "TOPLEFT", f.servicesCenterPanel, "TOPLEFT", 0, -30)
+    f.serviceOnlineOnlyBtn = place(makeBtn(f.serviceFilterBar, 112, 22, "pill", "Online Only: OFF", function() NS.SetServiceOnlineOnly(not uiState.serviceOnlineOnly) end), "LEFT", f.serviceFilterBar, "LEFT", 0, 0)
+    f.serviceRoleBtn = place(makeBtn(f.serviceFilterBar, 96, 22, "pill", "Role: All", function() NS.CycleServiceRole() end), "LEFT", f.serviceOnlineOnlyBtn, "RIGHT", 6, 0)
+    f.serviceSortBtn = place(makeBtn(f.serviceFilterBar, 118, 22, "pill", "Sort: Online First", function() NS.CycleServiceSortMode() end), "LEFT", f.serviceRoleBtn, "RIGHT", 6, 0)
+    f.serviceAddBtn = place(makeBtn(f.serviceFilterBar, 124, 22, "default", "+ List My Service", function() if NS.ToggleServiceLinkerPanel then NS.ToggleServiceLinkerPanel() end end), "LEFT", f.serviceSortBtn, "RIGHT", 6, 0)
+
+    f.serviceListCard = place(NS.CreateElevatedCard(f.servicesCenterPanel, 468, 424, nil), "TOPLEFT", f.servicesCenterPanel, "TOPLEFT", 0, -58)
+    f.serviceHeaderLabel = place(addText(f.serviceListCard, "GameFontNormalSmall", "|cff94a3b8All Services (0)|r"), "TOPLEFT", f.serviceListCard, "TOPLEFT", 10, -5)
+    f.serviceCountLabel = place(addText(f.serviceListCard, "GameFontHighlightSmall", "|cff64748b0 online / 0 total|r", "RIGHT"), "TOPRIGHT", f.serviceListCard, "TOPRIGHT", -10, -5)
+    addDivider(f.serviceListCard, -22, 8)
+    f.serviceScroll, f.serviceContent, f.serviceScrollbar = makeScrollViewport(f.serviceListCard, 454, 394, 7, -26,
+        function(_, d) NS.ScrollServices(-(d or 0) * 2) end,
+        function(off) uiState.serviceScrollOffset = clampOff(off, #((uiState.lastServiceQueryResult and uiState.lastServiceQueryResult.services) or {}), SERVICE_VISIBLE_ROWS); NS.RenderServiceList() end)
+    f.serviceEmptyText = place(addText(f.serviceContent, "GameFontHighlightSmall", "|cff94a3b8No services listed in this category yet. Click '+ List My Service' to post yours!|r"), "CENTER", f.serviceContent, "CENTER", 0, 0)
+    f.servicesCenterPanel:Hide()
 end
 
 local function buildRightColumn(f)
@@ -988,11 +1330,12 @@ end
 
 function NS.BuildUI(forceRebuild)
     if mainFrame and not forceRebuild then return mainFrame end
-    recipeRows, crafterRows = {}, {}
-    uiState.linkerOpen, uiState.adminOpen, uiState.settingsOpen, uiState.tipsOpen = false, false, false, false
+    recipeRows, crafterRows, serviceRows, serviceCatRows = {}, {}, {}, {}
+    uiState.linkerOpen, uiState.adminOpen, uiState.settingsOpen, uiState.tipsOpen, uiState.serviceLinkerOpen = false, false, false, false, false
     uiState.tipsSubTab, uiState.tipsScrollOffset, uiState.tipsAdminScrollOffset = "mine", 0, 0
     uiState.minLevel, uiState.maxLevel, uiState.linkerRecipeFocused = 1, 60, false
     uiState.recipeScrollOffset, uiState.crafterScrollOffset, uiState.lastFilterSig, uiState.lastStatusRecipe = 0, 0, nil, nil
+    uiState.serviceScrollOffset, uiState.serviceCatScrollOffset, uiState.lastServiceFilterSig = 0, 0, nil
 
     local f = makeBox(UIParent, 900, 540, THEME.windowBg, THEME.windowBorder, "Frame", "ZTRealmDirFrame")
     f:SetPoint("CENTER"); f:SetMovable(true); f:EnableMouse(true); f:SetClampedToScreen(true); f:RegisterForDrag("LeftButton")
@@ -1008,6 +1351,7 @@ function NS.BuildUI(forceRebuild)
     f:SetScript("OnHide", function() call(f.searchScopeMenu, "Hide"); call(f.qualityFilterMenu, "Hide") end)
     f:Hide()
     mainFrame, NS.MainFrame = f, f
+    NS.ApplyActiveModeLayout()
     NS.InstallLinkHook(); NS.BuildMinimapButton(false); NS.RefreshMyProfessionButtons()
     return f
 end

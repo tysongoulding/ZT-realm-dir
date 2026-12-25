@@ -59,8 +59,8 @@ function NS.CompareSemVer(a, b)
     return 0
 end
 
-function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "0.9.0" end
-function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "0.9.0") > 0 end
+function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.0.0" end
+function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.0.0") > 0 end
 
 local function sanitizeRecipeName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~;]", "-") end
 local function sanitizeReagentName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~*;]", "-") end
@@ -99,7 +99,7 @@ end
 
 local function ensureShardStructure(shard, shardKey)
     shard.shardKey = shardKey
-    ensureTables(shard, { "crafters", "recipes", "spotlights", "adminTips", "settings" })
+    ensureTables(shard, { "crafters", "recipes", "services", "spotlights", "adminTips", "settings" })
     ensureTables(shard.spotlights, { "main", "byProfession", "newRecipes" })
     if type(shard.spotVersion) ~= "number" then shard.spotVersion = 0 end
     if type(shard.dataRev) ~= "number" then shard.dataRev = 0 end
@@ -114,7 +114,7 @@ end
 function NS.EnsureCharDB()
     if type(ZTRealmDirCharDB) ~= "table" then ZTRealmDirCharDB = {} end
     local c = ZTRealmDirCharDB
-    ensureTables(c, { "professions", "linkedRecipes", "tips", "pendingTipReports", "createdByRecipe", "craftedLog" })
+    ensureTables(c, { "professions", "linkedRecipes", "myServices", "tips", "pendingTipReports", "createdByRecipe", "craftedLog" })
     if type(c.catalogHash) ~= "string" then c.catalogHash = "" end
     if type(c.catalogRev) ~= "number" then c.catalogRev = 0 end
     if type(c.lastFullScan) ~= "number" then c.lastFullScan = 0 end
@@ -683,7 +683,7 @@ end
 
 local function formatHB(hash, rev)
     local mapID, x, y = NS.GetPlayerLocation()
-    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "0.9.0"))
+    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.0.0"))
 end
 
 function NS.SendHeartbeat(immediate)
@@ -699,7 +699,12 @@ end
 function NS.SendLogout()
     NS.EnsureDB()
     local me = NS.GetLocalPlayerKey()
-    if me then local rec, shard = ensureCrafterRecord(me); rec.online, rec.lastLogout = false, nowTime(); NS.TouchShardData(shard) end
+    if me then
+        local rec, shard = ensureCrafterRecord(me)
+        rec.online, rec.lastLogout = false, nowTime()
+        if NS.SyncServicePresence then NS.SyncServicePresence(me, false, rec.lastLogout) end
+        NS.TouchShardData(shard)
+    end
     return forEachBroadcastTarget(function(ct, tgt) rawSendAddonMessage("BYE:", ct, tgt); return true end)
 end
 
@@ -925,6 +930,9 @@ function NS.ReconcileGuildRoster(now)
             else rec.online = false end
             if prev ~= rec.online then updated = updated + 1 end
         end
+        if norm and type(shard.services) == "table" and type(shard.services[norm]) == "table" and NS.SyncServicePresence then
+            if NS.SyncServicePresence(norm, isOnline == true, t, nil, nil, nil, isOnline and zone or nil) then updated = updated + 1 end
+        end
     end
     if updated > 0 then notifyUpdated(shard) end
     return updated
@@ -1057,10 +1065,12 @@ function NS.ParseStructuredSpotlights(rawStr, now)
                 local player, exp = trim(f[2] or ""), tonumber(f[6]) or 0
                 local norm = NS.NormalizeName(player)
                 if norm and not isExpired(exp, t) then
-                    out.main[tonumber(slotNum)] = { player = player, norm = norm, profession = NS.NormalizeProfession(f[3] or "") or trim(f[3] or ""), topRecipes = parseTopRecipes(f[4] or ""), note = trim(f[5] or ""), expires = exp }
+                    local spotCat = (NS.NormalizeSpotlightCategory and NS.NormalizeSpotlightCategory(f[3] or "")) or NS.NormalizeProfession(f[3] or "") or trim(f[3] or "")
+                    out.main[tonumber(slotNum)] = { player = player, norm = norm, profession = spotCat, topRecipes = parseTopRecipes(f[4] or ""), note = trim(f[5] or ""), expires = exp }
                 end
             elseif kind == "P" then
-                local prof, player, exp = NS.NormalizeProfession(f[2] or "") or trim(f[2] or ""), trim(f[3] or ""), tonumber(f[5]) or 0
+                local prof = (NS.NormalizeSpotlightCategory and NS.NormalizeSpotlightCategory(f[2] or "")) or NS.NormalizeProfession(f[2] or "") or trim(f[2] or "")
+                local player, exp = trim(f[3] or ""), tonumber(f[5]) or 0
                 local norm = NS.NormalizeName(player)
                 if prof ~= "" and norm and not isExpired(exp, t) then
                     out.byProfession[prof] = { player = player, norm = norm, profession = prof, note = trim(f[4] or ""), expires = exp }
@@ -1110,7 +1120,7 @@ end
 function NS.GetActiveProfessionSpotlight(prof, now)
     local shard, t = NS.GetActiveShard(), now or nowTime()
     if type(prof) ~= "string" or trim(prof) == "" then return nil end
-    local normProf = NS.NormalizeProfession(prof) or trim(prof)
+    local normProf = (NS.NormalizeSpotlightCategory and NS.NormalizeSpotlightCategory(prof)) or NS.NormalizeProfession(prof) or trim(prof)
     local entry = shard.spotlights.byProfession[normProf]
     if not entry then
         local lower = normProf:lower()
@@ -1170,15 +1180,16 @@ function NS.SetMainSpotlight(slot, entry)
     if type(entry) ~= "table" or type(entry.player) ~= "string" or trim(entry.player) == "" then return false, "Main spotlight entry requires a valid player name." end
     local norm = NS.NormalizeName(entry.player)
     if not norm then return false, "Invalid player name." end
-    shard.spotlights.main[s] = { player = trim(entry.player), norm = norm, profession = NS.NormalizeProfession(entry.profession) or trim(entry.profession or ""), topRecipes = parseTopRecipes(entry.topRecipes), note = sanitizeSpotField(entry.note or ""), expires = tonumber(entry.expires) or 0 }
+    local spotCat = (NS.NormalizeSpotlightCategory and NS.NormalizeSpotlightCategory(entry.profession)) or NS.NormalizeProfession(entry.profession) or trim(entry.profession or "")
+    shard.spotlights.main[s] = { player = trim(entry.player), norm = norm, profession = spotCat, topRecipes = parseTopRecipes(entry.topRecipes), note = sanitizeSpotField(entry.note or ""), expires = tonumber(entry.expires) or 0 }
     notifyUpdated(shard)
     return true, shard.spotlights.main[s]
 end
 
 function NS.SetProfessionSpotlight(prof, entry)
     local ok, err = requireAdmin(); if not ok then return false, err end
-    local normProf = NS.NormalizeProfession(prof)
-    if not normProf or normProf == "" then return false, "Valid profession required." end
+    local normProf = (NS.NormalizeSpotlightCategory and NS.NormalizeSpotlightCategory(prof)) or NS.NormalizeProfession(prof)
+    if not normProf or normProf == "" then return false, "Valid profession or service category required." end
     local shard = NS.GetActiveShard()
     if entry == nil then shard.spotlights.byProfession[normProf] = nil; notifyUpdated(shard); return true end
     if type(entry) ~= "table" or type(entry.player) ~= "string" or trim(entry.player) == "" then return false, "Profession spotlight entry requires a valid player name." end
@@ -1437,6 +1448,9 @@ function NS.ExecutePendingDirectoryReply(normSender)
             if NS.EnqueuePacket(pkt, "WHISPER", entry.target, "CREC:" .. cand.norm .. ":" .. j) then queuedCount = queuedCount + 1 else break end
         end
     end
+    if NS.EnqueueServicesRelay then
+        queuedCount = queuedCount + (NS.EnqueueServicesRelay(entry.target, NS.MAX_RELAY_CRAFTERS or MAX_RELAY_CRAFTERS) or 0)
+    end
     return true, queuedCount
 end
 
@@ -1558,7 +1572,7 @@ local HANDLERS = {
         recordActivePeer(ctx.normSender, ctx.now)
         if verStr and verStr ~= "" then
             local _, _, _, canonVer = parseSemVer(verStr)
-            if canonVer and NS.CompareSemVer(canonVer, NS.VERSION or "0.9.0") > 0 and ((not latestSeenVersion) or NS.CompareSemVer(canonVer, latestSeenVersion) > 0) then
+            if canonVer and NS.CompareSemVer(canonVer, NS.VERSION or "1.0.0") > 0 and ((not latestSeenVersion) or NS.CompareSemVer(canonVer, latestSeenVersion) > 0) then
                 latestSeenVersion = canonVer
             end
         end
@@ -1567,6 +1581,7 @@ local HANDLERS = {
         rec.source, rec.localOnly, rec.tradeExpired, rec.online = "addon", nil, nil, true
         rec.zoneID, rec.x, rec.y, rec.lastSeen = tonumber(mapStr) or 0, tonumber(xStr) or 0, tonumber(yStr) or 0, ctx.now
         rec.catalogRev = tonumber(revStr) or rec.catalogRev or 0
+        if NS.SyncServicePresence then NS.SyncServicePresence(ctx.normSender, true, ctx.now, rec.zoneID, rec.x, rec.y, rec.zoneName) end
         local incHash = trim(hashStr or "")
         if incHash ~= "" then
             rec.advertisedHash = incHash
@@ -1582,8 +1597,11 @@ local HANDLERS = {
     BYE = function(body, ctx)
         if body ~= "" then return false end
         activePeersSeen[ctx.normSender] = nil
+        local changed = false
         local rec = ctx.shard.crafters[ctx.normSender]
-        if type(rec) == "table" then rec.online, rec.lastLogout = false, ctx.now; notifyUpdated(ctx.shard) end
+        if type(rec) == "table" then rec.online, rec.lastLogout, changed = false, ctx.now, true end
+        if NS.SyncServicePresence and NS.SyncServicePresence(ctx.normSender, false, ctx.now) then changed = true end
+        if changed then notifyUpdated(ctx.shard) end
         if NS.IsAdmin(ctx.sender) and NS.OnShardAdminOffline then NS.OnShardAdminOffline(ctx.sender) end
         return true
     end,
@@ -1594,6 +1612,7 @@ local HANDLERS = {
         if checkDebounce(lastIncomingNeedBySender, ctx.normSender, ctx.now, SENDER_DEBOUNCE_WINDOW) then return true end
         local catalog = NS.GetLocalCatalog()
         if hasAnyKey(catalog) then queueCatalogEntries(catalog, "WHISPER", ctx.sender) end
+        if NS.BroadcastMyServices then NS.BroadcastMyServices("WHISPER", ctx.sender) end
         return true
     end,
     REQ = function(body, ctx)
@@ -1612,7 +1631,8 @@ local HANDLERS = {
         recordActivePeer(ctx.normSender, ctx.now)
         if ctx.normSender == ctx.me or checkDebounce(lastIncomingDreqBySender, ctx.normSender, ctx.now, SENDER_DEBOUNCE_WINDOW) then return true end
         local peerCnt, peerSpotVer, localCnt = tonumber(cStr) or 0, tonumber(sStr) or 0, countShardCraftersWithRecipes(ctx.shard)
-        if localCnt > peerCnt or hasValidUnexpiredSignedSpot(ctx.shard, ctx.shardKey, peerSpotVer, ctx.now) then
+        local hasRelServices = (peerCnt == 0 and NS.CountShardServiceProviders and NS.CountShardServiceProviders(ctx.shard) > 0)
+        if localCnt > peerCnt or hasRelServices or hasValidUnexpiredSignedSpot(ctx.shard, ctx.shardKey, peerSpotVer, ctx.now) then
             scheduleDirectoryReply(ctx.sender, ctx.normSender, peerCnt, peerSpotVer, localCnt, ctx.now)
         end
         return true
@@ -1706,6 +1726,8 @@ local HANDLERS = {
         end
         return ok == true
     end,
+    SVC = function(body, ctx) return NS.HandleServicePacket and NS.HandleServicePacket(body, ctx.sender, ctx.channel) == true or false end,
+    SVCD = function(body, ctx) return NS.HandleServiceDeletePacket and NS.HandleServiceDeletePacket(body, ctx.sender, ctx.channel) == true or false end,
     TIP = function(body, ctx) return NS.HandleIncomingTipPacket and NS.HandleIncomingTipPacket(body, ctx.sender, ctx.channel) == true or false end,
 }
 
@@ -1727,9 +1749,11 @@ function NS.TriggerManualSync()
     if db.settings.autoJoinChannel and shard.settings.autoJoinChannel then NS.JoinDirectoryChannel() end
     local scannedPackets = NS.ScanOpenProfession(false)
     local catalog, catalogHash = NS.HydrateLocalCatalogToShard()
+    if NS.HydrateLocalServicesToShard then NS.HydrateLocalServicesToShard() end
     local cachedCount = 0; for _ in pairs(catalog or {}) do cachedCount = cachedCount + 1 end
     NS.PruneExpiredTradeCrafters(); NS.PruneExpiredSpotlights(); NS.ReconcileGuildRoster()
-    NS.SendHeartbeat(); NS.SendSpotlightRequest(true); NS.SendDirectorySyncRequest(false)
+    NS.SendHeartbeat(); if NS.BroadcastMyServices then NS.BroadcastMyServices("BROADCAST") end
+    NS.SendSpotlightRequest(true); NS.SendDirectorySyncRequest(false)
     if NS.RefreshMyProfessionButtons then NS.RefreshMyProfessionButtons() end
     notifyUpdated()
     return {
@@ -1762,8 +1786,10 @@ local SYNC_EVENTS = {
         if type(ZTRealmDirSnapshot) == "table" and NS.ImportSignedSnapshot then NS.ImportSignedSnapshot(ZTRealmDirSnapshot) end
         if db.settings.autoJoinChannel and shard.settings.autoJoinChannel then NS.JoinDirectoryChannel() end
         NS.SilenceDirectoryChannel(); NS.HydrateLocalCatalogToShard()
+        if NS.HydrateLocalServicesToShard then NS.HydrateLocalServicesToShard() end
         NS.PruneExpiredTradeCrafters(); NS.PruneExpiredSpotlights(); NS.ReconcileGuildRoster()
-        NS.SendHeartbeat(); NS.SendSpotlightRequest(false)
+        NS.SendHeartbeat(); if NS.BroadcastMyServices then NS.BroadcastMyServices("BROADCAST") end
+        NS.SendSpotlightRequest(false)
         if loginDreqTimerHandle then cancelTimerHandle(loginDreqTimerHandle); loginDreqTimerHandle = nil end
         if type(C_Timer) == "table" and (C_Timer.NewTimer or C_Timer.After) then
             loginDreqTimerHandle = scheduleCancellableTimer(2.5, function() loginDreqTimerHandle = nil; NS.SendDirectorySyncRequest(false) end)

@@ -18,18 +18,23 @@ local function formatKindLine(bk, cLbl, eLbl, sLbl)
         cLbl, c.count, formatTipCoin(c.copper), eLbl, e.count, formatTipCoin(e.copper), sLbl, s.count, formatTipCoin(s.copper))
 end
 
--- Overlay State Machine & Panel Refreshers (Settings, Tips, Linker, Admin)
+-- Overlay State Machine & Panel Refreshers (Settings, Tips, Linker, Admin, ServiceLinker)
 local function toggleOverlay(stateKey, panelField, fullCol, forceState, onOpen)
     local f = NS.MainFrame; if not f or not f[panelField] then return false end
     local open = forceState ~= nil and (forceState == true) or (not uiState[stateKey])
-    uiState.settingsOpen, uiState.tipsOpen, uiState.linkerOpen, uiState.adminOpen = false, false, false, false
-    call(f.settingsPanel, "Hide"); call(f.tipsPanel, "Hide"); call(f.linkerPanel, "Hide"); call(f.adminPanel, "Hide")
+    uiState.settingsOpen, uiState.tipsOpen, uiState.linkerOpen, uiState.adminOpen, uiState.serviceLinkerOpen = false, false, false, false, false
+    call(f.settingsPanel, "Hide"); call(f.tipsPanel, "Hide"); call(f.linkerPanel, "Hide"); call(f.adminPanel, "Hide"); call(f.serviceLinkerPanel, "Hide")
     call(f.searchScopeMenu, "Hide"); call(f.qualityFilterMenu, "Hide")
     uiState[stateKey] = open
-    local showTop, showDir = (not open) or (not fullCol), not open
-    call(f.searchBarContainer, showTop and "Show" or "Hide"); call(f.filterBar, showTop and "Show" or "Hide")
-    call(f.levelFilterBar, showDir and "Show" or "Hide"); call(f.centerDirPanel, showDir and "Show" or "Hide")
-    if open then if onOpen then onOpen(f) end; f[panelField]:Show() end
+    if open then
+        local showTop = (not fullCol) and (uiState.activeMode ~= "services")
+        call(f.searchBarContainer, showTop and "Show" or "Hide"); call(f.filterBar, showTop and "Show" or "Hide")
+        call(f.levelFilterBar, "Hide"); call(f.centerDirPanel, "Hide"); call(f.servicesCenterPanel, "Hide")
+        if onOpen then onOpen(f) end
+        f[panelField]:Show()
+    elseif NS.ApplyActiveModeLayout then
+        NS.ApplyActiveModeLayout()
+    end
     NS.RefreshDirectory(); return open
 end
 
@@ -63,9 +68,78 @@ function NS.RefreshLinkerPanel()
 end
 
 function NS.RefreshAdminPanel() if NS.RefreshRightColumn then NS.RefreshRightColumn() end; return NS.MainFrame ~= nil end
+function NS.SetServiceFormCategory(cat)
+    local norm = (NS.NormalizeServiceCategory and NS.NormalizeServiceCategory(cat)) or (NS.SERVICE_CATEGORIES and NS.SERVICE_CATEGORIES[1]) or "Dungeons"
+    uiState.serviceFormCategory = norm
+    if NS.RefreshServiceLinkerPanel then NS.RefreshServiceLinkerPanel() end
+    return norm
+end
+function NS.SetServiceFormRole(role)
+    local norm = (NS.NormalizeServiceRole and NS.NormalizeServiceRole(role)) or "All"
+    uiState.serviceFormRole = norm
+    if NS.RefreshServiceLinkerPanel then NS.RefreshServiceLinkerPanel() end
+    return norm
+end
+function NS.RefreshServiceLinkerPanel()
+    local f = NS.MainFrame; if not f or not f.serviceLinkerPanel then return false end
+    local cat = (NS.NormalizeServiceCategory and NS.NormalizeServiceCategory(uiState.serviceFormCategory)) or (NS.SERVICE_CATEGORIES and NS.SERVICE_CATEGORIES[1]) or "Dungeons"
+    uiState.serviceFormCategory = cat
+    local role = (NS.NormalizeServiceRole and NS.NormalizeServiceRole(uiState.serviceFormRole)) or "All"
+    uiState.serviceFormRole = role
+
+    if f.serviceCatSelectBtn then
+        f.serviceCatSelectBtn:SetText("|cffffd100" .. cat .. "|r")
+    end
+    local presets = (type(NS.GetServicePresets) == "function" and NS.GetServicePresets(cat)) or {}
+    for i = 1, 6 do
+        local btn = f.servicePresetBtns and f.servicePresetBtns[i]
+        if btn then
+            local pTitle = presets[i]
+            if pTitle then
+                btn._presetTitle = pTitle
+                local shortLbl = #pTitle > 22 and (pTitle:sub(1, 20) .. "..") or pTitle
+                btn:SetText("|cffcbd5e1" .. shortLbl .. "|r")
+                btn:Show()
+            else
+                btn._presetTitle = nil; btn:Hide()
+            end
+        end
+    end
+    for _, r in ipairs(NS.SERVICE_ROLES or { "All", "Tank", "Healer", "DPS" }) do
+        local rb = f.serviceRoleOptionBtns and f.serviceRoleOptionBtns[r]
+        if rb then call(rb, "SetActive", role == r); rb:SetText((role == r and "|cffffd100" or "|cffcbd5e1") .. r .. "|r") end
+    end
+
+    local mine = (type(NS.GetMyServices) == "function" and NS.GetMyServices()) or {}
+    call(f.myServicesHeader, "SetText", string.format("|cffffd100MY ACTIVE SERVICES|r |cff94a3b8(%d)|r", #mine))
+    call(f.myServicesEmptyText, #mine == 0 and "Show" or "Hide")
+    for s = 1, 5 do
+        local r = f.myServicesRows and f.myServicesRows[s]
+        local it = mine[s]
+        if r then
+            if it then
+                r._serviceId = it.id
+                local roleStr = (it.role and it.role ~= "All") and (" [" .. it.role .. "]") or ""
+                local feeStr = (it.fee and it.fee ~= "") and (" |cffffd100(" .. it.fee .. ")|r") or ""
+                r.leftText:SetText("|cff7dd3fc[" .. tostring(it.category or "") .. "]|r |cfff1f5f9" .. tostring(it.title or "") .. "|r|cff94a3b8" .. roleStr .. "|r" .. feeStr)
+                r:Show()
+            else
+                r._serviceId = nil; r:Hide()
+            end
+        end
+    end
+    return true
+end
 function NS.ToggleSettingsPanel(force) return toggleOverlay("settingsOpen", "settingsPanel", true, force, NS.RefreshSettingsPanel) end
 function NS.ToggleTipsPanel(force) return toggleOverlay("tipsOpen", "tipsPanel", true, force, NS.RefreshTipsPanel) end
 function NS.ToggleLinkerPanel(force) return toggleOverlay("linkerOpen", "linkerPanel", false, force, NS.RefreshLinkerPanel) end
+function NS.ToggleServiceLinkerPanel(force)
+    if force ~= false and not uiState.serviceLinkerOpen then
+        uiState.activeMode = "services"
+        if uiState.selectedServiceCategory then uiState.serviceFormCategory = uiState.selectedServiceCategory end
+    end
+    return toggleOverlay("serviceLinkerOpen", "serviceLinkerPanel", true, force, NS.RefreshServiceLinkerPanel)
+end
 function NS.ToggleAdminPanel(force) return (NS.IsLocalAdmin and NS.IsLocalAdmin()) and toggleOverlay("adminOpen", "adminPanel", false, force, NS.RefreshAdminPanel) or false end
 
 local function renderTextLines(lines, items, fmtFn, emptyMsg)
@@ -161,7 +235,7 @@ end
 
 local function buildSettingsPanel(f)
     local sp, _, closeBtn = createOverlayShell(f.centerColumn, 468, 482, f.centerColumn, "TOPLEFT", 0,
-        "|cffffd100Settings|r |cff94a3b8(ZT-realm-dir v" .. tostring(NS.VERSION or "0.9.0") .. ")|r", function() NS.ToggleSettingsPanel(false) end)
+        "|cffffd100Settings|r |cff94a3b8(ZT-realm-dir v" .. tostring(NS.VERSION or "1.0.0") .. ")|r", function() NS.ToggleSettingsPanel(false) end)
     f.settingsPanel, f.settingsCloseBtn = sp, closeBtn
 
     local ac = place(NS.CreateElevatedCard(sp, 444, 192, "left"), "TOPLEFT", sp, "TOPLEFT", 12, -48); f.settingsAuctionatorCard = ac
@@ -387,8 +461,91 @@ local function buildSpotPasteModal(f)
     f.spotPasteApplyBtn, f.spotPasteClearBtn, f.spotPasteCloseBtn = applyBtn, clearBtn, closeBtn
 end
 
+local function buildServiceLinkerPanel(f)
+    local slp, _, closeBtn = createOverlayShell(f.centerColumn, 468, 482, f.centerColumn, "TOPLEFT", 0,
+        "|cffffd100List My Service|r |cff94a3b8(Synced to Shard & Saved per Character)|r", function() NS.ToggleServiceLinkerPanel(false) end)
+    f.serviceLinkerPanel, f.serviceLinkerCloseBtn = slp, closeBtn
+
+    local function stepCategory(delta)
+        local cats = NS.SERVICE_CATEGORIES or { "Dungeons" }
+        local curIdx = 1
+        for i = 1, #cats do if cats[i] == uiState.serviceFormCategory then curIdx = i; break end end
+        local nextIdx = ((curIdx - 1 + delta) % #cats) + 1
+        NS.SetServiceFormCategory(cats[nextIdx])
+    end
+
+    local cLbl = place(addText(slp, "GameFontNormalSmall", "|cffcbd5e1Category:|r"), "TOPLEFT", slp, "TOPLEFT", 12, -48)
+    f.serviceCatPrevBtn = place(makeBtn(slp, 24, 22, "default", "<", function() stepCategory(-1) end), "LEFT", cLbl, "RIGHT", 10, 0)
+    f.serviceCatSelectBtn = place(makeBtn(slp, 190, 22, "pill", "|cffffd100Dungeons|r", function() stepCategory(1) end), "LEFT", f.serviceCatPrevBtn, "RIGHT", 4, 0)
+    f.serviceCatNextBtn = place(makeBtn(slp, 24, 22, "default", ">", function() stepCategory(1) end), "LEFT", f.serviceCatSelectBtn, "RIGHT", 4, 0)
+
+    place(addText(slp, "GameFontNormalSmall", "|cff94a3b81-Click Presets:|r"), "TOPLEFT", slp, "TOPLEFT", 12, -74)
+    f.servicePresetBtns = {}
+    for i = 1, 6 do
+        local col, row = (i - 1) % 3, math.floor((i - 1) / 3)
+        local pb = place(makeBtn(slp, 144, 20, "default", "", function(self)
+            if self._presetTitle then
+                f.serviceTitleBox:SetText(self._presetTitle)
+                if type(NS.InferServiceRoleFromTitle) == "function" then
+                    NS.SetServiceFormRole(NS.InferServiceRoleFromTitle(self._presetTitle))
+                end
+            end
+        end), "TOPLEFT", slp, "TOPLEFT", 12 + col * 150, -(90 + row * 24))
+        f.servicePresetBtns[i] = pb
+    end
+
+    local rLbl = place(addText(slp, "GameFontNormalSmall", "|cffcbd5e1Role:|r"), "TOPLEFT", slp, "TOPLEFT", 12, -144)
+    f.serviceRoleOptionBtns = {}
+    local roles = NS.SERVICE_ROLES or { "All", "Tank", "Healer", "DPS" }
+    local prevR = rLbl
+    for i = 1, #roles do
+        local r = roles[i]
+        local rb = place(makeBtn(slp, 64, 20, "pill", r, function() NS.SetServiceFormRole(r) end), "LEFT", prevR, "RIGHT", i == 1 and 10 or 6, 0)
+        f.serviceRoleOptionBtns[r] = rb
+        prevR = rb
+    end
+
+    local tLbl = place(addText(slp, "GameFontNormalSmall", "|cffcbd5e1Service Title:|r"), "TOPLEFT", slp, "TOPLEFT", 12, -172)
+    f.serviceTitleBox = place(NS.CreateModernInput(slp, 444, 24, "e.g. Tank for Hire, Summon: DM North, UBRS Key..."), "TOPLEFT", tLbl, "BOTTOMLEFT", 0, -4)
+
+    local feeLbl = place(addText(slp, "GameFontNormalSmall", "|cffcbd5e1Fee / Price:|r"), "TOPLEFT", f.serviceTitleBox, "BOTTOMLEFT", 0, -8)
+    f.serviceFeeBox = place(NS.CreateModernInput(slp, 156, 24, "e.g. 15g, Tip, Free"), "TOPLEFT", feeLbl, "BOTTOMLEFT", 0, -4)
+    local noteLbl = place(addText(slp, "GameFontNormalSmall", "|cffcbd5e1Note (optional):|r"), "LEFT", feeLbl, "RIGHT", 96, 0)
+    f.serviceNoteBox = place(NS.CreateModernInput(slp, 280, 24, "e.g. 3/3 clickers ready, fast run"), "LEFT", f.serviceFeeBox, "RIGHT", 8, 0)
+
+    f.servicePublishBtn = place(makeBtn(slp, 138, 26, "primary", "Add & Publish", function()
+        local ok, res = NS.AddMyService(uiState.serviceFormCategory, f.serviceTitleBox:GetText() or "", uiState.serviceFormRole, f.serviceFeeBox:GetText() or "", f.serviceNoteBox:GetText() or "")
+        if ok then
+            f.serviceTitleBox:SetText(""); f.serviceFeeBox:SetText(""); f.serviceNoteBox:SetText("")
+            call(f.serviceFormStatusText, "SetText", "|cff22c55ePublished: " .. tostring(res.title) .. "|r")
+            printMsg("Published service: [" .. tostring(res.category) .. "] " .. tostring(res.title))
+            NS.RefreshServiceLinkerPanel(); NS.RefreshDirectory()
+        else
+            call(f.serviceFormStatusText, "SetText", "|cfff87171" .. tostring(res or "Failed to publish.") .. "|r")
+        end
+    end), "TOPLEFT", f.serviceFeeBox, "BOTTOMLEFT", 0, -10)
+    f.serviceFormStatusText = place(addText(slp, "GameFontHighlightSmall", "", "LEFT", true), "LEFT", f.servicePublishBtn, "RIGHT", 10, 0, "RIGHT", slp, "RIGHT", -12, 0)
+
+    addDivider(slp, -304, 10)
+    f.myServicesHeader = place(addText(slp, "GameFontNormalSmall", "|cffffd100MY ACTIVE SERVICES|r |cff94a3b8(0)|r"), "TOPLEFT", slp, "TOPLEFT", 12, -312)
+    f.myServicesBox = place(makeBox(slp, 444, 142, THEME.insetBg, THEME.insetBorder), "TOPLEFT", slp, "TOPLEFT", 12, -330)
+    f.myServicesEmptyText = place(addText(f.myServicesBox, "GameFontHighlightSmall", "|cff64748bNo services listed on this character yet.|r"), "CENTER", f.myServicesBox, "CENTER", 0, 0)
+    f.myServicesRows = {}
+    for s = 1, 5 do
+        local r = place(makeBox(f.myServicesBox, 438, 26, (s % 2 == 0) and THEME.rowEvenBg or THEME.rowOddBg, THEME.btnGhostBorder), "TOPLEFT", f.myServicesBox, "TOPLEFT", 3, -(4 + (s - 1) * 27))
+        r.removeBtn = place(makeBtn(r, 56, 18, "close", "Remove", function()
+            if r._serviceId and type(NS.RemoveMyService) == "function" then
+                NS.RemoveMyService(r._serviceId)
+                NS.RefreshServiceLinkerPanel(); NS.RefreshDirectory()
+            end
+        end), "RIGHT", r, "RIGHT", -4, 0)
+        r.leftText = place(addText(r, "GameFontHighlightSmall", "", "LEFT", true), "LEFT", r, "LEFT", 6, 0, "RIGHT", r.removeBtn, "LEFT", -6, 0); r.leftText:SetHeight(14)
+        r:Hide(); f.myServicesRows[s] = r
+    end
+end
+
 function NS.BuildOverlayPanels(f, shardLabel)
-    buildSettingsPanel(f); buildTipsPanel(f, shardLabel); buildLinkerPanel(f); buildAdminPanel(f, shardLabel); buildSpotPasteModal(f)
+    buildSettingsPanel(f); buildTipsPanel(f, shardLabel); buildLinkerPanel(f); buildServiceLinkerPanel(f); buildAdminPanel(f, shardLabel); buildSpotPasteModal(f)
 end
 
 -- Modal Controls, ToggleUI, Slash Commands & UIInitFrame
@@ -453,6 +610,27 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
     local cmd, rest = input:match("^(%S+)%s*(.*)$"); cmd = (cmd or ""):lower()
     if cmd == "settings" or cmd == "config" or cmd == "options" then
         local f = NS.BuildUI(false); if not f:IsShown() then f:Show() end; NS.ToggleSettingsPanel(true); return true
+    elseif cmd == "services" then
+        local f = NS.BuildUI(false); if not f:IsShown() then f:Show() end; NS.SetActiveMode("services"); return true
+    elseif cmd == "service" then
+        if trim(rest or "") == "" then
+            local f = NS.BuildUI(false); if not f:IsShown() then f:Show() end; NS.SetActiveMode("services"); return true
+        end
+        local parts = {}
+        for seg in (rest .. "|"):gmatch("(.-)|") do parts[#parts + 1] = trim(seg) end
+        local cat, title, role, fee, note = parts[1] or "", parts[2] or "", parts[3] or "All", parts[4] or "", parts[5] or ""
+        local ok, res = NS.AddMyService(cat, title, role, fee, note)
+        if ok then
+            printMsg("Published service [" .. tostring(res.category) .. "]: " .. tostring(res.title) .. ".")
+            local f = NS.BuildUI(false); if not f:IsShown() then f:Show() end; NS.SetActiveMode("services")
+            return true, res
+        end
+        printMsg(res or "Usage: /ztrd service <category> | <title> [| <role> | <fee> [| <note>]]")
+        return false
+    elseif cmd == "unservice" then
+        local ok, res = NS.RemoveMyService(rest)
+        printMsg(ok and ("Removed service '" .. tostring(type(res) == "table" and res.title or res) .. "'.") or "Service not found in your active services.")
+        return ok
     elseif cmd == "tips" or cmd == "tip" then
         local f = NS.BuildUI(false); if not f:IsShown() then f:Show() end; NS.ToggleTipsPanel(true); return true
     elseif cmd == "spotpaste" then local m = NS.OpenSpotPasteModal(pubKeyHexOverride); return m ~= nil, m
@@ -474,7 +652,7 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
         local ok, res = NS.UnlinkRecipe(rest)
         printMsg(ok and ("Unlinked recipe '" .. tostring(res) .. "'.") or "Recipe not found in linked recipes."); return ok
     elseif cmd == "spot" then return handleSpotSlash(rest, pubKeyHexOverride) end
-    printMsg("Commands: /ztrealmdir (/ztrd, /rd) | /ztrd tips | /ztrd settings | /ztrd spotpaste | /ztrd link <link/name> [mats: ...] | /ztrd scan | /ztrd join | /ztrd spot ...")
+    printMsg("Commands: /ztrealmdir (/ztrd, /rd) | /ztrd services | /ztrd service <cat> | <title> [| <role> | <fee>] | /ztrd tips | /ztrd settings | /ztrd spotpaste | /ztrd link <link/name> [mats: ...] | /ztrd scan | /ztrd join | /ztrd spot ...")
     return false
 end
 

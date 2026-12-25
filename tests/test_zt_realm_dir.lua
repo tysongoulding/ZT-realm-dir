@@ -1,4 +1,4 @@
--- Comprehensive Lua 5.1 simulation test suite for ZT-realm-dir v0.8.0 (WoW: Forever Interface 16001)
+-- Comprehensive Lua 5.1 simulation test suite for ZT-realm-dir v1.0.0 (WoW: Forever Interface 16001)
 
 local passed = 0
 local failed = 0
@@ -696,6 +696,7 @@ loadAddonFile("RecipesCatalog.lua")
 loadAddonFile("Connectors.lua")
 loadAddonFile("Snapshot.lua")
 loadAddonFile("Sync.lua")
+loadAddonFile("Services.lua")
 loadAddonFile("Tips.lua")
 loadAddonFile("UI_Widgets.lua")
 loadAddonFile("UI_Main.lua")
@@ -753,6 +754,17 @@ local function resetAddonState()
         NS.UIState.settingsOpen = false
         NS.UIState.tipsOpen = false
         NS.UIState.tipsSubTab = "mine"
+        NS.UIState.activeMode = "professions"
+        NS.UIState.selectedServiceCategory = nil
+        NS.UIState.serviceRoleFilter = "All"
+        NS.UIState.serviceQuery = ""
+        NS.UIState.serviceOnlineOnly = false
+        NS.UIState.serviceSortMode = "online_first"
+        NS.UIState.serviceScrollOffset = 0
+        NS.UIState.serviceCatScrollOffset = 0
+        NS.UIState.serviceLinkerOpen = false
+        NS.UIState.serviceFormCategory = "Dungeons"
+        NS.UIState.serviceFormRole = "All"
         NS.UIState.tipsScrollOffset = 0
         NS.UIState.tipsAdminScrollOffset = 0
     end
@@ -1855,9 +1867,13 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
     verifyPureAscii(baseDir .. "/UI_Main.lua")
     verifyPureAscii(baseDir .. "/UI_Panels.lua")
     verifyPureAscii(baseDir .. "/Config.lua")
+    verifyPureAscii(baseDir .. "/Crypto.lua")
     verifyPureAscii(baseDir .. "/RecipesCatalog.lua")
     verifyPureAscii(baseDir .. "/Connectors.lua")
+    verifyPureAscii(baseDir .. "/Snapshot.lua")
     verifyPureAscii(baseDir .. "/Sync.lua")
+    verifyPureAscii(baseDir .. "/Services.lua")
+    verifyPureAscii(baseDir .. "/Tips.lua")
 
     -- 7. Verify Draggable Minimap Button creation, clicks, tooltip & angle persistence
     local mmBtn = NS.BuildMinimapButton(true)
@@ -3900,6 +3916,315 @@ runTest("18. v0.8.0: Scalable Player A -> B -> C Transitive Relay, Base62 CREC, 
     assertEqual(NS.GetLatestSeenVersion(), "99.0.0", "GetLatestSeenVersion() == 99.0.0")
     assertEqual(fVer.versionText:GetText(), "|cffffd100v" .. curVer .. " (Update: v99.0.0)|r", "header versionText displays subtle gold update indicator")
     assertEqual(#mockState.chatMessages, 0, "ZERO chat spam when newer version detected")
+end)
+
+-- ============================================================================
+-- Test 19: v1.0.0 Professions & Services Hub
+-- ============================================================================
+runTest("19. v1.0.0: Professions & Services Hub (12 Categories, Presets, SVC/SVCD P2P, Relay, Role Filter, UI & PQC Service Spotlights)", function()
+    resetAddonState()
+    assertEqual(NS.VERSION, "1.0.0", "NS.VERSION bumped to 1.0.0")
+
+    -- 1. All 12 Service Categories, O(1) lookup, Icons & Curated 1-Click Presets
+    local expectedCats = {
+        "Dungeons", "Raids", "Portals", "Water (55)", "Summons", "Keys",
+        "Lockpicking", "World Buffs", "Quests & Mounts", "Boosts & Carries",
+        "Cooldowns", "Escorts & Guard",
+    }
+    assertEqual(#NS.SERVICE_CATEGORIES, 12, "exact 12 service categories defined")
+    assertEqual(type(NS.SERVICE_ICONS.All), "string", "All Services icon exists")
+    for i = 1, #expectedCats do
+        local cat = expectedCats[i]
+        assertEqual(NS.SERVICE_CATEGORIES[i], cat, "category #" .. i .. " matches " .. cat)
+        assertEqual(NS.IsKnownServiceCategory(cat), true, cat .. " recognized by IsKnownServiceCategory")
+        assertEqual(NS.NormalizeServiceCategory(cat:lower()), cat, cat .. " case-insensitive NormalizeServiceCategory")
+        assertEqual(NS.IsKnownSpotlightCategory(cat), true, cat .. " accepted by IsKnownSpotlightCategory")
+        assertTrue(type(NS.SERVICE_ICONS[cat]) == "string" and NS.SERVICE_ICONS[cat]:find("Interface\\Icons\\", 1, true) == 1,
+            cat .. " has real WoW icon path")
+        local presets = NS.GetServicePresets(cat)
+        assertTrue(type(presets) == "table" and #presets >= 3, cat .. " has curated 1-click presets (" .. tostring(#presets) .. ")")
+    end
+    assertEqual(NS.IsKnownServiceCategory("UnknownCat"), false, "unknown category rejected")
+    assertEqual(NS.NormalizeServiceRole("tank"), "Tank", "NormalizeServiceRole tank -> Tank")
+    assertEqual(NS.NormalizeServiceRole("healer"), "Healer", "NormalizeServiceRole healer -> Healer")
+    assertEqual(NS.NormalizeServiceRole("dps"), "DPS", "NormalizeServiceRole dps -> DPS")
+    assertEqual(NS.NormalizeServiceRole("any"), "All", "NormalizeServiceRole any -> All")
+
+    -- 2. AddMyService / RemoveMyService, Compact SVC:/SVCD: (<= 200B), and Login Hydration
+    mockState.playerName = "Tankmaster"
+    resetMockEvents()
+    NS.ClearSendQueue()
+    local addOk, svcItem = NS.AddMyService("Dungeons", "Tank for Hire", "Tank", "25g", "Full T2 Prot Warrior, fast Strat Live / Scholo")
+    assertEqual(addOk, true, "AddMyService succeeded")
+    assertEqual(svcItem.category, "Dungeons", "service category normalized")
+    assertEqual(svcItem.role, "Tank", "service role normalized")
+    assertEqual(svcItem.id, "dungeons:tank for hire", "stable normalized service id")
+    assertTrue(ZTRealmDirCharDB.myServices[svcItem.id] ~= nil, "persisted to ZTRealmDirCharDB.myServices")
+    assertTrue(NS.GetActiveShard().services["tankmaster-forevernormal"].items[svcItem.id] ~= nil, "hydrated to shard.services")
+
+    NS.FlushSendQueue()
+    local svcBroadcastPkt = nil
+    for i = 1, #mockState.sentMessages do
+        if mockState.sentMessages[i].payload:sub(1, 4) == "SVC:" then
+            svcBroadcastPkt = mockState.sentMessages[i].payload
+            break
+        end
+    end
+    assertTrue(svcBroadcastPkt ~= nil, "AddMyService broadcast SVC: packet")
+    assertTrue(#svcBroadcastPkt <= NS.MAX_PACKET_LEN, "SVC: packet <= 200 bytes (" .. tostring(#svcBroadcastPkt) .. "B)")
+
+    -- Extreme length clamping: BuildServicePacket NEVER exceeds 200 bytes
+    local longPkt = NS.BuildServicePacket("Superlongcharactername-ForeverNormal", mockState.now, {
+        category = "Quests & Mounts",
+        role = "Tank",
+        title = string.rep("A", 120),
+        fee = string.rep("9", 40),
+        note = string.rep("N", 160),
+    })
+    assertTrue(longPkt ~= nil and #longPkt <= NS.MAX_PACKET_LEN, "clamped SVC: packet strictly <= 200 bytes")
+
+    -- Login hydration: wipe shard.services, fire PLAYER_ENTERING_WORLD -> ZTRealmDirCharDB.myServices auto-hydrates & broadcasts
+    NS.GetActiveShard().services = {}
+    resetMockEvents()
+    NS.ClearSendQueue()
+    NS.SyncFrame:FireEvent("PLAYER_ENTERING_WORLD")
+    assertTrue(NS.GetActiveShard().services["tankmaster-forevernormal"] ~= nil
+        and NS.GetActiveShard().services["tankmaster-forevernormal"].items[svcItem.id] ~= nil,
+        "PLAYER_ENTERING_WORLD hydrated ZTRealmDirCharDB.myServices into shard.services")
+    NS.FlushSendQueue()
+    local sawLoginSvc = false
+    for i = 1, #mockState.sentMessages do
+        if mockState.sentMessages[i].payload:sub(1, 4) == "SVC:" then sawLoginSvc = true; break end
+    end
+    assertEqual(sawLoginSvc, true, "PLAYER_ENTERING_WORLD queued SVC: broadcast for local services")
+
+    -- 3. P2P SVC:/SVCD: Handling, Anti-Spoof SVCD: Rejection & Player A -> B -> C Offline Service Relay
+    resetAddonState()
+    mockState.playerName = "Playerb"
+
+    -- Player A publishes Summon: DM North and Dungeon Tank, then logs off (BYE:)
+    local pktA1 = NS.BuildServicePacket("Playera-ForeverNormal", mockState.now, {
+        category = "Summons", role = "All", title = "Summon: DM North", fee = "15g", note = "3/3 clickers ready",
+    })
+    local pktA2 = NS.BuildServicePacket("Playera-ForeverNormal", mockState.now, {
+        category = "Keys", role = "All", title = "UBRS Key (Seal of Ascension)", fee = "10g", note = "At UBRS door",
+    })
+    assertEqual(NS.HandleAddonMessage(NS.PREFIX, pktA1, "CHANNEL", "Playera-ForeverNormal"), true, "Player B accepted Player A SVC #1")
+    assertEqual(NS.HandleAddonMessage(NS.PREFIX, pktA2, "CHANNEL", "Playera-ForeverNormal"), true, "Player B accepted Player A SVC #2")
+    assertEqual(NS.QueryServices({ category = "Summons" }).services[1].isOnline, true, "Player A online before BYE:")
+
+    -- Unauthorized SVCD: spoof from Evilguy MUST be rejected!
+    local spoofDel = NS.BuildServiceDeletePacket("Playera-ForeverNormal", "summons:summon: dm north")
+    assertTrue(#spoofDel <= NS.MAX_PACKET_LEN, "SVCD: packet <= 200 bytes")
+    local spoofOk = NS.HandleAddonMessage(NS.PREFIX, spoofDel, "CHANNEL", "Evilguy-ForeverNormal")
+    assertEqual(spoofOk, false, "unauthorized SVCD: from non-owner strictly rejected")
+    assertTrue(NS.GetActiveShard().services["playera-forevernormal"].items["summons:summon: dm north"] ~= nil,
+        "Player A service intact after spoofed SVCD:")
+
+    -- Authorized SVCD: from Player A removes Keys service cleanly
+    local authDel = NS.BuildServiceDeletePacket("Playera-ForeverNormal", "keys:ubrs key (seal of ascension)")
+    assertEqual(NS.HandleAddonMessage(NS.PREFIX, authDel, "CHANNEL", "Playera-ForeverNormal"), true, "owner SVCD: accepted")
+    assertEqual(NS.GetActiveShard().services["playera-forevernormal"].items["keys:ubrs key (seal of ascension)"], nil,
+        "owner SVCD: removed Keys listing")
+
+    -- Player A logs off -> marked offline in shard.services too
+    NS.HandleAddonMessage(NS.PREFIX, "BYE:", "CHANNEL", "Playera-ForeverNormal")
+    assertEqual(NS.QueryServices({ category = "Summons" }).services[1].isOffline, true, "BYE: marks service provider offline")
+
+    -- Brand-new Player C sends DREQ:0:0 -> Player B relays offline Player A's SVC: via WHISPER!
+    resetMockEvents()
+    NS.ClearSendQueue()
+    NS.HandleAddonMessage(NS.PREFIX, "DREQ:0:0", "CHANNEL", "Playerc-ForeverNormal")
+    assertEqual(NS.GetPendingDirectoryReplyCount(), 1, "Player B scheduled Trickle reply for service-only relay")
+    local execOk, qCnt = NS.ExecutePendingDirectoryReply("playerc-forevernormal")
+    assertEqual(execOk, true, "Player B executed relay reply")
+    assertTrue(qCnt >= 2, "queued DCLAIM + relayed SVC: packet")
+    NS.FlushSendQueue()
+
+    local svcWhispersForC = {}
+    for i = 1, #mockState.sentMessages do
+        local m = mockState.sentMessages[i]
+        assertTrue(#m.payload <= NS.MAX_PACKET_LEN, "relayed packet <= 200B")
+        if m.chatType == "WHISPER" and m.target == "Playerc-ForeverNormal" and m.payload:sub(1, 4) == "SVC:" then
+            svcWhispersForC[#svcWhispersForC + 1] = m.payload
+        end
+    end
+    assertEqual(#svcWhispersForC, 1, "Player B whispered Player A's active SVC: packet to Player C")
+
+    -- Switch to brand-new Player C and receive relayed SVC: from Player B -> Player A appears Offline!
+    resetAddonState()
+    mockState.playerName = "Playerc"
+    for i = 1, #svcWhispersForC do
+        assertEqual(NS.HandleAddonMessage(NS.PREFIX, svcWhispersForC[i], "WHISPER", "Playerb-ForeverNormal"), true,
+            "Player C accepted relayed SVC: packet")
+    end
+    local cRes = NS.QueryServices({ category = "Summons" })
+    assertEqual(#cRes.services, 1, "Player C sees Player A's relayed Summon service")
+    assertEqual(cRes.services[1].provider, "playera-forevernormal", "relayed provider is Player A")
+    assertEqual(cRes.services[1].isOffline, true, "relayed Player A shows Offline (grey dot) on Player C")
+
+    -- 4. QueryServices Filtering (Category, Role, OnlineOnly, Free-Text) + Online vs Offline Ranking
+    resetAddonState()
+    mockState.playerName = "Zertier"
+    NS.HandleAddonMessage(NS.PREFIX, "HB:1454:0.5100:0.5100:aaaa1111:1:1.0.0", "CHANNEL", "Protbro-ForeverNormal")
+    NS.HandleAddonMessage(NS.PREFIX, NS.BuildServicePacket("Protbro-ForeverNormal", mockState.now, {
+        category = "Dungeons", role = "Tank", title = "Tank for Hire", fee = "30g", note = "Strat Live Orbs",
+    }), "CHANNEL", "Protbro-ForeverNormal")
+    NS.HandleAddonMessage(NS.PREFIX, "HB:1456:0.4000:0.4000:bbbb2222:1:1.0.0", "CHANNEL", "Holysis-ForeverNormal")
+    NS.HandleAddonMessage(NS.PREFIX, NS.BuildServicePacket("Holysis-ForeverNormal", mockState.now, {
+        category = "Dungeons", role = "Healer", title = "Healer for Hire", fee = "20g", note = "Fast Scholo heals",
+    }), "CHANNEL", "Holysis-ForeverNormal")
+    NS.HandleAddonMessage(NS.PREFIX, NS.BuildServicePacket("Magelord-ForeverNormal", mockState.now, {
+        category = "Water (55)", role = "All", title = "Conjured Crystal Water (55)", fee = "2g", note = "6 stacks ready",
+    }), "CHANNEL", "Magelord-ForeverNormal")
+    -- Offline DPS provider
+    NS.HandleAddonMessage(NS.PREFIX, NS.BuildServicePacket("Sleeperdps-ForeverNormal", mockState.now - 10, {
+        category = "Dungeons", role = "DPS", title = "DPS for Hire", fee = "15g", note = "Full consumes",
+    }), "CHANNEL", "Sleeperdps-ForeverNormal")
+    NS.HandleAddonMessage(NS.PREFIX, "BYE:", "CHANNEL", "Sleeperdps-ForeverNormal")
+
+    assertEqual(#NS.QueryServices({ category = "Dungeons" }).services, 3, "3 Dungeon services total")
+    assertEqual(#NS.QueryServices({ category = "Dungeons", onlineOnly = true }).services, 2, "2 online Dungeon services")
+    local tankOnly = NS.QueryServices({ category = "Dungeons", role = "Tank" }).services
+    assertEqual(#tankOnly, 1, "Role: Tank filter returns 1 result")
+    assertEqual(tankOnly[1].provider, "protbro-forevernormal", "Role: Tank matches Protbro")
+    local healerOnly = NS.QueryServices({ category = "Dungeons", role = "Healer" }).services
+    assertEqual(#healerOnly, 1, "Role: Healer filter returns 1 result")
+    assertEqual(healerOnly[1].provider, "holysis-forevernormal", "Role: Healer matches Holysis")
+    local dpsOnly = NS.QueryServices({ category = "Dungeons", role = "DPS" }).services
+    assertEqual(#dpsOnly, 1, "Role: DPS filter returns 1 result")
+    assertEqual(dpsOnly[1].isOffline, true, "Sleeperdps is offline")
+    -- Free-text search by fee, zone, and title
+    assertEqual(#NS.QueryServices({ query = "30g" }).services, 1, "query matches fee '30g'")
+    assertEqual(#NS.QueryServices({ query = "Thunder Bluff" }).services, 1, "query matches zone 'Thunder Bluff'")
+    assertEqual(#NS.QueryServices({ query = "Crystal Water" }).services, 1, "query matches title 'Crystal Water'")
+
+    -- 5. UI [Professions | Services] Mode Switcher, Scrollable 13-Item Sidebar, Online/Offline Right-Click & + List My Service
+    local f = NS.BuildUI(true)
+    f:Show()
+    assertEqual(NS.GetActiveMode(), "professions", "default mode is professions")
+    assertEqual(f.sidebarCard:IsShown(), true, "Professions sidebar shown initially")
+    assertEqual(f.servicesSidebarCard:IsShown(), false, "Services sidebar hidden initially")
+    assertEqual(f.servicesCenterPanel:IsShown(), false, "Services center panel hidden initially")
+
+    -- Switch to Services via segmented button click
+    f.modeServicesBtn:Click("LeftButton")
+    assertEqual(NS.GetActiveMode(), "services", "modeServicesBtn switched to services mode")
+    assertEqual(f.sidebarCard:IsShown(), false, "Professions sidebar hidden in Services mode")
+    assertEqual(f.servicesSidebarCard:IsShown(), true, "Services sidebar shown in Services mode")
+    assertEqual(f.servicesCenterPanel:IsShown(), true, "Services center panel shown in Services mode")
+
+    -- Verify 13 sidebar items (All Services + 12 categories) with active yellow scrollbar!
+    local catScrollState = NS.GetServiceCategoryScrollState()
+    assertEqual(catScrollState.total, 13, "Services sidebar has 13 items (All + 12 categories)")
+    assertEqual(f.serviceCatScrollbar:IsShown(), true, "yellow scrollbar shown for 13 service categories")
+    assertTrue(f.serviceCatScrollbar._thumbColor[1] > 0.9 and f.serviceCatScrollbar._thumbColor[2] > 0.7,
+        "Services sidebar scrollbar uses sleek yellow thumb")
+    assertEqual(NS.ScrollServiceCategories(3), 3, "ScrollServiceCategories advances offset cleanly")
+    assertEqual(NS.ScrollServiceCategories(-10), 0, "ScrollServiceCategories clamps to 0")
+
+    -- Select Dungeons category, verify Online green-dot right-click whispers & Offline grey-dot right-click is blocked
+    NS.SelectServiceCategory("Dungeons")
+    assertEqual(#f.lastServiceQueryResult.services, 3, "Dungeons view lists 3 services (2 online + 1 offline)")
+    local onlineRow, offlineRow = f.serviceRows[1], f.serviceRows[3]
+    assertEqual(onlineRow.entryData.isOnline, true, "row 1 is online")
+    assertEqual(onlineRow.statusDot._color[2] > 0.7, true, "online service row has vivid green dot")
+    assertEqual(offlineRow.entryData.isOffline, true, "row 3 is offline")
+    assertEqual(offlineRow.statusDot._color[2] < 0.6, true, "offline service row has muted grey dot")
+
+    resetMockEvents()
+    onlineRow:Click("RightButton")
+    assertEqual(#mockState.openedChats, 1, "Right-click on online service row opened whisper")
+    assertEqual(mockState.openedChats[1],
+        "/w protbro-forevernormal Hey, interested in your Tank for Hire service (via ZT-realm-dir)",
+        "service whisper uses (via ZT-realm-dir) attribution format")
+
+    resetMockEvents()
+    offlineRow:Click("RightButton")
+    assertEqual(#mockState.openedChats, 0, "Right-click on offline service row is strictly blocked")
+
+    -- Cycle Role filter via UI button
+    f.serviceRoleBtn:Click("LeftButton")
+    assertEqual(NS.UIState.serviceRoleFilter, "Tank", "Role button cycled All -> Tank")
+    assertEqual(#f.lastServiceQueryResult.services, 1, "UI filtered to Tank only")
+    NS.SetServiceRole("All")
+
+    -- 6. Tips.lua Service Whisper Attribution ((via ZT-realm-dir))
+    NS.ResetTipsRuntime()
+    mockState.playerName = "Warlocksum"
+    NS.OnIncomingWhisper("Hey, interested in your Summon: DM North service (via ZT-realm-dir)", "Buyer-ForeverNormal")
+    mockState.trade.partner = "Buyer"
+    mockState.trade.myGold = 0
+    mockState.trade.targetGold = 150000 -- 15g
+    mockState.trade.myItems = {}
+    mockState.trade.targetItems = {}
+    NS.TipEventFrame:FireEvent("TRADE_SHOW")
+    NS.TipEventFrame:FireEvent("TRADE_ACCEPT_UPDATE", 1, 1)
+    NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 0, "Trade complete.")
+    local tipSum = NS.GetLocalTipSummary()
+    assertEqual(tipSum.totalCount, 1, "service tip recorded after (via ZT-realm-dir) whisper + gold trade")
+    assertEqual(tipSum.viaProfDirCount, 1, "service tip attributed to via ZT-realm-dir")
+    assertEqual(tipSum.viaProfDirCopper, 150000, "15g service tip tracked")
+    assertEqual(tipSum.recent[1].recipe, "Summon: DM North", "service title extracted cleanly from whisper")
+
+    -- 7. + List My Service Overlay Panel (Preset Chips, Role Auto-Select, Add & Publish, Remove) & Slash Commands
+    mockState.playerName = "Zertier"
+    f.serviceAddBtn:Click("LeftButton")
+    assertEqual(f.serviceLinkerPanel:IsShown(), true, "+ List My Service panel opened")
+    NS.SetServiceFormCategory("Keys")
+    assertEqual(f.servicePresetBtns[1]._presetTitle, "UBRS Key (Seal of Ascension)", "Keys preset chip #1 populated")
+    f.servicePresetBtns[1]:Click("LeftButton")
+    assertEqual(f.serviceTitleBox:GetText(), "UBRS Key (Seal of Ascension)", "clicking preset chip filled title box")
+    f.serviceFeeBox:SetText("10g")
+    f.serviceNoteBox:SetText("Ready at UBRS")
+    f.servicePublishBtn:Click("LeftButton")
+    assertEqual(#NS.GetMyServices(), 1, "Add & Publish saved service to ZTRealmDirCharDB.myServices")
+    assertEqual(f.myServicesRows[1]:IsShown(), true, "active service shown in My Active Services list")
+    f.myServicesRows[1].removeBtn:Click("LeftButton")
+    assertEqual(#NS.GetMyServices(), 0, "Remove button deleted service from ZTRealmDirCharDB.myServices")
+    f.serviceLinkerCloseBtn:Click("LeftButton")
+    assertEqual(f.serviceLinkerPanel:IsShown(), false, "Close hid + List My Service panel")
+
+    -- Slash commands: /ztrd service <cat> | <title> | <role> | <fee> and /ztrd services
+    local sCmdOk, sCmdItem = NS.HandleSlashCommand("service Portals | Portal: Orgrimmar | All | 2g")
+    assertEqual(sCmdOk, true, "/ztrd service published Portal: Orgrimmar")
+    assertEqual(sCmdItem.category, "Portals", "/ztrd service normalized category Portals")
+    assertEqual(sCmdItem.fee, "2g", "/ztrd service parsed fee 2g")
+    NS.SetActiveMode("professions")
+    assertEqual(NS.HandleSlashCommand("services"), true, "/ztrd services succeeded")
+    assertEqual(NS.GetActiveMode(), "services", "/ztrd services switched UI directly to Services mode")
+
+    -- 8. NIST SP 800-208 Post-Quantum Per-Category Spotlight for Services (P~Summons~..., P~Keys~...)
+    local SVC_TEST_PUBKEY = "0000000600000003347b48fb31b5122b44793db45baa8dee9a0ba645e82aba3707954098a378e8118a29712f4b2c828a99f48d9b05cdb07c"
+    local SVC_TEST_BLOB = "50|0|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|M1~Grom-ForeverNormal~Dungeons~Tank for Hire~Fast Dungeon Tank~0;P~Summons~Warlocksum-ForeverNormal~3/3 DMN clickers~0;P~Keys~Keymaster-ForeverNormal~UBRS & Scholo keys~0"
+
+    local pqcOk, pqcVer = NS.ApplySignedSpotlightBlob(SVC_TEST_BLOB, false, mockState.now, SVC_TEST_PUBKEY)
+    assertEqual(pqcOk, true, "NIST SP 800-208 Service Spotlight blob verified cleanly")
+    assertEqual(pqcVer, 50, "Service Spotlight version == 50")
+    local sumSpot = NS.GetActiveProfessionSpotlight("Summons")
+    local keySpot = NS.GetActiveProfessionSpotlight("Keys")
+    assertTrue(sumSpot ~= nil and sumSpot.player == "Warlocksum-ForeverNormal", "P~Summons~... resolved via GetActiveProfessionSpotlight")
+    assertTrue(keySpot ~= nil and keySpot.player == "Keymaster-ForeverNormal", "P~Keys~... resolved via GetActiveProfessionSpotlight")
+
+    -- Verify spotlighted Summons provider ranks FIRST in QueryServices and shows in bottom-left Spotlight card!
+    NS.HandleAddonMessage(NS.PREFIX, NS.BuildServicePacket("Aasummoner-ForeverNormal", mockState.now, {
+        category = "Summons", role = "All", title = "Summon: DM North", fee = "15g", note = "Regular",
+    }), "CHANNEL", "Aasummoner-ForeverNormal")
+    NS.HandleAddonMessage(NS.PREFIX, NS.BuildServicePacket("Warlocksum-ForeverNormal", mockState.now, {
+        category = "Summons", role = "All", title = "Summon: DM North", fee = "15g", note = "3/3 clickers",
+    }), "CHANNEL", "Warlocksum-ForeverNormal")
+
+    NS.SelectServiceCategory("Summons")
+    local sumRows = f.lastServiceQueryResult.services
+    assertEqual(#sumRows, 2, "2 Summons providers listed")
+    assertEqual(sumRows[1].provider, "warlocksum-forevernormal", "NIST PQC spotlighted Summons provider ranked #1")
+    assertEqual(sumRows[1].isSpotlight, true, "Warlocksum marked isSpotlight == true")
+    assertEqual(f.profSpotlightCard.titleText:GetText(), "|cffffd100SUMMONS SPOTLIGHT|r", "bottom-left card shows SUMMONS SPOTLIGHT")
+    assertTrue(f.profSpotlightCard.playerText:GetText():find("Warlocksum", 1, true) ~= nil, "bottom-left card displays spotlighted Warlocksum")
+
+    NS.SelectServiceCategory("Keys")
+    assertEqual(f.profSpotlightCard.titleText:GetText(), "|cffffd100KEYS SPOTLIGHT|r", "bottom-left card dynamically switches to KEYS SPOTLIGHT")
+    assertTrue(f.profSpotlightCard.playerText:GetText():find("Keymaster", 1, true) ~= nil, "bottom-left card displays spotlighted Keymaster")
 end)
 
 -- ============================================================================
