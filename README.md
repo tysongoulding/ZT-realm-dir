@@ -1,29 +1,34 @@
-# ProfDir v0.4.2 (WoW: Forever — Interface `16001`)
+# ProfDir v0.5.0 (WoW: Forever — Interface `16001`)
 
-`ProfDir` is a modern 3-column professions directory addon for **WoW: Forever** (`## Interface: 16001`) featuring the **complete WoW: Forever Build `1.60.1.71619` Recipe Catalog (2,376 recipes across all 7 professions)**, **60 FPS virtual scrolling**, **Right-click-to-whisper crafter list (vivid green dot online, amber Seen in Trade, muted grey dot offline)**, **8 isolated ServerType × Faction shards**, **unified search across Players, Recipes, and Crafting Materials**, **catalog-assisted reagent/profession auto-backfill**, **rate-limited delta sync**, **structured Spotlight cards**, and **signed external `ProfDirSnapshot` imports**.
+`ProfDir` is a modern 3-column professions directory addon for **WoW: Forever** (`## Interface: 16001`) featuring the **complete WoW: Forever Build `1.60.1.71619` Recipe Catalog (2,376 recipes across all 7 professions)**, **Level Range Filter (`1-60`)**, **Real In-Game Item/Spell Links & Mouseover Tooltips (`GameTooltip`)**, **Auctionator API v1 Connector with Live Active Pricing & One-Click Shopping List Creation**, a **Dedicated Settings Page**, **60 FPS virtual scrolling**, **Right-click-to-whisper crafter list**, **8 isolated ServerType x Faction shards**, and **signed external `ProfDirSnapshot` imports**.
 
 ## Features
 - **Full WoW: Forever Recipe Catalog (`RecipesCatalog.lua`, 2,376 Recipes)**:
   - All 7 professions are immediately browsable and searchable by recipe name, crafting material, or player name: **Alchemy (196)**, **Blacksmithing (487)**, **Enchanting (261)**, **Engineering (276)**, **Leatherworking (571)**, **Tailoring (453)**, and **Cooking (132)**.
-  - Smart ranking surfaces recipes with online spotlighted crafters and online crafters first, followed by total crafters and the full WoW: Forever catalog (`minSkill` / A–Z).
-  - Catalog-assisted backfill automatically populates missing `reagents`, `profession`, `spellID`, and `itemID` when linking recipes (`/profdir link`), ingesting `REC:` packets, or passively parsing Trade chat.
+  - Smart ranking surfaces recipes with online spotlighted crafters and online crafters first, followed by total crafters and the full WoW: Forever catalog (`minSkill` / A-Z).
+  - Catalog-assisted backfill automatically populates missing `reagents`, per-reagent `itemID`s, `profession`, `spellID`, `itemID`, `reqLevel`, `effectiveLevel`, and `quality` when linking recipes (`/profdir link`), ingesting `REC:` packets, or passively parsing Trade chat.
+- **Level Range Filter (`Level 1 - 60`)**:
+  - Compact filter bar directly below the `+ Link Recipe` row lets you narrow recipes by effective level (`1` to `60`) with numeric inputs, automatic min/max clamping, and a one-click `Reset` button.
+- **Real In-Game Item/Spell Links, Reagent Icon Tiles & Native `GameTooltip` Mouseovers (`Connectors.lua`)**:
+  - Recipe rows and headers are color-coded by WoW item quality (`NS.QUALITY_COLORS`) with `Lv X` tags and a compact `20x20` quality-bordered crafted item icon beside the selected recipe header.
+  - Selected recipes render all reagents in a compact **2-column reagent icon tile grid** (`18x18` cropped WoW item icon + `1px` quality-colored border + `have/need Name`, colored emerald green when you have enough in bags/bank).
+  - Hovering any recipe row, selected recipe header, or individual reagent tile displays the native WoW item/spell tooltip (`SetItemByID` / `SetSpellByID` / `SetHyperlink`) plus ProfDir profession, level, and live Auctionator pricing lines.
+  - **Shift-click** any recipe row, header, or reagent tile (or click the **Link** button) to insert a real clickable `|Hitem:` / `|Henchant:` link straight into chat.
+- **Auctionator Connector (`Connectors.lua`, `## OptionalDeps: Auctionator`)**:
+  - Automatically detects Auctionator's `Auctionator.API.v1` and displays `To Craft:` and `Profit:` with native WoW gold/silver/copper coin icons (`UI-GoldIcon`, `UI-SilverIcon`, `UI-CopperIcon`) on the selected recipe card and mouseover tooltips.
+  - Bottom **`Create Auctionator Shopping List`** button creates (or updates via `AlterShoppingList`) an exact-match Auctionator shopping list with exact reagent quantities and your configurable prefix (default `"ProfDir: "`).
+- **Dedicated Settings Page**:
+  - Accessible via the top-right **Settings** pill button or `/profdir settings`.
+  - **Auctionator Connector**: live connection badge, connector toggle, active pricing toggle, configurable shopping list prefix, and `Test Connector` button.
+  - **General & Sync**: Item/Spell Tooltips toggle, Minimap Button show/hide toggle, Auto-Join `ProfDirectory` toggle, and Passive Trade Parser toggle.
 - **Modern Dark-Slate 3-Column UI (`/profdir` or `/pd`, `900x540`)**:
-  - **Top Header Bar**: Shard badge, version indicator, and **My Profs** quick-launch secure pill buttons for the logged-in character's learned non-gathering crafting professions (detects via `GetProfessions`, auto-expanded `GetNumSkillLines`, modern `C_SpellBook`/`C_Spell`, legacy spellbook, and cached scans; one click opens the in-game profession window and auto-scans recipes across Classic `TradeSkill`, `Craft`, and modern `C_TradeSkillUI` with `TRADE_SKILL_UPDATE`/`CRAFT_UPDATE` retries; combat-lockdown safe).
-  - **Left Column**: `All Professions` reset button, 7 profession buttons with cropped WoW icons, and a dynamic bottom-left **Per-Profession Player Spotlight** card.
-  - **Center Column**: Attached **Search Scope Dropdown** (`All`, `Recipes`, `Players`, `Crafting Materials`), **Filter Options** bar (`Online Only` default OFF so offline crafters stay visible & grayed out, `Sort` cycle, `+ Link Recipe` Shift-click panel, and shard-admin-only `Admin` panel), **Virtual-Scrolled Recipes Card** (`Recipes (1-5 of 487)` with crisp non-overlapping 36px rows, mouse-wheel scrolling, and a sleek yellow/gold right-aligned auto-hiding scrollbar), and **Selected Recipe → All Crafters** list (also with a sleek yellow/gold auto-hiding scrollbar):
-    - **Online crafters**: vivid green dot, crisp white name, gold star if spotlighted, zone/distance, **Right-click row (or click `Whisper`) to open a prefilled whisper**.
-    - **Seen in Trade crafters**: amber dot, **Right-click row (or click `Whisper`) to whisper**.
-    - **Offline crafters**: muted grey dot, grayed-out text (`|cff777777`), disabled whisper (Right-click does nothing).
-  - **Right Column**: Top-right **Sync** button, **Spot Light — New Recipes** card (curated or auto-fallback to newest shard recipes), and **Main Spot Light #1, #2, #3** cards (`Player`, `Profession`, `Top Recipes`).
-- **8 Isolated Shards & Strict Per-Shard Admin Authority**:
-  - Shards cover `normal`, `pvp`, `rp`, `hardcore` × `alliance`, `horde` (`ProfDirDB.shards[shardKey]`).
-  - Read-only metatable-protected `NS.ADMINS_BY_SHARD` (`__metatable = false`, never in `_G` or `ProfDirDB`) prevents an admin on one shard from modifying another shard.
-- **Zero-Spam Rate-Limited Sync (`<= 200` bytes/packet)**:
-  - `PLAYER_ENTERING_WORLD` imports verified `ProfDirSnapshot` (if present), hydrates per-character `ProfDirCharDB` immediately, sends compact `HB:<mapID>:<x>:<y>:<catalogHash>:<rev>` and debounced `REQ:<spotVersion>`.
-  - Hash mismatches trigger targeted `WHISPER` `NEED:<normName>` pulls; outbound queue drains at `0.35s` intervals with deduplication.
-  - `PLAYER_LOGOUT` sends `BYE:` and `GUILD_ROSTER_UPDATE` reconciles live guild online/offline state.
-- **Tier-2 Signed Snapshot Hook (`Snapshot.lua`)**:
-  - Validates shard match, shard-admin authorization, monotonic version, and pure-Lua 32-bit FNV-1a checksum (`NS.HashString`) while preserving fresher live online state.
+  - **Top Header Bar**: Shard badge, version indicator, **My Profs** quick-launch secure pill buttons (combat-lockdown safe), **Settings** pill, and close (`X`).
+  - **Left Column**: `All Professions` reset button, 7 profession buttons with cropped WoW icons, and dynamic bottom-left **Per-Profession Player Spotlight** card.
+  - **Center Column**: Unified **Search Scope Dropdown** (`All`, `Recipes`, `Players`, `Crafting Materials`), **Filter Options** bar (`Online Only`, `Sort`, `+ Link Recipe`, shard-admin-only `Admin`), **Level Range Filter (`1-60`)**, **Virtual-Scrolled Recipes Card** (`4` visible rows with yellow auto-hiding scrollbar), and **Selected Recipe + Crafters Card** (`3` visible rows, green/amber/grey status dots, right-click to whisper, interactive reagent pills, active pricing line, and bottom `Create Auctionator Shopping List` + `Link` bar).
+  - **Right Column**: Top-right **Sync** button, **Spot Light - New Recipes** card, and **Main Spot Light #1, #2, #3** cards.
+- **8 Isolated Shards, Zero-Spam Rate-Limited Sync & Signed Snapshots**:
+  - Strict per-shard admin isolation (`NS.ADMINS_BY_SHARD`, read-only metatable protected) across all 8 `ServerType x Faction` shards.
+  - Compact `<= 200` byte packets, `0.35s` rate-limited outbound queue, hash-deduped `HB:`/`NEED:`/`REC:`/`MAT:` sync, `BYE:` logout, `GUILD_ROSTER_UPDATE` reconciliation, and pure-Lua 32-bit FNV-1a signed `ProfDirSnapshot` imports.
 
 ## Installation & Configuration
 1. Copy `/ProfDir/` into `<WoW Forever Root>/Interface/AddOns/ProfDir/`:
@@ -32,6 +37,7 @@
    ├── ProfDir.toc
    ├── Config.lua
    ├── RecipesCatalog.lua
+   ├── Connectors.lua
    ├── Snapshot.lua
    ├── Sync.lua
    └── UI.lua
@@ -42,7 +48,8 @@
 
 ## Slash Commands
 - `/profdir` or `/pd` — Toggle the 3-column ProfDir window.
-- `/profdir link <link or name> [prof: <Profession>] [mats: <mat1 xN, mat2 xM>]` — Manually link a recipe & materials into `ProfDirCharDB` (auto-backfilling reagents/profession from `RecipesCatalog.lua` when omitted) and publish a compact delta.
+- `/profdir settings` — Open the ProfDir Settings page.
+- `/profdir link <link or name> [prof: <Profession>] [mats: <mat1 xN, mat2 xM>]` — Manually link a recipe & materials into `ProfDirCharDB` (auto-backfilling from `RecipesCatalog.lua` when omitted) and publish a compact delta.
 - `/profdir unlink <name>` — Remove a manually linked recipe.
 - `/profdir scan` — Rescan open profession, refresh `ProfDirCharDB`, and send `HB:` + `REQ:`.
 - `/profdir join` — Join or rejoin the `ProfDirectory` channel.
@@ -55,6 +62,7 @@
 ```bash
 luac -p /home/tyson/.gemini/antigravity/scratch/ProfDir/Config.lua
 luac -p /home/tyson/.gemini/antigravity/scratch/ProfDir/RecipesCatalog.lua
+luac -p /home/tyson/.gemini/antigravity/scratch/ProfDir/Connectors.lua
 luac -p /home/tyson/.gemini/antigravity/scratch/ProfDir/Snapshot.lua
 luac -p /home/tyson/.gemini/antigravity/scratch/ProfDir/Sync.lua
 luac -p /home/tyson/.gemini/antigravity/scratch/ProfDir/UI.lua

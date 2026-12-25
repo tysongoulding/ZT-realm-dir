@@ -185,6 +185,21 @@ function NS.EnsureDB()
     if ProfDirDB.settings.parseTradeChat == nil then
         ProfDirDB.settings.parseTradeChat = true
     end
+    if ProfDirDB.settings.enableAuctionator == nil then
+        ProfDirDB.settings.enableAuctionator = true
+    end
+    if ProfDirDB.settings.showAuctionatorPrices == nil then
+        ProfDirDB.settings.showAuctionatorPrices = true
+    end
+    if ProfDirDB.settings.shoppingListPrefix == nil then
+        ProfDirDB.settings.shoppingListPrefix = "ProfDir: "
+    end
+    if ProfDirDB.settings.enableTooltips == nil then
+        ProfDirDB.settings.enableTooltips = true
+    end
+    if ProfDirDB.settings.showMinimap == nil then
+        ProfDirDB.settings.showMinimap = true
+    end
 
     NS.EnsureCharDB()
     NS.GetActiveShard()
@@ -703,11 +718,22 @@ local function normalizeReagentsList(reagents)
             local name = sanitizeReagentName(r.name)
             local count = math.max(1, math.floor(tonumber(r.count) or 1))
             if name ~= "" then
+                local rItemID = tonumber(r.itemID) or 0
+                if rItemID <= 0 and type(NS.GetCatalogReagentItemID) == "function" then
+                    rItemID = tonumber(NS.GetCatalogReagentItemID(name)) or 0
+                end
                 local lk = name:lower()
                 if byLower[lk] then
                     byLower[lk].count = byLower[lk].count + count
+                    if (not byLower[lk].itemID or byLower[lk].itemID <= 0) and rItemID > 0 then
+                        byLower[lk].itemID = rItemID
+                    end
                 else
-                    local entry = { name = name, count = count }
+                    local entry = {
+                        name = name,
+                        count = count,
+                        itemID = (rItemID > 0) and rItemID or nil,
+                    }
                     byLower[lk] = entry
                     out[#out + 1] = entry
                 end
@@ -821,6 +847,9 @@ local function upsertShardRecipe(shard, recipeName, profession, link, reagents, 
     local resolvedSpellID = spellID or (cat and cat.spellID) or nil
     local resolvedItemID = itemID or (cat and cat.itemID) or nil
     local resolvedMinSkill = (cat and cat.minSkill) or nil
+    local resolvedReqLevel = (cat and cat.reqLevel) or nil
+    local resolvedEffectiveLevel = (cat and cat.effectiveLevel) or nil
+    local resolvedQuality = (cat and cat.quality) or nil
 
     local existing = shard.recipes[clean]
     local now = addedAt or nowTime()
@@ -833,6 +862,9 @@ local function upsertShardRecipe(shard, recipeName, profession, link, reagents, 
             spellID = resolvedSpellID,
             itemID = resolvedItemID,
             minSkill = resolvedMinSkill,
+            reqLevel = resolvedReqLevel,
+            effectiveLevel = resolvedEffectiveLevel,
+            quality = resolvedQuality,
             addedAt = now,
         }
         shard.recipes[clean] = existing
@@ -849,6 +881,8 @@ local function upsertShardRecipe(shard, recipeName, profession, link, reagents, 
             existing.reagents = explicitMats
         elseif (type(existing.reagents) ~= "table" or #existing.reagents == 0) and #catMats > 0 then
             existing.reagents = catMats
+        elseif type(existing.reagents) == "table" and #existing.reagents > 0 then
+            existing.reagents = normalizeReagentsList(existing.reagents)
         end
         if spellID then
             existing.spellID = spellID
@@ -862,6 +896,15 @@ local function upsertShardRecipe(shard, recipeName, profession, link, reagents, 
         end
         if not existing.minSkill and resolvedMinSkill then
             existing.minSkill = resolvedMinSkill
+        end
+        if existing.reqLevel == nil and resolvedReqLevel ~= nil then
+            existing.reqLevel = resolvedReqLevel
+        end
+        if existing.effectiveLevel == nil and resolvedEffectiveLevel ~= nil then
+            existing.effectiveLevel = resolvedEffectiveLevel
+        end
+        if existing.quality == nil and resolvedQuality ~= nil then
+            existing.quality = resolvedQuality
         end
         if not existing.addedAt or existing.addedAt == 0 then
             existing.addedAt = now

@@ -1,12 +1,14 @@
 ## Interface: 16001
 ## Title: ProfDir
-## Notes: Modern 3-column professions directory with full WoW: Forever recipe catalog, 8-shard admin isolation, reagent search, recipe linking, and signed snapshots.
-## Version: 0.4.2
+## Notes: Modern 3-column professions directory with full WoW: Forever recipe catalog, level filter, item/spell tooltips, Auctionator pricing & shopping lists, 8-shard admin isolation, and signed snapshots.
+## Version: 0.5.0
+## OptionalDeps: Auctionator
 ## SavedVariables: ProfDirDB, ProfDirSnapshot
 ## SavedVariablesPerCharacter: ProfDirCharDB
 
 Config.lua
 RecipesCatalog.lua
+Connectors.lua
 Snapshot.lua
 Sync.lua
 UI.lua

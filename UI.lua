@@ -845,8 +845,8 @@ local function normalizeSearchScope(scope)
     return nil
 end
 
-local RECIPE_VISIBLE_ROWS = 5
-local CRAFTER_VISIBLE_ROWS = 5
+local RECIPE_VISIBLE_ROWS = 4
+local CRAFTER_VISIBLE_ROWS = 3
 NS.RECIPE_VISIBLE_ROWS = RECIPE_VISIBLE_ROWS
 NS.CRAFTER_VISIBLE_ROWS = CRAFTER_VISIBLE_ROWS
 
@@ -855,16 +855,21 @@ local uiState = {
     searchScope = "all",
     selectedProfession = nil,
     selectedRecipe = nil,
+    minLevel = 1,
+    maxLevel = 60,
     onlineOnly = false, -- Default OFF so offline crafters stay visible and grayed out
     sortMode = "online_first",
     linkerOpen = false,
     adminOpen = false,
+    settingsOpen = false,
     linkerRecipeFocused = false,
+    _updatingLevelBoxes = false,
     recipeScrollOffset = 0,
     crafterScrollOffset = 0,
     lastFilterSig = nil,
     lastQueryResult = nil,
     lastCrafterRows = {},
+    lastStatusRecipe = nil,
 }
 
 NS.UIState = uiState
@@ -945,6 +950,9 @@ local function lookupRecipeMeta(shard, recipeName)
         spellID = (live and live.spellID) or (cat and cat.spellID) or nil,
         itemID = (live and live.itemID) or (cat and cat.itemID) or nil,
         minSkill = (live and live.minSkill) or (cat and cat.minSkill) or 1,
+        reqLevel = (live and live.reqLevel ~= nil and live.reqLevel) or (cat and cat.reqLevel) or 0,
+        effectiveLevel = (live and live.effectiveLevel ~= nil and live.effectiveLevel) or (cat and cat.effectiveLevel) or 1,
+        quality = (live and live.quality ~= nil and live.quality) or (cat and cat.quality) or 1,
         addedAt = (live and tonumber(live.addedAt)) or 0,
         isCatalog = (cat ~= nil),
     }
@@ -968,6 +976,21 @@ function NS.GetRecipeCrafters(recipeName, opts)
 
     local onlineOnly = opts.onlineOnly == true
     local sortMode = opts.sortMode or "online_first"
+
+    local minLevel = tonumber(opts.minLevel)
+    local maxLevel = tonumber(opts.maxLevel)
+    if minLevel == nil then
+        minLevel = uiState.minLevel or 1
+    end
+    if maxLevel == nil then
+        maxLevel = uiState.maxLevel or 60
+    end
+    minLevel = math.max(1, math.min(60, math.floor(minLevel)))
+    maxLevel = math.max(1, math.min(60, math.floor(maxLevel)))
+    if minLevel > maxLevel then
+        minLevel, maxLevel = maxLevel, minLevel
+    end
+    local applyLevelFilter = (minLevel > 1 or maxLevel < 60)
     local playerMapID, playerX, playerY = 0, 0, 0
     if NS.GetPlayerLocation then
         playerMapID, playerX, playerY = NS.GetPlayerLocation()
@@ -1038,6 +1061,8 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                 profession = opts.profession,
                 onlineOnly = opts.onlineOnly,
                 sortMode = opts.sortMode,
+                minLevel = opts.minLevel,
+                maxLevel = opts.maxLevel,
                 now = opts.now,
             }
         end
@@ -1069,6 +1094,21 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
 
     local onlineOnly = opts.onlineOnly == true
     local sortMode = opts.sortMode or "online_first"
+
+    local minLevel = tonumber(opts.minLevel)
+    local maxLevel = tonumber(opts.maxLevel)
+    if minLevel == nil then
+        minLevel = uiState.minLevel or 1
+    end
+    if maxLevel == nil then
+        maxLevel = uiState.maxLevel or 60
+    end
+    minLevel = math.max(1, math.min(60, math.floor(minLevel)))
+    maxLevel = math.max(1, math.min(60, math.floor(maxLevel)))
+    if minLevel > maxLevel then
+        minLevel, maxLevel = maxLevel, minLevel
+    end
+    local applyLevelFilter = (minLevel > 1 or maxLevel < 60)
 
     local playerMapID, playerX, playerY = 0, 0, 0
     if NS.GetPlayerLocation then
@@ -1177,6 +1217,9 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                 spellID = (live and live.spellID) or cat.spellID,
                 itemID = (live and live.itemID) or cat.itemID,
                 minSkill = (live and live.minSkill) or cat.minSkill or 1,
+                reqLevel = (live and live.reqLevel ~= nil and live.reqLevel) or cat.reqLevel or 0,
+                effectiveLevel = (live and live.effectiveLevel ~= nil and live.effectiveLevel) or cat.effectiveLevel or 1,
+                quality = (live and live.quality ~= nil and live.quality) or cat.quality or 1,
                 addedAt = (live and tonumber(live.addedAt)) or 0,
                 isCatalog = true,
             }
@@ -1187,6 +1230,8 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
         if not seenLower[rk] then
             seenLower[rk] = true
             local name = (type(live.name) == "string" and live.name ~= "") and live.name or rk
+            local liveReq = tonumber(live.reqLevel) or 0
+            local liveEff = tonumber(live.effectiveLevel) or math.max(1, liveReq)
             mergedList[#mergedList + 1] = {
                 key = rk,
                 name = name,
@@ -1196,6 +1241,9 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                 spellID = live.spellID,
                 itemID = live.itemID,
                 minSkill = live.minSkill or 1,
+                reqLevel = liveReq,
+                effectiveLevel = liveEff,
+                quality = tonumber(live.quality) or 1,
                 addedAt = tonumber(live.addedAt) or 0,
                 isCatalog = false,
             }
@@ -1212,6 +1260,9 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                 link = nil,
                 reagents = {},
                 minSkill = 1,
+                reqLevel = 0,
+                effectiveLevel = 1,
+                quality = 1,
                 addedAt = tonumber(extra.addedAt) or 0,
                 isCatalog = false,
             }
@@ -1230,8 +1281,10 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
         local prof = rMeta.profession or ""
         local profLower = prof:lower()
         local profOk = (filterProfLower == nil) or (profLower == filterProfLower)
+        local effLevel = tonumber(rMeta.effectiveLevel) or 1
+        local levelOk = (not applyLevelFilter) or (effLevel >= minLevel and effLevel <= maxLevel)
 
-        if profOk then
+        if profOk and levelOk then
             local rawCrafters = craftersByRecipeLower[rMeta.key]
             local hasAnyCrafter = (rawCrafters ~= nil and #rawCrafters > 0)
 
@@ -1332,6 +1385,9 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                         spellID = rMeta.spellID,
                         itemID = rMeta.itemID,
                         minSkill = rMeta.minSkill or 1,
+                        reqLevel = tonumber(rMeta.reqLevel) or 0,
+                        effectiveLevel = effLevel,
+                        quality = tonumber(rMeta.quality) or 1,
                         isCatalog = rMeta.isCatalog,
                         reagents = rMeta.reagents or {},
                         reagentsSummary = NS.FormatReagentsSummary(rMeta.reagents, checkMaterials and q or ""),
@@ -1393,6 +1449,8 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
         matchedPlayers = matchedPlayers,
         totalRecipes = #results,
         scope = scope,
+        minLevel = minLevel,
+        maxLevel = maxLevel,
     }
 end
 
@@ -1408,7 +1466,7 @@ local linkHookInstalled = false
 local pendingMyProfRefresh = false
 
 local MAX_MY_PROF_SLOTS = 7
-local MY_PROF_MAX_TOTAL_WIDTH = 504
+local MY_PROF_MAX_TOTAL_WIDTH = 430
 
 local function getSecureBackdropTemplate()
     if BackdropTemplateMixin then
@@ -1801,10 +1859,29 @@ local function createRecipeRow(parent, index)
     row:SetScript("OnEnter", function(self)
         self._hovered = true
         updateRecipeRowVisual(self)
+        if self._recipeEntry and type(NS.ShowRecipeTooltip) == "function" then
+            NS.ShowRecipeTooltip(self, self._recipeEntry)
+        end
     end)
     row:SetScript("OnLeave", function(self)
         self._hovered = false
         updateRecipeRowVisual(self)
+        if type(GameTooltip) == "table" and type(GameTooltip.Hide) == "function" then
+            GameTooltip:Hide()
+        end
+    end)
+    row:SetScript("OnClick", function(self)
+        local entry = self._recipeEntry or self.recipeData
+        if not entry then
+            return
+        end
+        if type(IsShiftKeyDown) == "function" and IsShiftKeyDown() then
+            if type(NS.GetRecipeHyperlink) == "function" and type(NS.InsertLinkIntoChat) == "function" then
+                NS.InsertLinkIntoChat(NS.GetRecipeHyperlink(entry))
+            end
+            return
+        end
+        NS.SelectRecipe(entry.name)
     end)
 
     return row
@@ -1812,8 +1889,8 @@ end
 
 local function createCrafterRow(parent, index)
     local row = CreateFrame("Button", nil, parent, getBackdropTemplate())
-    row:SetSize(452, 24)
-    row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -((index - 1) * 25))
+    row:SetSize(452, 22)
+    row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -((index - 1) * 23))
     row._rowIndex = index
     row._hovered = false
     if type(row.RegisterForClicks) == "function" then
@@ -2208,9 +2285,13 @@ function NS.RenderRecipeList()
             row._isSelected = (isSelected == true)
             updateRecipeRowVisual(row)
 
-            local nameColor = isSelected and "|cffffd100" or "|cfff1f5f9"
+            local qHex = (type(NS.GetQualityHex) == "function" and NS.GetQualityHex(item.quality))
+                or (type(NS.QUALITY_COLORS) == "table" and NS.QUALITY_COLORS[tonumber(item.quality) or 1])
+                or "ffffff"
+            local nameColor = "|cff" .. qHex
             local profTag = (item.profession ~= "") and (" |cff7dd3fc[" .. item.profession .. "]|r") or ""
-            row.titleText:SetText(nameColor .. item.name .. "|r" .. profTag)
+            local lvlTag = " |cff64748bLv " .. tostring(tonumber(item.effectiveLevel) or 1) .. "|r"
+            row.titleText:SetText(nameColor .. item.name .. "|r" .. profTag .. lvlTag)
 
             local countColor = (item.onlineCount > 0) and "|cff22c55e" or "|cff64748b"
             row.countText:SetText(string.format("%s%d|r |cff64748b/ %d|r", countColor, item.onlineCount, item.totalCount))
@@ -2219,12 +2300,11 @@ function NS.RenderRecipeList()
             row.subText:SetText("|cff94a3b8" .. sub .. "|r")
 
             row.recipeData = item
-            row:SetScript("OnClick", function()
-                NS.SelectRecipe(item.name)
-            end)
+            row._recipeEntry = item
             row:Show()
         elseif row then
             row.recipeData = nil
+            row._recipeEntry = nil
             row:Hide()
         end
     end
@@ -2243,15 +2323,21 @@ function NS.ScrollRecipes(delta)
     return nextOffset
 end
 
+local function getEffectiveCrafterVisibleRows()
+    local cur = uiState.crafterVisibleRows or CRAFTER_VISIBLE_ROWS
+    return math.max(1, math.min(CRAFTER_VISIBLE_ROWS, cur))
+end
+
 function NS.GetCrafterScrollState()
     local rows = uiState.lastCrafterRows or {}
     local total = #rows
-    local maxOffset = math.max(0, total - CRAFTER_VISIBLE_ROWS)
+    local vis = getEffectiveCrafterVisibleRows()
+    local maxOffset = math.max(0, total - vis)
     local offset = math.max(0, math.min(uiState.crafterScrollOffset or 0, maxOffset))
     return {
         offset = offset,
         crafterScrollOffset = offset,
-        visibleRows = CRAFTER_VISIBLE_ROWS,
+        visibleRows = vis,
         total = total,
         maxOffset = maxOffset,
         poolSize = #crafterRows,
@@ -2266,13 +2352,14 @@ function NS.RenderCrafterList()
     local rows = uiState.lastCrafterRows or {}
     local selectedName = uiState.selectedRecipe
     local total = #rows
-    local maxOffset = math.max(0, total - CRAFTER_VISIBLE_ROWS)
+    local vis = getEffectiveCrafterVisibleRows()
+    local maxOffset = math.max(0, total - vis)
     local offset = math.max(0, math.min(uiState.crafterScrollOffset or 0, maxOffset))
     uiState.crafterScrollOffset = offset
 
     local sbShown = false
     if mainFrame.crafterScrollbar and type(mainFrame.crafterScrollbar.UpdateState) == "function" then
-        sbShown = mainFrame.crafterScrollbar:UpdateState(total, CRAFTER_VISIBLE_ROWS, offset)
+        sbShown = mainFrame.crafterScrollbar:UpdateState(total, vis, offset)
     end
     local rowWidth = sbShown and 440 or 452
 
@@ -2298,7 +2385,7 @@ function NS.RenderCrafterList()
         mainFrame.crafterEmptyText:Hide()
     end
 
-    local visibleCount = math.min(CRAFTER_VISIBLE_ROWS, total - offset)
+    local visibleCount = math.min(vis, total - offset)
     if visibleCount < 0 then
         visibleCount = 0
     end
@@ -2354,11 +2441,171 @@ end
 function NS.ScrollCrafters(delta)
     local d = tonumber(delta) or 0
     local rows = uiState.lastCrafterRows or {}
-    local maxOffset = math.max(0, #rows - CRAFTER_VISIBLE_ROWS)
+    local vis = getEffectiveCrafterVisibleRows()
+    local maxOffset = math.max(0, #rows - vis)
     local nextOffset = math.max(0, math.min((uiState.crafterScrollOffset or 0) + d, maxOffset))
     uiState.crafterScrollOffset = nextOffset
     NS.RenderCrafterList()
     return nextOffset
+end
+
+local function formatRecipePricingLine(pricing)
+    local settings = (type(NS.GetSettings) == "function" and NS.GetSettings())
+        or (type(ProfDirDB) == "table" and ProfDirDB.settings)
+        or {}
+    if settings.showAuctionatorPrices == false then
+        return "|cff64748bAuctionator pricing hidden in Settings|r"
+    end
+    if not pricing or not pricing.available then
+        return "|cff64748bAuctionator: Not detected (install Auctionator for live AH pricing)|r"
+    end
+    if not pricing.enabled then
+        return "|cff64748bAuctionator: Disabled in Settings|r"
+    end
+
+    local parts = {}
+    if pricing.pricedCount > 0 then
+        local partial = (pricing.missingCount > 0)
+            and string.format(" |cff64748b(%d/%d)|r", pricing.pricedCount, pricing.totalReagents)
+            or ""
+        parts[#parts + 1] = "|cffffd100To Craft:|r " .. NS.FormatCopper(pricing.totalMatsCopper) .. partial
+    end
+    if pricing.profitCopper ~= nil then
+        local pCol = (pricing.profitCopper >= 0) and "|cff22c55e" or "|cffff5555"
+        local sign = (pricing.profitCopper > 0) and "+" or ""
+        parts[#parts + 1] = "|cffffd100Profit:|r " .. pCol .. sign .. NS.FormatCopper(pricing.profitCopper) .. "|r"
+    elseif pricing.craftCopper then
+        parts[#parts + 1] = "|cffffd100AH:|r " .. NS.FormatCopper(pricing.craftCopper)
+    end
+    if #parts == 0 then
+        return "|cff64748bAuctionator: No AH price data for this recipe yet|r"
+    end
+    return table.concat(parts, "   ")
+end
+
+local function layoutCrafterSectionByReagentRows(reagentRowCount)
+    if not mainFrame or not mainFrame.crafterSection then
+        return
+    end
+    local rows = math.max(0, math.min(4, tonumber(reagentRowCount) or 0))
+    local gridH = (rows > 0) and (rows * 21) or 16
+    local pricingY = -(28 + gridH)
+    local dividerY = -(45 + gridH)
+    local scrollY = -(48 + gridH)
+    local cardH = (type(mainFrame.crafterSection.GetHeight) == "function" and tonumber(mainFrame.crafterSection:GetHeight())) or 215
+    local bottomReserve = 33
+    local scrollH = math.max(46, cardH - (48 + gridH) - bottomReserve)
+
+    if mainFrame.reagentGrid then
+        mainFrame.reagentGrid:SetHeight(gridH)
+    end
+    if mainFrame.selectedPricingText then
+        if type(mainFrame.selectedPricingText.ClearAllPoints) == "function" then
+            mainFrame.selectedPricingText:ClearAllPoints()
+        end
+        mainFrame.selectedPricingText:SetPoint("TOPLEFT", mainFrame.crafterSection, "TOPLEFT", 10, pricingY)
+        mainFrame.selectedPricingText:SetPoint("TOPRIGHT", mainFrame.crafterSection, "TOPRIGHT", -10, pricingY)
+    end
+    if mainFrame.crafterDivider then
+        if type(mainFrame.crafterDivider.ClearAllPoints) == "function" then
+            mainFrame.crafterDivider:ClearAllPoints()
+        end
+        mainFrame.crafterDivider:SetPoint("TOPLEFT", mainFrame.crafterSection, "TOPLEFT", 8, dividerY)
+        mainFrame.crafterDivider:SetPoint("TOPRIGHT", mainFrame.crafterSection, "TOPRIGHT", -8, dividerY)
+    end
+    if mainFrame.crafterScroll then
+        if type(mainFrame.crafterScroll.ClearAllPoints) == "function" then
+            mainFrame.crafterScroll:ClearAllPoints()
+        end
+        mainFrame.crafterScroll:SetPoint("TOPLEFT", mainFrame.crafterSection, "TOPLEFT", 7, scrollY)
+        mainFrame.crafterScroll:SetSize(454, scrollH)
+    end
+    if mainFrame.crafterContent then
+        mainFrame.crafterContent:SetSize(454, scrollH)
+    end
+
+    local fitRows = math.max(1, math.min(CRAFTER_VISIBLE_ROWS, math.floor((scrollH + 1) / 23)))
+    uiState.crafterVisibleRows = fitRows
+end
+
+local function refreshReagentTiles(reagents, highlightQuery)
+    if not mainFrame or not mainFrame.reagentTiles then
+        return 0
+    end
+    local count = (type(reagents) == "table") and #reagents or 0
+    if count == 0 then
+        for i = 1, #mainFrame.reagentTiles do
+            mainFrame.reagentTiles[i]._reagent = nil
+            mainFrame.reagentTiles[i]:Hide()
+        end
+        if mainFrame.reagentGrid then mainFrame.reagentGrid:Hide() end
+        if mainFrame.selectedMaterialsText then mainFrame.selectedMaterialsText:Show() end
+        layoutCrafterSectionByReagentRows(0)
+        return 0
+    end
+
+    if mainFrame.reagentGrid then mainFrame.reagentGrid:Show() end
+    if mainFrame.selectedMaterialsText then mainFrame.selectedMaterialsText:Hide() end
+
+    local hq = trim(highlightQuery or ""):lower()
+    local maxTiles = #mainFrame.reagentTiles
+    local shown = math.min(count, maxTiles)
+
+    for i = 1, maxTiles do
+        local tile = mainFrame.reagentTiles[i]
+        local mat = (i <= shown) and reagents[i] or nil
+        if mat and type(mat.name) == "string" and mat.name ~= "" then
+            local need = math.max(1, math.floor(tonumber(mat.count) or 1))
+            local itemID = tonumber(mat.itemID) or 0
+            if itemID <= 0 and type(NS.GetCatalogReagentItemID) == "function" then
+                itemID = tonumber(NS.GetCatalogReagentItemID(mat.name)) or 0
+            end
+            local resolvedMat = {
+                name = mat.name,
+                count = need,
+                itemID = itemID,
+                link = mat.link,
+            }
+            tile._reagent = resolvedMat
+
+            local iconPath = (type(NS.GetItemIconPath) == "function" and NS.GetItemIconPath(itemID))
+                or "Interface\\Icons\\INV_Misc_QuestionMark"
+            if tile.icon and type(tile.icon.SetTexture) == "function" then
+                tile.icon:SetTexture(iconPath)
+                if type(tile.icon.SetTexCoord) == "function" then
+                    tile.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                end
+            end
+            tile._iconTexture = iconPath
+
+            local quality = (type(NS.GetItemQualityByID) == "function" and NS.GetItemQualityByID(itemID, 1)) or 1
+            local borderColor = (type(NS.GetQualityColorRGB) == "function" and NS.GetQualityColorRGB(quality))
+                or THEME.cardBorder
+            if tile.iconBorder then
+                updateBackdropColors(tile.iconBorder, THEME.insetBg, borderColor)
+            end
+            tile._qualityBorder = borderColor
+
+            local have = (type(NS.GetPlayerItemCount) == "function" and NS.GetPlayerItemCount(itemID)) or 0
+            local countCol = (have >= need) and "|cff22c55e" or "|cff94a3b8"
+            local nameCol = (hq ~= "" and mat.name:lower():find(hq, 1, true)) and "|cffffd700" or "|cffe2e8f0"
+            local labelText = string.format("%s%d/%d|r %s%s|r", countCol, have, need, nameCol, mat.name)
+            tile._haveCount = have
+            tile._needCount = need
+            if tile.text and type(tile.text.SetText) == "function" then
+                tile.text:SetText(labelText)
+            end
+            tile._labelText = labelText
+            tile:Show()
+        else
+            tile._reagent = nil
+            tile:Hide()
+        end
+    end
+
+    local rowCount = math.ceil(shown / 2)
+    layoutCrafterSectionByReagentRows(rowCount)
+    return shown
 end
 
 function NS.RefreshSelectedRecipeCrafters(recipeEntry)
@@ -2374,18 +2621,61 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
         if mainFrame.selectedRecipeHeader then
             mainFrame.selectedRecipeHeader:SetText("|cff94a3b8Select a recipe above to view all crafters|r")
         end
+        if mainFrame.selectedRecipeIconBorder then
+            mainFrame.selectedRecipeIconBorder:Hide()
+        end
+        if mainFrame.selectedRecipeLinkBtn then
+            mainFrame.selectedRecipeLinkBtn._recipeEntry = nil
+            mainFrame.selectedRecipeLinkBtn._pricing = nil
+        end
         if mainFrame.selectedMaterialsText then
             mainFrame.selectedMaterialsText:SetText("")
+            mainFrame.selectedMaterialsText:Show()
         end
+        refreshReagentTiles({}, "")
+        if mainFrame.selectedPricingText then
+            mainFrame.selectedPricingText:SetText("")
+        end
+        if mainFrame.auctionatorShopBtn then
+            mainFrame.auctionatorShopBtn._recipeEntry = nil
+            setButtonEnabled(mainFrame.auctionatorShopBtn, false)
+        end
+        if mainFrame.linkRecipeChatBtn then
+            mainFrame.linkRecipeChatBtn._recipeEntry = nil
+            setButtonEnabled(mainFrame.linkRecipeChatBtn, false)
+        end
+        if mainFrame.auctionatorStatusText then
+            mainFrame.auctionatorStatusText:SetText("")
+        end
+        uiState.lastStatusRecipe = nil
         uiState.lastCrafterRows = {}
         mainFrame.lastCrafterRows = {}
         NS.RenderCrafterList()
         return {}
     end
 
-    local prof = (recipeEntry and recipeEntry.profession) or (meta and meta.profession) or ""
-    local reagents = (recipeEntry and recipeEntry.reagents) or (meta and meta.reagents) or {}
+    local prof = (recipeEntry and recipeEntry.profession and recipeEntry.profession ~= "" and recipeEntry.profession)
+        or (meta and meta.profession)
+        or ""
+    local reagents = (recipeEntry and type(recipeEntry.reagents) == "table" and #recipeEntry.reagents > 0 and recipeEntry.reagents)
+        or (meta and meta.reagents)
+        or {}
     local matsSummary = NS.FormatReagentsSummary(reagents, uiState.query)
+
+    local fullEntry = {
+        name = selectedName,
+        profession = prof,
+        link = (recipeEntry and recipeEntry.link) or (meta and meta.link) or nil,
+        reagents = reagents,
+        spellID = (recipeEntry and recipeEntry.spellID) or (meta and meta.spellID) or nil,
+        itemID = (recipeEntry and recipeEntry.itemID) or (meta and meta.itemID) or nil,
+        minSkill = (recipeEntry and recipeEntry.minSkill) or (meta and meta.minSkill) or 1,
+        reqLevel = (recipeEntry and recipeEntry.reqLevel ~= nil and recipeEntry.reqLevel) or (meta and meta.reqLevel) or 0,
+        effectiveLevel = (recipeEntry and recipeEntry.effectiveLevel ~= nil and recipeEntry.effectiveLevel) or (meta and meta.effectiveLevel) or 1,
+        quality = (recipeEntry and recipeEntry.quality ~= nil and recipeEntry.quality) or (meta and meta.quality) or 1,
+    }
+
+    local pricing = (type(NS.CalculateRecipePricing) == "function") and NS.CalculateRecipePricing(fullEntry) or nil
 
     local rows = (recipeEntry and recipeEntry.crafters) or NS.GetRecipeCrafters(selectedName, {
         onlineOnly = uiState.onlineOnly,
@@ -2399,10 +2689,35 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
         end
     end
 
+    -- Crafted item icon (20x20 quality-bordered) beside selected recipe header
+    if mainFrame.selectedRecipeIconBorder and mainFrame.selectedRecipeIcon then
+        local craftItemID = tonumber(fullEntry.itemID) or 0
+        local iconPath = (craftItemID > 0 and type(NS.GetItemIconPath) == "function" and NS.GetItemIconPath(craftItemID))
+            or PROFESSION_ICONS[prof]
+            or PROFESSION_ICONS.All
+        if type(mainFrame.selectedRecipeIcon.SetTexture) == "function" then
+            mainFrame.selectedRecipeIcon:SetTexture(iconPath)
+            if type(mainFrame.selectedRecipeIcon.SetTexCoord) == "function" then
+                mainFrame.selectedRecipeIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            end
+        end
+        mainFrame.selectedRecipeIcon._iconTexture = iconPath
+        local qBorder = (type(NS.GetQualityColorRGB) == "function" and NS.GetQualityColorRGB(fullEntry.quality))
+            or THEME.goldBorder
+        updateBackdropColors(mainFrame.selectedRecipeIconBorder, THEME.insetBg, qBorder)
+        mainFrame.selectedRecipeIconBorder:Show()
+    end
+
     if mainFrame.selectedRecipeHeader then
+        local qHex = (type(NS.GetQualityHex) == "function" and NS.GetQualityHex(fullEntry.quality)) or "ffffff"
         local profTag = (prof ~= "") and ("  |cff7dd3fc[" .. prof .. "]|r") or ""
+        local lvlTag = " |cff64748bLv " .. tostring(tonumber(fullEntry.effectiveLevel) or 1) .. "|r"
         local cntTag = string.format("  |cff94a3b8(%d online / %d total)|r", onlineCnt, #rows)
-        mainFrame.selectedRecipeHeader:SetText("|cffffd100" .. selectedName .. "|r" .. profTag .. cntTag)
+        mainFrame.selectedRecipeHeader:SetText("|cff" .. qHex .. selectedName .. "|r" .. profTag .. lvlTag .. cntTag)
+    end
+    if mainFrame.selectedRecipeLinkBtn then
+        mainFrame.selectedRecipeLinkBtn._recipeEntry = fullEntry
+        mainFrame.selectedRecipeLinkBtn._pricing = pricing
     end
     if mainFrame.selectedMaterialsText then
         mainFrame.selectedMaterialsText:SetText(
@@ -2410,7 +2725,30 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
                 or "|cff64748bMaterials: (not listed)|r"
         )
     end
+    refreshReagentTiles(reagents, uiState.query)
 
+    if mainFrame.selectedPricingText then
+        mainFrame.selectedPricingText:SetText(formatRecipePricingLine(pricing))
+    end
+
+    local aucEnabled = (type(NS.IsAuctionatorEnabled) == "function") and NS.IsAuctionatorEnabled() == true
+    local canShop = aucEnabled and (#reagents > 0)
+    if mainFrame.auctionatorShopBtn then
+        mainFrame.auctionatorShopBtn._recipeEntry = fullEntry
+        setButtonEnabled(mainFrame.auctionatorShopBtn, canShop)
+    end
+    if mainFrame.linkRecipeChatBtn then
+        mainFrame.linkRecipeChatBtn._recipeEntry = fullEntry
+        setButtonEnabled(mainFrame.linkRecipeChatBtn, true)
+    end
+    if uiState.lastStatusRecipe ~= selectedName then
+        uiState.lastStatusRecipe = selectedName
+        if mainFrame.auctionatorStatusText then
+            mainFrame.auctionatorStatusText:SetText("")
+        end
+    end
+
+    mainFrame.lastSelectedPricing = pricing
     uiState.lastCrafterRows = rows
     mainFrame.lastCrafterRows = rows
     NS.RenderCrafterList()
@@ -2459,6 +2797,16 @@ function NS.RefreshDirectory()
     if mainFrame.adminToggleBtn and type(mainFrame.adminToggleBtn.SetActive) == "function" then
         mainFrame.adminToggleBtn:SetActive(uiState.adminOpen == true)
     end
+    if mainFrame.settingsBtn and type(mainFrame.settingsBtn.SetActive) == "function" then
+        mainFrame.settingsBtn:SetActive(uiState.settingsOpen == true)
+    end
+    if mainFrame.levelResetBtn then
+        if (uiState.minLevel or 1) > 1 or (uiState.maxLevel or 60) < 60 then
+            mainFrame.levelResetBtn:Show()
+        else
+            mainFrame.levelResetBtn:Hide()
+        end
+    end
 
     local query = uiState.query or ""
     if mainFrame.searchBox and type(mainFrame.searchBox.GetText) == "function" then
@@ -2479,6 +2827,8 @@ function NS.RefreshDirectory()
         tostring(uiState.selectedProfession or ""),
         tostring(uiState.onlineOnly == true),
         tostring(uiState.sortMode or "online_first"),
+        tostring(uiState.minLevel or 1),
+        tostring(uiState.maxLevel or 60),
     }, "|")
     if uiState.lastFilterSig ~= filterSig then
         uiState.recipeScrollOffset = 0
@@ -2491,6 +2841,8 @@ function NS.RefreshDirectory()
         profession = uiState.selectedProfession,
         onlineOnly = uiState.onlineOnly,
         sortMode = uiState.sortMode,
+        minLevel = uiState.minLevel or 1,
+        maxLevel = uiState.maxLevel or 60,
     })
     uiState.lastQueryResult = result
     mainFrame.lastQueryResult = result
@@ -2545,6 +2897,145 @@ function NS.SetSearchScope(scope)
     return true, norm
 end
 
+function NS.GetLevelRange()
+    return uiState.minLevel or 1, uiState.maxLevel or 60
+end
+
+function NS.SetLevelRange(minLvl, maxLvl)
+    local minV = tonumber(minLvl)
+    local maxV = tonumber(maxLvl)
+    if minV == nil then minV = 1 end
+    if maxV == nil then maxV = 60 end
+    minV = math.max(1, math.min(60, math.floor(minV)))
+    maxV = math.max(1, math.min(60, math.floor(maxV)))
+    if minV > maxV then
+        minV, maxV = maxV, minV
+    end
+    uiState.minLevel = minV
+    uiState.maxLevel = maxV
+
+    if mainFrame then
+        uiState._updatingLevelBoxes = true
+        if mainFrame.minLevelBox and type(mainFrame.minLevelBox.SetText) == "function" then
+            if mainFrame.minLevelBox:GetText() ~= tostring(minV) then
+                mainFrame.minLevelBox:SetText(tostring(minV))
+            end
+        end
+        if mainFrame.maxLevelBox and type(mainFrame.maxLevelBox.SetText) == "function" then
+            if mainFrame.maxLevelBox:GetText() ~= tostring(maxV) then
+                mainFrame.maxLevelBox:SetText(tostring(maxV))
+            end
+        end
+        uiState._updatingLevelBoxes = false
+        if mainFrame.levelResetBtn then
+            if minV > 1 or maxV < 60 then
+                mainFrame.levelResetBtn:Show()
+            else
+                mainFrame.levelResetBtn:Hide()
+            end
+        end
+    end
+
+    NS.RefreshDirectory()
+    return minV, maxV
+end
+
+function NS.ApplyMinimapVisibility()
+    local s = (type(NS.GetSettings) == "function" and NS.GetSettings())
+        or (type(ProfDirDB) == "table" and ProfDirDB.settings)
+        or {}
+    local show = (s.showMinimap ~= false)
+    local btn = minimapButton or NS.MinimapButton or _G.ProfDirMinimapButton
+    if btn then
+        if show then
+            if type(btn.Show) == "function" then btn:Show() end
+        else
+            if type(btn.Hide) == "function" then btn:Hide() end
+        end
+    end
+    return show
+end
+
+function NS.RefreshSettingsPanel()
+    if not mainFrame or not mainFrame.settingsPanel then
+        return false
+    end
+    local s = (type(NS.GetSettings) == "function" and NS.GetSettings())
+        or (type(ProfDirDB) == "table" and ProfDirDB.settings)
+        or {}
+    local status = (type(NS.GetAuctionatorStatus) == "function" and NS.GetAuctionatorStatus())
+        or { available = false, enabled = false, label = "Not Detected" }
+
+    if mainFrame.optAuctionatorStatusText then
+        if status.enabled then
+            mainFrame.optAuctionatorStatusText:SetText("|cff22c55e" .. tostring(status.label) .. "|r")
+        elseif status.available then
+            mainFrame.optAuctionatorStatusText:SetText("|cff94a3b8" .. tostring(status.label) .. "|r")
+        else
+            mainFrame.optAuctionatorStatusText:SetText("|cfff59e0b" .. tostring(status.label) .. "|r")
+        end
+    end
+
+    local function syncToggle(btn, label, active)
+        if not btn then return end
+        if type(btn.SetActive) == "function" then
+            btn:SetActive(active == true)
+        end
+        btn:SetText(label .. ": " .. (active and "ON" or "OFF"))
+    end
+
+    syncToggle(mainFrame.optEnableAuctionator, "Auctionator Connector", s.enableAuctionator ~= false)
+    syncToggle(mainFrame.optShowPrices, "Show Active Pricing", s.showAuctionatorPrices ~= false)
+    syncToggle(mainFrame.optEnableTooltips, "Item/Spell Tooltips", s.enableTooltips ~= false)
+    syncToggle(mainFrame.optShowMinimap, "Minimap Button", s.showMinimap ~= false)
+    syncToggle(mainFrame.optAutoJoin, "Auto-Join ProfDirectory", s.autoJoinChannel ~= false)
+    syncToggle(mainFrame.optParseTrade, "Passive Trade Parser", s.parseTradeChat ~= false)
+
+    if mainFrame.optListPrefixBox and type(mainFrame.optListPrefixBox.SetText) == "function" then
+        local desired = type(s.shoppingListPrefix) == "string" and s.shoppingListPrefix or "ProfDir: "
+        if mainFrame.optListPrefixBox:GetText() ~= desired then
+            mainFrame.optListPrefixBox._syncing = true
+            mainFrame.optListPrefixBox:SetText(desired)
+            mainFrame.optListPrefixBox._syncing = false
+        end
+    end
+    return true
+end
+
+function NS.ToggleSettingsPanel(forceState)
+    if not mainFrame or not mainFrame.settingsPanel then
+        return false
+    end
+    local open = (forceState ~= nil) and (forceState == true) or (not uiState.settingsOpen)
+    uiState.settingsOpen = open
+    if mainFrame.searchScopeMenu then
+        mainFrame.searchScopeMenu:Hide()
+    end
+    if open then
+        uiState.linkerOpen = false
+        uiState.adminOpen = false
+        if mainFrame.linkerPanel then mainFrame.linkerPanel:Hide() end
+        if mainFrame.adminPanel then mainFrame.adminPanel:Hide() end
+        if mainFrame.searchBarContainer then mainFrame.searchBarContainer:Hide() end
+        if mainFrame.filterBar then mainFrame.filterBar:Hide() end
+        if mainFrame.levelFilterBar then mainFrame.levelFilterBar:Hide() end
+        if mainFrame.centerDirPanel then mainFrame.centerDirPanel:Hide() end
+        NS.RefreshSettingsPanel()
+        mainFrame.settingsPanel:Show()
+    else
+        mainFrame.settingsPanel:Hide()
+        if mainFrame.searchBarContainer then mainFrame.searchBarContainer:Show() end
+        if mainFrame.filterBar then mainFrame.filterBar:Show() end
+        if mainFrame.levelFilterBar then mainFrame.levelFilterBar:Show() end
+        if mainFrame.centerDirPanel then mainFrame.centerDirPanel:Show() end
+    end
+    if mainFrame.settingsBtn and type(mainFrame.settingsBtn.SetActive) == "function" then
+        mainFrame.settingsBtn:SetActive(uiState.settingsOpen == true)
+    end
+    NS.RefreshDirectory()
+    return uiState.settingsOpen
+end
+
 function NS.SelectProfession(prof)
     if prof == nil or prof == "" or tostring(prof):lower() == "all" then
         uiState.selectedProfession = nil
@@ -2552,6 +3043,9 @@ function NS.SelectProfession(prof)
         uiState.selectedProfession = (NS.NormalizeProfession and NS.NormalizeProfession(prof)) or tostring(prof)
     end
     uiState.selectedRecipe = nil
+    if uiState.settingsOpen then
+        NS.ToggleSettingsPanel(false)
+    end
     return NS.RefreshDirectory()
 end
 
@@ -2591,7 +3085,12 @@ function NS.ToggleLinkerPanel(forceState)
     uiState.linkerOpen = open
     if open then
         uiState.adminOpen = false
+        uiState.settingsOpen = false
         if mainFrame.adminPanel then mainFrame.adminPanel:Hide() end
+        if mainFrame.settingsPanel then mainFrame.settingsPanel:Hide() end
+        if mainFrame.searchBarContainer then mainFrame.searchBarContainer:Show() end
+        if mainFrame.filterBar then mainFrame.filterBar:Show() end
+        if mainFrame.levelFilterBar then mainFrame.levelFilterBar:Hide() end
         mainFrame.centerDirPanel:Hide()
         mainFrame.linkerPanel:Show()
         if mainFrame.linkerProfBox and uiState.selectedProfession then
@@ -2599,7 +3098,10 @@ function NS.ToggleLinkerPanel(forceState)
         end
     else
         mainFrame.linkerPanel:Hide()
-        mainFrame.centerDirPanel:Show()
+        if not uiState.settingsOpen then
+            if mainFrame.levelFilterBar then mainFrame.levelFilterBar:Show() end
+            mainFrame.centerDirPanel:Show()
+        end
     end
     NS.RefreshDirectory()
     return uiState.linkerOpen
@@ -2616,12 +3118,20 @@ function NS.ToggleAdminPanel(forceState)
     uiState.adminOpen = open
     if open then
         uiState.linkerOpen = false
+        uiState.settingsOpen = false
         if mainFrame.linkerPanel then mainFrame.linkerPanel:Hide() end
+        if mainFrame.settingsPanel then mainFrame.settingsPanel:Hide() end
+        if mainFrame.searchBarContainer then mainFrame.searchBarContainer:Show() end
+        if mainFrame.filterBar then mainFrame.filterBar:Show() end
+        if mainFrame.levelFilterBar then mainFrame.levelFilterBar:Hide() end
         mainFrame.centerDirPanel:Hide()
         mainFrame.adminPanel:Show()
     else
         mainFrame.adminPanel:Hide()
-        mainFrame.centerDirPanel:Show()
+        if not uiState.settingsOpen then
+            if mainFrame.levelFilterBar then mainFrame.levelFilterBar:Show() end
+            mainFrame.centerDirPanel:Show()
+        end
     end
     NS.RefreshDirectory()
     return uiState.adminOpen
@@ -2784,6 +3294,7 @@ function NS.BuildMinimapButton(forceRebuild)
     minimapButton = btn
     NS.MinimapButton = btn
     NS.UpdateMinimapButtonPosition(getSavedMinimapAngle())
+    NS.ApplyMinimapVisibility()
     return btn
 end
 
@@ -2813,10 +3324,14 @@ function NS.BuildUI(forceRebuild)
     crafterRows = {}
     uiState.linkerOpen = false
     uiState.adminOpen = false
+    uiState.settingsOpen = false
+    uiState.minLevel = 1
+    uiState.maxLevel = 60
     uiState.linkerRecipeFocused = false
     uiState.recipeScrollOffset = 0
     uiState.crafterScrollOffset = 0
     uiState.lastFilterSig = nil
+    uiState.lastStatusRecipe = nil
 
     -- Custom frameless dark-slate BackdropTemplate window (zero BasicFrameTemplateWithInset!)
     local f = CreateFrame("Frame", "ProfDirFrame", UIParent, getBackdropTemplate())
@@ -2876,11 +3391,11 @@ function NS.BuildUI(forceRebuild)
 
     f.versionText = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.versionText:SetPoint("LEFT", f.shardBadge, "RIGHT", 8, 0)
-    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.4.2") .. "|r")
+    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.5.0") .. "|r")
 
     -- Top-header "My Professions" quick-launch secure pills (non-gathering crafting professions)
     f.myProfsLabel = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    f.myProfsLabel:SetPoint("LEFT", f.versionText, "RIGHT", 18, 0)
+    f.myProfsLabel:SetPoint("LEFT", f.versionText, "RIGHT", 14, 0)
     f.myProfsLabel:SetText("|cff94a3b8My Profs:|r")
 
     f.myProfEmptyText = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -2896,6 +3411,14 @@ function NS.BuildUI(forceRebuild)
     f.closeBtn:SetText("X")
     f.closeBtn:SetScript("OnClick", function()
         f:Hide()
+    end)
+
+    -- Compact Settings pill button directly to the left of Close (X)
+    f.settingsBtn = createFlatButton(f.headerBar, 64, 22, "pill")
+    f.settingsBtn:SetPoint("RIGHT", f.closeBtn, "LEFT", -6, 0)
+    f.settingsBtn:SetText("Settings")
+    f.settingsBtn:SetScript("OnClick", function()
+        NS.ToggleSettingsPanel()
     end)
 
     -- ========================================================================
@@ -2990,19 +3513,19 @@ function NS.BuildUI(forceRebuild)
 
     -- Unified Search Bar Container (#05070d, 1px border, gold focus highlight)
     f.searchBarContainer = CreateFrame("Frame", nil, f.centerColumn, getBackdropTemplate())
-    f.searchBarContainer:SetSize(468, 30)
+    f.searchBarContainer:SetSize(468, 26)
     f.searchBarContainer:SetPoint("TOPLEFT", f.centerColumn, "TOPLEFT", 0, 0)
     applyBackdrop(f.searchBarContainer, THEME.searchBg, THEME.insetBorder)
 
     -- Scope Dropdown Button attached directly to LEFT edge of Search input
-    f.searchScopeBtn = createFlatButton(f.searchBarContainer, 140, 28, "ghost")
+    f.searchScopeBtn = createFlatButton(f.searchBarContainer, 140, 24, "ghost")
     f.searchScopeBtn:SetPoint("TOPLEFT", f.searchBarContainer, "TOPLEFT", 1, -1)
     f.searchScopeBtn:SetText(formatScopeButtonLabel(uiState.searchScope))
 
     -- Vertical 1px divider between Scope Dropdown and Search Input
     f.searchDivider = createColorBar(f.searchBarContainer, "OVERLAY", THEME.divider)
     if f.searchDivider then
-        f.searchDivider:SetSize(1, 20)
+        f.searchDivider:SetSize(1, 16)
         f.searchDivider:SetPoint("LEFT", f.searchScopeBtn, "RIGHT", 0, 0)
     end
 
@@ -3010,7 +3533,7 @@ function NS.BuildUI(forceRebuild)
     f.searchBox = createModernInput(
         f.searchBarContainer,
         300,
-        28,
+        24,
         "Search recipes, players, or materials...",
         { borderless = true, focusFrame = f.searchBarContainer, rightInset = 24 }
     )
@@ -3072,47 +3595,134 @@ function NS.BuildUI(forceRebuild)
         end
     end)
 
-    -- Filter Options Toolbar Strip directly below Search
+    -- Filter Options Toolbar Strip directly below Search (y=-30, 24px tall)
     f.filterBar = CreateFrame("Frame", nil, f.centerColumn)
-    f.filterBar:SetSize(468, 28)
-    f.filterBar:SetPoint("TOPLEFT", f.centerColumn, "TOPLEFT", 0, -36)
+    f.filterBar:SetSize(468, 24)
+    f.filterBar:SetPoint("TOPLEFT", f.centerColumn, "TOPLEFT", 0, -30)
 
-    f.onlineOnlyBtn = createFlatButton(f.filterBar, 116, 24, "pill")
+    f.onlineOnlyBtn = createFlatButton(f.filterBar, 116, 22, "pill")
     f.onlineOnlyBtn:SetPoint("LEFT", f.filterBar, "LEFT", 0, 0)
     f.onlineOnlyBtn:SetText("Online Only: OFF")
     f.onlineOnlyBtn:SetScript("OnClick", function()
         NS.SetOnlineOnly(not uiState.onlineOnly)
     end)
 
-    f.sortBtn = createFlatButton(f.filterBar, 132, 24, "pill")
+    f.sortBtn = createFlatButton(f.filterBar, 132, 22, "pill")
     f.sortBtn:SetPoint("LEFT", f.onlineOnlyBtn, "RIGHT", 6, 0)
     f.sortBtn:SetText("Sort: Online First")
     f.sortBtn:SetScript("OnClick", function()
         NS.CycleSortMode()
     end)
 
-    f.linkerToggleBtn = createFlatButton(f.filterBar, 106, 24, "default")
+    f.linkerToggleBtn = createFlatButton(f.filterBar, 106, 22, "default")
     f.linkerToggleBtn:SetPoint("LEFT", f.sortBtn, "RIGHT", 6, 0)
     f.linkerToggleBtn:SetText("+ Link Recipe")
     f.linkerToggleBtn:SetScript("OnClick", function()
         NS.ToggleLinkerPanel()
     end)
 
-    -- Main Center Directory Panel (Recipes Card + Selected Recipe Crafters Card)
-    f.centerDirPanel = CreateFrame("Frame", nil, f.centerColumn)
-    f.centerDirPanel:SetSize(468, 412)
-    f.centerDirPanel:SetPoint("TOPLEFT", f.filterBar, "BOTTOMLEFT", 0, -6)
+    -- Row 3 (y=-58): Level Range Filter Bar (Level 1 - 60) directly below + Link Recipe row
+    f.levelFilterBar = CreateFrame("Frame", nil, f.centerColumn, getBackdropTemplate())
+    f.levelFilterBar:SetSize(468, 22)
+    f.levelFilterBar:SetPoint("TOPLEFT", f.centerColumn, "TOPLEFT", 0, -58)
+    applyBackdrop(f.levelFilterBar, THEME.cardBg, THEME.cardBorder)
 
-    -- Elevated Recipe Results Card (virtual-scrolled fixed pool for 2,376+ recipes)
-    f.recipeListCard = createElevatedCard(f.centerDirPanel, 468, 224, nil)
+    f.levelFilterLabel = f.levelFilterBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    f.levelFilterLabel:SetPoint("LEFT", f.levelFilterBar, "LEFT", 10, 0)
+    f.levelFilterLabel:SetText("|cff94a3b8Level:|r")
+
+    local function applyLevelBoxesFromInput()
+        if uiState._updatingLevelBoxes then
+            return
+        end
+        local minTxt = trim(f.minLevelBox:GetText() or "")
+        local maxTxt = trim(f.maxLevelBox:GetText() or "")
+        local minNum = tonumber(minTxt) or 1
+        local maxNum = tonumber(maxTxt) or 60
+        NS.SetLevelRange(minNum, maxNum)
+    end
+
+    f.minLevelBox = createModernInput(f.levelFilterBar, 34, 18, "1")
+    f.minLevelBox:SetPoint("LEFT", f.levelFilterLabel, "RIGHT", 8, 0)
+    if type(f.minLevelBox.SetNumeric) == "function" then
+        f.minLevelBox:SetNumeric(true)
+    end
+    if type(f.minLevelBox.SetMaxLetters) == "function" then
+        f.minLevelBox:SetMaxLetters(2)
+    end
+    if type(f.minLevelBox.SetJustifyH) == "function" then
+        f.minLevelBox:SetJustifyH("CENTER")
+    end
+    if type(f.minLevelBox.SetTextInsets) == "function" then
+        f.minLevelBox:SetTextInsets(4, 4, 0, 0)
+    end
+    uiState._updatingLevelBoxes = true
+    f.minLevelBox:SetText("1")
+    uiState._updatingLevelBoxes = false
+    f.minLevelBox._onFocusLost = function()
+        applyLevelBoxesFromInput()
+    end
+    f.minLevelBox:SetScript("OnEnterPressed", function(self)
+        applyLevelBoxesFromInput()
+        if type(self.ClearFocus) == "function" then self:ClearFocus() end
+    end)
+
+    f.levelDashLabel = f.levelFilterBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.levelDashLabel:SetPoint("LEFT", f.minLevelBox, "RIGHT", 6, 0)
+    f.levelDashLabel:SetText("|cff94a3b8-|r")
+
+    f.maxLevelBox = createModernInput(f.levelFilterBar, 34, 18, "60")
+    f.maxLevelBox:SetPoint("LEFT", f.levelDashLabel, "RIGHT", 6, 0)
+    if type(f.maxLevelBox.SetNumeric) == "function" then
+        f.maxLevelBox:SetNumeric(true)
+    end
+    if type(f.maxLevelBox.SetMaxLetters) == "function" then
+        f.maxLevelBox:SetMaxLetters(2)
+    end
+    if type(f.maxLevelBox.SetJustifyH) == "function" then
+        f.maxLevelBox:SetJustifyH("CENTER")
+    end
+    if type(f.maxLevelBox.SetTextInsets) == "function" then
+        f.maxLevelBox:SetTextInsets(4, 4, 0, 0)
+    end
+    uiState._updatingLevelBoxes = true
+    f.maxLevelBox:SetText("60")
+    uiState._updatingLevelBoxes = false
+    f.maxLevelBox._onFocusLost = function()
+        applyLevelBoxesFromInput()
+    end
+    f.maxLevelBox:SetScript("OnEnterPressed", function(self)
+        applyLevelBoxesFromInput()
+        if type(self.ClearFocus) == "function" then self:ClearFocus() end
+    end)
+
+    f.levelRangeHint = f.levelFilterBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.levelRangeHint:SetPoint("LEFT", f.maxLevelBox, "RIGHT", 8, 0)
+    f.levelRangeHint:SetText("|cff64748b(1-60)|r")
+
+    f.levelResetBtn = createFlatButton(f.levelFilterBar, 48, 16, "ghost")
+    f.levelResetBtn:SetPoint("RIGHT", f.levelFilterBar, "RIGHT", -8, 0)
+    f.levelResetBtn:SetText("|cffffd100Reset|r")
+    f.levelResetBtn:SetScript("OnClick", function()
+        NS.SetLevelRange(1, 60)
+    end)
+    f.levelResetBtn:Hide()
+
+    -- Main Center Directory Panel (Recipes Card 178px + 5px gap + Crafters Card 215px = 398px)
+    f.centerDirPanel = CreateFrame("Frame", nil, f.centerColumn)
+    f.centerDirPanel:SetSize(468, 398)
+    f.centerDirPanel:SetPoint("TOPLEFT", f.centerColumn, "TOPLEFT", 0, -84)
+
+    -- Elevated Recipe Results Card (y=-84, height 178px, 4 visible 36px rows in 152px viewport)
+    f.recipeListCard = createElevatedCard(f.centerDirPanel, 468, 178, nil)
     f.recipeListCard:SetPoint("TOPLEFT", f.centerDirPanel, "TOPLEFT", 0, 0)
 
     f.recipeHeaderLabel = f.recipeListCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    f.recipeHeaderLabel:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 10, -7)
+    f.recipeHeaderLabel:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 10, -5)
     f.recipeHeaderLabel:SetText("|cff94a3b8Recipes (0)|r")
 
     f.recipeCountLabel = f.recipeListCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    f.recipeCountLabel:SetPoint("TOPRIGHT", f.recipeListCard, "TOPRIGHT", -10, -7)
+    f.recipeCountLabel:SetPoint("TOPRIGHT", f.recipeListCard, "TOPRIGHT", -10, -5)
     if type(f.recipeCountLabel.SetJustifyH) == "function" then
         f.recipeCountLabel:SetJustifyH("RIGHT")
     end
@@ -3121,13 +3731,13 @@ function NS.BuildUI(forceRebuild)
     local recDivider = createColorBar(f.recipeListCard, "ARTWORK", THEME.divider)
     if recDivider then
         recDivider:SetHeight(1)
-        recDivider:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 8, -23)
-        recDivider:SetPoint("TOPRIGHT", f.recipeListCard, "TOPRIGHT", -8, -23)
+        recDivider:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 8, -20)
+        recDivider:SetPoint("TOPRIGHT", f.recipeListCard, "TOPRIGHT", -8, -20)
     end
 
     f.recipeScroll = CreateFrame("Frame", nil, f.recipeListCard)
-    f.recipeScroll:SetSize(454, 192)
-    f.recipeScroll:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 7, -27)
+    f.recipeScroll:SetSize(454, 152)
+    f.recipeScroll:SetPoint("TOPLEFT", f.recipeListCard, "TOPLEFT", 7, -23)
     if type(f.recipeScroll.EnableMouseWheel) == "function" then
         f.recipeScroll:EnableMouseWheel(true)
     end
@@ -3136,7 +3746,7 @@ function NS.BuildUI(forceRebuild)
     end)
 
     f.recipeContent = CreateFrame("Frame", nil, f.recipeScroll)
-    f.recipeContent:SetSize(454, 192)
+    f.recipeContent:SetSize(454, 152)
     f.recipeContent:SetPoint("TOPLEFT", f.recipeScroll, "TOPLEFT", 0, 0)
 
     f.recipeScrollbar = createSleekScrollbar(f.recipeScroll, function(newOffset)
@@ -3146,14 +3756,58 @@ function NS.BuildUI(forceRebuild)
         NS.RenderRecipeList()
     end)
 
-    -- Elevated Selected Recipe & Crafters Card (with 2px gold top bar)
-    f.crafterSection = createElevatedCard(f.centerDirPanel, 468, 182, "top")
+    -- Elevated Selected Recipe & Crafters Card (height 215px, 2px gold top bar)
+    f.crafterSection = createElevatedCard(f.centerDirPanel, 468, 215, "top")
     f.crafterSection:SetPoint("BOTTOMLEFT", f.centerDirPanel, "BOTTOMLEFT", 0, 0)
 
-    f.selectedRecipeHeader = f.crafterSection:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    f.selectedRecipeHeader:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 10, -8)
-    f.selectedRecipeHeader:SetPoint("TOPRIGHT", f.crafterSection, "TOPRIGHT", -10, -8)
-    f.selectedRecipeHeader:SetHeight(14)
+    -- Compact 20x20 quality-bordered crafted item icon next to selected recipe header
+    f.selectedRecipeIconBorder = CreateFrame("Frame", nil, f.crafterSection, getBackdropTemplate())
+    f.selectedRecipeIconBorder:SetSize(20, 20)
+    f.selectedRecipeIconBorder:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 10, -5)
+    applyBackdrop(f.selectedRecipeIconBorder, THEME.insetBg, THEME.goldBorder)
+    f.selectedRecipeIconBorder:Hide()
+
+    if type(f.selectedRecipeIconBorder.CreateTexture) == "function" then
+        f.selectedRecipeIcon = f.selectedRecipeIconBorder:CreateTexture(nil, "ARTWORK")
+        if f.selectedRecipeIcon then
+            f.selectedRecipeIcon:SetSize(18, 18)
+            f.selectedRecipeIcon:SetPoint("CENTER", f.selectedRecipeIconBorder, "CENTER", 0, 0)
+            if type(f.selectedRecipeIcon.SetTexCoord) == "function" then
+                f.selectedRecipeIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            end
+        end
+    end
+
+    -- Clickable Recipe Link header button (hover shows native WoW item/spell tooltip; Shift-click links in chat)
+    f.selectedRecipeLinkBtn = CreateFrame("Button", nil, f.crafterSection)
+    f.selectedRecipeLinkBtn:SetHeight(20)
+    f.selectedRecipeLinkBtn:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 35, -5)
+    f.selectedRecipeLinkBtn:SetPoint("TOPRIGHT", f.crafterSection, "TOPRIGHT", -10, -5)
+    f.selectedRecipeLinkBtn:SetScript("OnEnter", function(self)
+        if self._recipeEntry and type(NS.ShowRecipeTooltip) == "function" then
+            NS.ShowRecipeTooltip(self, self._recipeEntry, self._pricing)
+        end
+    end)
+    f.selectedRecipeLinkBtn:SetScript("OnLeave", function()
+        if type(GameTooltip) == "table" and type(GameTooltip.Hide) == "function" then
+            GameTooltip:Hide()
+        end
+    end)
+    f.selectedRecipeLinkBtn:SetScript("OnClick", function(self)
+        if not self._recipeEntry then
+            return
+        end
+        if type(IsShiftKeyDown) == "function" and IsShiftKeyDown() then
+            if type(NS.GetRecipeHyperlink) == "function" and type(NS.InsertLinkIntoChat) == "function" then
+                NS.InsertLinkIntoChat(NS.GetRecipeHyperlink(self._recipeEntry))
+            end
+        end
+    end)
+
+    f.selectedRecipeHeader = f.selectedRecipeLinkBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    f.selectedRecipeHeader:SetPoint("LEFT", f.selectedRecipeLinkBtn, "LEFT", 0, 0)
+    f.selectedRecipeHeader:SetPoint("RIGHT", f.selectedRecipeLinkBtn, "RIGHT", 0, 0)
+    f.selectedRecipeHeader:SetHeight(16)
     if type(f.selectedRecipeHeader.SetJustifyH) == "function" then
         f.selectedRecipeHeader:SetJustifyH("LEFT")
     end
@@ -3164,10 +3818,11 @@ function NS.BuildUI(forceRebuild)
         f.selectedRecipeHeader:SetMaxLines(1)
     end
 
+    -- Fallback Materials summary text (always updated; hidden when reagent icon tiles are shown)
     f.selectedMaterialsText = f.crafterSection:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    f.selectedMaterialsText:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 10, -24)
-    f.selectedMaterialsText:SetPoint("TOPRIGHT", f.crafterSection, "TOPRIGHT", -10, -24)
-    f.selectedMaterialsText:SetHeight(13)
+    f.selectedMaterialsText:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 10, -28)
+    f.selectedMaterialsText:SetPoint("TOPRIGHT", f.crafterSection, "TOPRIGHT", -10, -28)
+    f.selectedMaterialsText:SetHeight(14)
     if type(f.selectedMaterialsText.SetJustifyH) == "function" then
         f.selectedMaterialsText:SetJustifyH("LEFT")
     end
@@ -3178,16 +3833,103 @@ function NS.BuildUI(forceRebuild)
         f.selectedMaterialsText:SetMaxLines(1)
     end
 
-    local crafterDivider = createColorBar(f.crafterSection, "ARTWORK", THEME.divider)
-    if crafterDivider then
-        crafterDivider:SetHeight(1)
-        crafterDivider:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 8, -42)
-        crafterDivider:SetPoint("TOPRIGHT", f.crafterSection, "TOPRIGHT", -8, -42)
+    -- Compact 2-Column Reagent Icon Tile Grid (pool of 8 tiles, 4 rows x 2 cols, each 218x20px)
+    f.reagentGrid = CreateFrame("Frame", nil, f.crafterSection)
+    f.reagentGrid:SetSize(448, 63)
+    f.reagentGrid:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 10, -27)
+    f.reagentGrid:Hide()
+
+    f.reagentTiles = {}
+    for rIdx = 1, 8 do
+        local col = (rIdx - 1) % 2
+        local rowIdx = math.floor((rIdx - 1) / 2)
+        local tile = CreateFrame("Button", nil, f.reagentGrid, getBackdropTemplate())
+        tile:SetSize(218, 20)
+        tile:SetPoint("TOPLEFT", f.reagentGrid, "TOPLEFT", col * 230, -(rowIdx * 21))
+        tile._hovered = false
+        applyBackdrop(tile, THEME.insetBg, THEME.btnNavBorder)
+
+        tile.iconBorder = CreateFrame("Frame", nil, tile, getBackdropTemplate())
+        tile.iconBorder:SetSize(20, 20)
+        tile.iconBorder:SetPoint("LEFT", tile, "LEFT", 0, 0)
+        applyBackdrop(tile.iconBorder, THEME.insetBg, THEME.cardBorder)
+
+        if type(tile.iconBorder.CreateTexture) == "function" then
+            tile.icon = tile.iconBorder:CreateTexture(nil, "ARTWORK")
+            if tile.icon then
+                tile.icon:SetSize(18, 18)
+                tile.icon:SetPoint("CENTER", tile.iconBorder, "CENTER", 0, 0)
+                if type(tile.icon.SetTexCoord) == "function" then
+                    tile.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                end
+            end
+        end
+
+        tile.text = tile:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        tile.text:SetPoint("LEFT", tile.iconBorder, "RIGHT", 5, 0)
+        tile.text:SetPoint("RIGHT", tile, "RIGHT", -4, 0)
+        tile.text:SetHeight(14)
+        if type(tile.text.SetJustifyH) == "function" then
+            tile.text:SetJustifyH("LEFT")
+        end
+        if type(tile.text.SetWordWrap) == "function" then
+            tile.text:SetWordWrap(false)
+        end
+        if type(tile.text.SetMaxLines) == "function" then
+            tile.text:SetMaxLines(1)
+        end
+
+        tile:SetScript("OnEnter", function(self)
+            self._hovered = true
+            updateBackdropColors(self, THEME.cardHoverBg, THEME.goldBorder)
+            if self._reagent and type(NS.ShowReagentTooltip) == "function" then
+                NS.ShowReagentTooltip(self, self._reagent)
+            end
+        end)
+        tile:SetScript("OnLeave", function(self)
+            self._hovered = false
+            updateBackdropColors(self, THEME.insetBg, THEME.btnNavBorder)
+            if type(GameTooltip) == "table" and type(GameTooltip.Hide) == "function" then
+                GameTooltip:Hide()
+            end
+        end)
+        tile:SetScript("OnClick", function(self)
+            if self._reagent and type(IsShiftKeyDown) == "function" and IsShiftKeyDown() then
+                if type(NS.GetReagentHyperlink) == "function" and type(NS.InsertLinkIntoChat) == "function" then
+                    NS.InsertLinkIntoChat(NS.GetReagentHyperlink(self._reagent))
+                end
+            end
+        end)
+
+        tile:Hide()
+        f.reagentTiles[rIdx] = tile
+    end
+
+    -- Active Auctionator Pricing Line ("To Craft: ...   Profit: ...") positioned dynamically below reagent tiles
+    f.selectedPricingText = f.crafterSection:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.selectedPricingText:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 10, -45)
+    f.selectedPricingText:SetPoint("TOPRIGHT", f.crafterSection, "TOPRIGHT", -10, -45)
+    f.selectedPricingText:SetHeight(15)
+    if type(f.selectedPricingText.SetJustifyH) == "function" then
+        f.selectedPricingText:SetJustifyH("LEFT")
+    end
+    if type(f.selectedPricingText.SetWordWrap) == "function" then
+        f.selectedPricingText:SetWordWrap(false)
+    end
+    if type(f.selectedPricingText.SetMaxLines) == "function" then
+        f.selectedPricingText:SetMaxLines(1)
+    end
+
+    f.crafterDivider = createColorBar(f.crafterSection, "ARTWORK", THEME.divider)
+    if f.crafterDivider then
+        f.crafterDivider:SetHeight(1)
+        f.crafterDivider:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 8, -62)
+        f.crafterDivider:SetPoint("TOPRIGHT", f.crafterSection, "TOPRIGHT", -8, -62)
     end
 
     f.crafterScroll = CreateFrame("Frame", nil, f.crafterSection)
-    f.crafterScroll:SetSize(454, 130)
-    f.crafterScroll:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 7, -46)
+    f.crafterScroll:SetSize(454, 110)
+    f.crafterScroll:SetPoint("TOPLEFT", f.crafterSection, "TOPLEFT", 7, -65)
     if type(f.crafterScroll.EnableMouseWheel) == "function" then
         f.crafterScroll:EnableMouseWheel(true)
     end
@@ -3196,12 +3938,13 @@ function NS.BuildUI(forceRebuild)
     end)
 
     f.crafterContent = CreateFrame("Frame", nil, f.crafterScroll)
-    f.crafterContent:SetSize(454, 130)
+    f.crafterContent:SetSize(454, 110)
     f.crafterContent:SetPoint("TOPLEFT", f.crafterScroll, "TOPLEFT", 0, 0)
 
     f.crafterScrollbar = createSleekScrollbar(f.crafterScroll, function(newOffset)
         local rows = uiState.lastCrafterRows or {}
-        local maxOffset = math.max(0, #rows - CRAFTER_VISIBLE_ROWS)
+        local vis = getEffectiveCrafterVisibleRows()
+        local maxOffset = math.max(0, #rows - vis)
         uiState.crafterScrollOffset = math.max(0, math.min(newOffset, maxOffset))
         NS.RenderCrafterList()
     end)
@@ -3210,6 +3953,277 @@ function NS.BuildUI(forceRebuild)
     f.crafterEmptyText:SetPoint("CENTER", f.crafterContent, "CENTER", 0, 0)
     f.crafterEmptyText:SetText("|cff94a3b8No directory crafters synced for this recipe yet.|r")
     f.crafterEmptyText:Hide()
+
+    -- Bottom Action Bar (strictly anchored BOTTOMLEFT (8, 6) / BOTTOMRIGHT (-8, 6), height 24px)
+    f.crafterActionBar = CreateFrame("Frame", nil, f.crafterSection)
+    f.crafterActionBar:SetHeight(24)
+    f.crafterActionBar:SetPoint("BOTTOMLEFT", f.crafterSection, "BOTTOMLEFT", 8, 6)
+    f.crafterActionBar:SetPoint("BOTTOMRIGHT", f.crafterSection, "BOTTOMRIGHT", -8, 6)
+
+    f.auctionatorShopBtn = createFlatButton(f.crafterActionBar, 210, 24, "primary")
+    f.auctionatorShopBtn:SetPoint("LEFT", f.crafterActionBar, "LEFT", 0, 0)
+    f.auctionatorShopBtn:SetText("Create Auctionator Shopping List")
+    setButtonEnabled(f.auctionatorShopBtn, false)
+    f.auctionatorShopBtn:SetScript("OnEnter", function(self)
+        self._hovered = true
+        applyFlatButtonVisuals(self)
+        if type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine("|cffffd100Auctionator Shopping List|r")
+            local entry = self._recipeEntry
+            if not entry then
+                GameTooltip:AddLine("Select a recipe to create a shopping list.", 0.70, 0.75, 0.82)
+            elseif not (NS.IsAuctionatorAvailable and NS.IsAuctionatorAvailable()) then
+                GameTooltip:AddLine("Auctionator addon not detected.", 0.95, 0.68, 0.14)
+            elseif not (NS.IsAuctionatorEnabled and NS.IsAuctionatorEnabled()) then
+                GameTooltip:AddLine("Enable Auctionator Connector in Settings.", 0.95, 0.68, 0.14)
+            elseif type(entry.reagents) ~= "table" or #entry.reagents == 0 then
+                GameTooltip:AddLine("No materials recorded for this recipe.", 0.70, 0.75, 0.82)
+            else
+                local s = (type(NS.GetSettings) == "function" and NS.GetSettings()) or {}
+                local listName = (s.shoppingListPrefix or "ProfDir: ") .. tostring(entry.name)
+                GameTooltip:AddLine("Creates '" .. listName .. "' with exact quantities.", 0.45, 0.85, 0.60)
+            end
+            GameTooltip:Show()
+        end
+    end)
+    f.auctionatorShopBtn:SetScript("OnLeave", function(self)
+        self._hovered = false
+        applyFlatButtonVisuals(self)
+        if type(GameTooltip) == "table" and type(GameTooltip.Hide) == "function" then
+            GameTooltip:Hide()
+        end
+    end)
+    f.auctionatorShopBtn:SetScript("OnClick", function(self)
+        local entry = self._recipeEntry
+        if not entry or type(NS.CreateAuctionatorShoppingList) ~= "function" then
+            return
+        end
+        local ok, listNameOrErr, matCount = NS.CreateAuctionatorShoppingList(entry)
+        if ok then
+            local msg = string.format("Created Auctionator shopping list '%s' (%d mats)", tostring(listNameOrErr), tonumber(matCount) or 0)
+            if f.auctionatorStatusText then
+                f.auctionatorStatusText:SetText("|cff22c55eList created (" .. tostring(matCount) .. " mats)|r")
+            end
+            printMsg(msg)
+        else
+            local errText = tostring(listNameOrErr or "Failed to create list")
+            if f.auctionatorStatusText then
+                f.auctionatorStatusText:SetText("|cfff59e0b" .. errText .. "|r")
+            end
+            printMsg(errText)
+        end
+    end)
+
+    f.linkRecipeChatBtn = createFlatButton(f.crafterActionBar, 52, 24, "default")
+    f.linkRecipeChatBtn:SetPoint("LEFT", f.auctionatorShopBtn, "RIGHT", 6, 0)
+    f.linkRecipeChatBtn:SetText("Link")
+    setButtonEnabled(f.linkRecipeChatBtn, false)
+    f.linkRecipeChatBtn:SetScript("OnClick", function(self)
+        local entry = self._recipeEntry
+        if entry and type(NS.GetRecipeHyperlink) == "function" and type(NS.InsertLinkIntoChat) == "function" then
+            NS.InsertLinkIntoChat(NS.GetRecipeHyperlink(entry))
+        end
+    end)
+
+    f.auctionatorStatusText = f.crafterActionBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.auctionatorStatusText:SetPoint("LEFT", f.linkRecipeChatBtn, "RIGHT", 8, 0)
+    f.auctionatorStatusText:SetPoint("RIGHT", f.crafterActionBar, "RIGHT", 0, 0)
+    f.auctionatorStatusText:SetHeight(16)
+    if type(f.auctionatorStatusText.SetJustifyH) == "function" then
+        f.auctionatorStatusText:SetJustifyH("LEFT")
+    end
+    if type(f.auctionatorStatusText.SetWordWrap) == "function" then
+        f.auctionatorStatusText:SetWordWrap(false)
+    end
+    if type(f.auctionatorStatusText.SetMaxLines) == "function" then
+        f.auctionatorStatusText:SetMaxLines(1)
+    end
+    f.auctionatorStatusText:SetText("")
+
+    -- ========================================================================
+    -- Dedicated Settings Page (f.settingsPanel, covers Center Column 468x482)
+    -- ========================================================================
+    f.settingsPanel = createElevatedCard(f.centerColumn, 468, 482, "top")
+    f.settingsPanel:SetPoint("TOPLEFT", f.centerColumn, "TOPLEFT", 0, 0)
+    f.settingsPanel:Hide()
+
+    local settingsHeader = f.settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    settingsHeader:SetPoint("TOPLEFT", f.settingsPanel, "TOPLEFT", 12, -12)
+    settingsHeader:SetText("|cffffd100Settings|r |cff94a3b8(ProfDir v" .. tostring(NS.VERSION or "0.5.0") .. ")|r")
+
+    f.settingsCloseBtn = createFlatButton(f.settingsPanel, 58, 22, "default")
+    f.settingsCloseBtn:SetPoint("TOPRIGHT", f.settingsPanel, "TOPRIGHT", -10, -10)
+    f.settingsCloseBtn:SetText("Close")
+    f.settingsCloseBtn:SetScript("OnClick", function()
+        NS.ToggleSettingsPanel(false)
+    end)
+
+    local settingsDivider = createColorBar(f.settingsPanel, "ARTWORK", THEME.divider)
+    if settingsDivider then
+        settingsDivider:SetHeight(1)
+        settingsDivider:SetPoint("TOPLEFT", f.settingsPanel, "TOPLEFT", 10, -38)
+        settingsDivider:SetPoint("TOPRIGHT", f.settingsPanel, "TOPRIGHT", -10, -38)
+    end
+
+    -- Section 1: Auctionator Connector Card
+    f.settingsAuctionatorCard = createElevatedCard(f.settingsPanel, 444, 192, "left")
+    f.settingsAuctionatorCard:SetPoint("TOPLEFT", f.settingsPanel, "TOPLEFT", 12, -48)
+
+    local aucSecHdr = f.settingsAuctionatorCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    aucSecHdr:SetPoint("TOPLEFT", f.settingsAuctionatorCard, "TOPLEFT", 12, -10)
+    aucSecHdr:SetText("|cffffd100AUCTIONATOR CONNECTOR|r")
+
+    f.optAuctionatorStatusBadge = CreateFrame("Frame", nil, f.settingsAuctionatorCard, getBackdropTemplate())
+    f.optAuctionatorStatusBadge:SetSize(210, 20)
+    f.optAuctionatorStatusBadge:SetPoint("TOPRIGHT", f.settingsAuctionatorCard, "TOPRIGHT", -10, -7)
+    applyBackdrop(f.optAuctionatorStatusBadge, THEME.insetBg, THEME.btnDefaultBorder)
+
+    f.optAuctionatorStatusText = f.optAuctionatorStatusBadge:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.optAuctionatorStatusText:SetPoint("CENTER", f.optAuctionatorStatusBadge, "CENTER", 0, 0)
+    f.optAuctionatorStatusText:SetText("|cfff59e0bNot Detected|r")
+
+    f.optEnableAuctionator = createFlatButton(f.settingsAuctionatorCard, 206, 26, "pill")
+    f.optEnableAuctionator:SetPoint("TOPLEFT", f.settingsAuctionatorCard, "TOPLEFT", 12, -38)
+    f.optEnableAuctionator:SetText("Auctionator Connector: ON")
+    f.optEnableAuctionator:SetScript("OnClick", function()
+        local s = NS.GetSettings()
+        s.enableAuctionator = not (s.enableAuctionator ~= false)
+        NS.RefreshSettingsPanel()
+        NS.RefreshDirectory()
+    end)
+
+    f.optShowPrices = createFlatButton(f.settingsAuctionatorCard, 206, 26, "pill")
+    f.optShowPrices:SetPoint("LEFT", f.optEnableAuctionator, "RIGHT", 8, 0)
+    f.optShowPrices:SetText("Show Active Pricing: ON")
+    f.optShowPrices:SetScript("OnClick", function()
+        local s = NS.GetSettings()
+        s.showAuctionatorPrices = not (s.showAuctionatorPrices ~= false)
+        NS.RefreshSettingsPanel()
+        NS.RefreshDirectory()
+    end)
+
+    local prefixLbl = f.settingsAuctionatorCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    prefixLbl:SetPoint("TOPLEFT", f.optEnableAuctionator, "BOTTOMLEFT", 0, -14)
+    prefixLbl:SetText("|cffcbd5e1Shopping List Prefix:|r")
+
+    local function saveShoppingListPrefix()
+        if not f.optListPrefixBox or f.optListPrefixBox._syncing then
+            return
+        end
+        local s = NS.GetSettings()
+        local val = f.optListPrefixBox:GetText()
+        if type(val) == "string" then
+            s.shoppingListPrefix = val
+        end
+    end
+
+    f.optListPrefixBox = createModernInput(f.settingsAuctionatorCard, 220, 24, "ProfDir: ")
+    f.optListPrefixBox:SetPoint("TOPLEFT", prefixLbl, "BOTTOMLEFT", 0, -6)
+    f.optListPrefixBox:SetText("ProfDir: ")
+    f.optListPrefixBox._onFocusLost = function()
+        saveShoppingListPrefix()
+    end
+    f.optListPrefixBox:SetScript("OnEnterPressed", function(self)
+        saveShoppingListPrefix()
+        if type(self.ClearFocus) == "function" then self:ClearFocus() end
+    end)
+
+    f.optSavePrefixBtn = createFlatButton(f.settingsAuctionatorCard, 66, 24, "default")
+    f.optSavePrefixBtn:SetPoint("LEFT", f.optListPrefixBox, "RIGHT", 8, 0)
+    f.optSavePrefixBtn:SetText("Save")
+    f.optSavePrefixBtn:SetScript("OnClick", function()
+        saveShoppingListPrefix()
+        if f.optTestResultText then
+            f.optTestResultText:SetText("|cff22c55ePrefix saved.|r")
+        end
+    end)
+
+    f.optTestAuctionatorBtn = createFlatButton(f.settingsAuctionatorCard, 128, 24, "default")
+    f.optTestAuctionatorBtn:SetPoint("TOPLEFT", f.optListPrefixBox, "BOTTOMLEFT", 0, -14)
+    f.optTestAuctionatorBtn:SetText("Test Connector")
+    f.optTestAuctionatorBtn:SetScript("OnClick", function()
+        NS.RefreshSettingsPanel()
+        local st = NS.GetAuctionatorStatus()
+        if f.optTestResultText then
+            if st.enabled then
+                local priceFlag = st.hasPricing and "Pricing OK" or "No Pricing API"
+                local listFlag = st.hasShoppingList and "Lists OK" or "No List API"
+                f.optTestResultText:SetText("|cff22c55eConnected: " .. priceFlag .. ", " .. listFlag .. "|r")
+            elseif st.available then
+                f.optTestResultText:SetText("|cff94a3b8Detected, currently disabled in Settings.|r")
+            else
+                f.optTestResultText:SetText("|cfff59e0bAuctionator API v1 not detected.|r")
+            end
+        end
+    end)
+
+    f.optTestResultText = f.settingsAuctionatorCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.optTestResultText:SetPoint("LEFT", f.optTestAuctionatorBtn, "RIGHT", 10, 0)
+    f.optTestResultText:SetPoint("RIGHT", f.settingsAuctionatorCard, "RIGHT", -10, 0)
+    if type(f.optTestResultText.SetJustifyH) == "function" then
+        f.optTestResultText:SetJustifyH("LEFT")
+    end
+    f.optTestResultText:SetText("")
+
+    -- Section 2: General & Sync Card
+    f.settingsGeneralCard = createElevatedCard(f.settingsPanel, 444, 174, "left")
+    f.settingsGeneralCard:SetPoint("TOPLEFT", f.settingsAuctionatorCard, "BOTTOMLEFT", 0, -12)
+
+    local genSecHdr = f.settingsGeneralCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    genSecHdr:SetPoint("TOPLEFT", f.settingsGeneralCard, "TOPLEFT", 12, -10)
+    genSecHdr:SetText("|cffffd100GENERAL & SYNC|r")
+
+    f.optEnableTooltips = createFlatButton(f.settingsGeneralCard, 206, 26, "pill")
+    f.optEnableTooltips:SetPoint("TOPLEFT", f.settingsGeneralCard, "TOPLEFT", 12, -36)
+    f.optEnableTooltips:SetText("Item/Spell Tooltips: ON")
+    f.optEnableTooltips:SetScript("OnClick", function()
+        local s = NS.GetSettings()
+        s.enableTooltips = not (s.enableTooltips ~= false)
+        NS.RefreshSettingsPanel()
+    end)
+
+    f.optShowMinimap = createFlatButton(f.settingsGeneralCard, 206, 26, "pill")
+    f.optShowMinimap:SetPoint("LEFT", f.optEnableTooltips, "RIGHT", 8, 0)
+    f.optShowMinimap:SetText("Minimap Button: ON")
+    f.optShowMinimap:SetScript("OnClick", function()
+        local s = NS.GetSettings()
+        s.showMinimap = not (s.showMinimap ~= false)
+        NS.ApplyMinimapVisibility()
+        NS.RefreshSettingsPanel()
+    end)
+
+    f.optAutoJoin = createFlatButton(f.settingsGeneralCard, 206, 26, "pill")
+    f.optAutoJoin:SetPoint("TOPLEFT", f.optEnableTooltips, "BOTTOMLEFT", 0, -10)
+    f.optAutoJoin:SetText("Auto-Join ProfDirectory: ON")
+    f.optAutoJoin:SetScript("OnClick", function()
+        local s = NS.GetSettings()
+        local nextVal = not (s.autoJoinChannel ~= false)
+        s.autoJoinChannel = nextVal
+        local sh = NS.GetActiveShard and NS.GetActiveShard()
+        if sh and type(sh.settings) == "table" then
+            sh.settings.autoJoinChannel = nextVal
+        end
+        NS.RefreshSettingsPanel()
+    end)
+
+    f.optParseTrade = createFlatButton(f.settingsGeneralCard, 206, 26, "pill")
+    f.optParseTrade:SetPoint("LEFT", f.optAutoJoin, "RIGHT", 8, 0)
+    f.optParseTrade:SetText("Passive Trade Parser: ON")
+    f.optParseTrade:SetScript("OnClick", function()
+        local s = NS.GetSettings()
+        local nextVal = not (s.parseTradeChat ~= false)
+        s.parseTradeChat = nextVal
+        local sh = NS.GetActiveShard and NS.GetActiveShard()
+        if sh and type(sh.settings) == "table" then
+            sh.settings.parseTradeChat = nextVal
+        end
+        NS.RefreshSettingsPanel()
+    end)
+
+    local settingsFooter = f.settingsGeneralCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    settingsFooter:SetPoint("BOTTOMLEFT", f.settingsGeneralCard, "BOTTOMLEFT", 12, 12)
+    settingsFooter:SetText("|cff64748bAll preferences save automatically to ProfDirDB.settings.|r")
 
     -- ========================================================================
     -- Inline "+ Link Recipe" Panel (Modern Elevated Card, Shift-click aware)
@@ -3636,7 +4650,14 @@ function NS.HandleSlashCommand(msg)
     local cmd, rest = input:match("^(%S+)%s*(.*)$")
     cmd = (cmd or ""):lower()
 
-    if cmd == "join" then
+    if cmd == "settings" or cmd == "config" or cmd == "options" then
+        local frame = NS.BuildUI(false)
+        if not frame:IsShown() then
+            frame:Show()
+        end
+        NS.ToggleSettingsPanel(true)
+        return true
+    elseif cmd == "join" then
         local chId, ok = NS.JoinDirectoryChannel()
         if ok then
             printMsg("Joined channel '" .. tostring(NS.CUSTOM_CHANNEL_NAME) .. "'" .. (chId and (" (#" .. tostring(chId) .. ")") or "") .. ".")
@@ -3749,7 +4770,7 @@ function NS.HandleSlashCommand(msg)
             return false
         end
     else
-        printMsg("Commands: /profdir (/pd) | /profdir link <link/name> [mats: ...] | /profdir scan | /profdir join | /profdir spot ...")
+        printMsg("Commands: /profdir (/pd) | /profdir settings | /profdir link <link/name> [mats: ...] | /profdir scan | /profdir join | /profdir spot ...")
         return false
     end
 end

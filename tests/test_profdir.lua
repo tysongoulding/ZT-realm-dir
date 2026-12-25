@@ -1,4 +1,4 @@
--- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.4.2 (WoW: Forever Interface 16001)
+-- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.5.0 (WoW: Forever Interface 16001)
 
 local passed = 0
 local failed = 0
@@ -77,6 +77,11 @@ local mockState = {
     modernSpellInfo = {},
     modernSpellKnown = {},
     modernItemNames = {},
+    itemIcons = {},
+    itemCounts = {},
+    shiftDown = false,
+    itemInfos = {},
+    spellLinks = {},
     modernTradeSkill = {
         ready = false,
         baseProfession = nil,
@@ -141,6 +146,8 @@ local function createMockWidget(widgetType, name, parent, template)
     function w:StartMoving() self._moving = true end
     function w:StopMovingOrSizing() self._moving = false end
     function w:SetAutoFocus(v) self._autoFocus = v end
+    function w:SetNumeric(v) self._numeric = v end
+    function w:SetMaxLetters(n) self._maxLetters = n end
     function w:SetFontObject(f) self._fontObject = f end
     function w:SetTextInsets(...) self._textInsets = { ... } end
     function w:SetJustifyH(j) self._justifyH = j end
@@ -256,13 +263,42 @@ _G.BackdropTemplateMixin = {}
 _G.UISpecialFrames = {}
 _G.GameTooltip = {
     lines = {},
-    SetOwner = function(self, owner, anchor) self.owner = owner; self.anchor = anchor; self.lines = {} end,
+    SetOwner = function(self, owner, anchor)
+        self.owner = owner
+        self.anchor = anchor
+        self.lines = {}
+        self.itemID = nil
+        self.spellID = nil
+        self.hyperlink = nil
+        self.title = nil
+    end,
+    SetItemByID = function(self, itemID) self.itemID = itemID end,
+    SetSpellByID = function(self, spellID) self.spellID = spellID end,
+    SetHyperlink = function(self, link) self.hyperlink = link end,
+    SetText = function(self, text) self.title = text; self.lines[#self.lines + 1] = text end,
     AddLine = function(self, text) self.lines[#self.lines + 1] = text end,
     Show = function(self) self.shown = true end,
     Hide = function(self) self.shown = false end,
 }
 _G.CreateFrame = function(frameType, name, parent, template)
-    return createMockWidget(frameType, name, parent, template)
+    local w = createMockWidget(frameType, name, parent, template)
+    if type(name) == "string" and name ~= "" then
+        _G[name] = w
+    end
+    return w
+end
+_G.IsShiftKeyDown = function()
+    return mockState.shiftDown == true
+end
+_G.GetItemInfo = function(itemID)
+    local info = mockState.itemInfos[itemID]
+    if type(info) == "table" then
+        return info.name, info.link, info.quality
+    end
+    return nil
+end
+_G.GetSpellLink = function(spellID)
+    return mockState.spellLinks[spellID]
 end
 _G.time = function() return mockState.now end
 _G.UnitName = function(unit)
@@ -473,7 +509,19 @@ _G.C_Item = {
     GetItemNameByID = function(itemID)
         return mockState.modernItemNames[itemID]
     end,
+    GetItemIconByID = function(itemID)
+        return mockState.itemIcons[itemID]
+    end,
+    GetItemCount = function(itemID, includeBank)
+        return mockState.itemCounts[itemID] or 0
+    end,
 }
+_G.GetItemIcon = function(itemID)
+    return mockState.itemIcons[itemID]
+end
+_G.GetItemCount = function(itemID, includeBank)
+    return mockState.itemCounts[itemID] or 0
+end
 _G.C_TradeSkillUI = {
     IsTradeSkillReady = function()
         return mockState.modernTradeSkill.ready == true
@@ -558,6 +606,7 @@ end
 
 loadAddonFile("Config.lua")
 loadAddonFile("RecipesCatalog.lua")
+loadAddonFile("Connectors.lua")
 loadAddonFile("Snapshot.lua")
 loadAddonFile("Sync.lua")
 loadAddonFile("UI.lua")
@@ -595,7 +644,24 @@ local function resetAddonState()
     mockState.modernSpellInfo = {}
     mockState.modernSpellKnown = {}
     mockState.modernItemNames = {}
+    mockState.itemIcons = {}
+    mockState.itemCounts = {}
+    mockState.shiftDown = false
+    mockState.itemInfos = {}
+    mockState.spellLinks = {}
     mockState.afterTimers = {}
+    _G.Auctionator = nil
+    if NS.UIState then
+        NS.UIState.query = ""
+        NS.UIState.searchScope = "all"
+        NS.UIState.selectedProfession = nil
+        NS.UIState.selectedRecipe = nil
+        NS.UIState.onlineOnly = false
+        NS.UIState.sortMode = "online_first"
+        NS.UIState.minLevel = 1
+        NS.UIState.maxLevel = 60
+        NS.UIState.settingsOpen = false
+    end
     mockState.modernTradeSkill = {
         ready = false,
         baseProfession = nil,
@@ -613,9 +679,16 @@ end
 -- ============================================================================
 
 runTest("1. Config constants, 7 exact professions, shard helpers & FNV-1a 32-bit vectors", function()
-    assertEqual(NS.VERSION, "0.4.2", "VERSION")
+    assertEqual(NS.VERSION, "0.5.0", "VERSION")
     assertEqual(NS.PREFIX, "PROFDIR", "PREFIX")
     assertEqual(NS.MAX_PACKET_LEN, 200, "MAX_PACKET_LEN")
+    assertTrue(type(NS.QUALITY_COLORS) == "table", "QUALITY_COLORS table exists")
+    assertEqual(NS.QUALITY_COLORS[0], "9d9d9d", "quality 0 poor")
+    assertEqual(NS.QUALITY_COLORS[1], "ffffff", "quality 1 common")
+    assertEqual(NS.QUALITY_COLORS[2], "1eff00", "quality 2 uncommon")
+    assertEqual(NS.QUALITY_COLORS[3], "0070dd", "quality 3 rare")
+    assertEqual(NS.QUALITY_COLORS[4], "a335ee", "quality 4 epic")
+    assertEqual(NS.QUALITY_COLORS[5], "ff8000", "quality 5 legendary")
     assertEqual(#NS.PROFESSIONS, 7, "7 professions")
     local expectedProfs = { "Alchemy", "Blacksmithing", "Enchanting", "Engineering", "Leatherworking", "Tailoring", "Cooking" }
     for i = 1, 7 do
@@ -1583,6 +1656,7 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
     verifyPureAscii(baseDir .. "/UI.lua")
     verifyPureAscii(baseDir .. "/Config.lua")
     verifyPureAscii(baseDir .. "/RecipesCatalog.lua")
+    verifyPureAscii(baseDir .. "/Connectors.lua")
     verifyPureAscii(baseDir .. "/Sync.lua")
 
     -- 7. Verify Draggable Minimap Button creation, clicks, tooltip & angle persistence
@@ -1986,8 +2060,9 @@ runTest("14. v0.4.2 Fixes: Non-Overlapping Rows, Sleek Yellow Auto-Hiding Scroll
     resetAddonState()
     local shard = NS.GetActiveShard()
 
-    -- 1. Verify RECIPE_VISIBLE_ROWS == 5 & strict non-overlapping row anchors + single-line truncation
-    assertEqual(NS.RECIPE_VISIBLE_ROWS, 5, "RECIPE_VISIBLE_ROWS == 5")
+    -- 1. Verify RECIPE_VISIBLE_ROWS == 4, CRAFTER_VISIBLE_ROWS == 3 & strict non-overlapping row anchors + single-line truncation
+    assertEqual(NS.RECIPE_VISIBLE_ROWS, 4, "RECIPE_VISIBLE_ROWS == 4")
+    assertEqual(NS.CRAFTER_VISIBLE_ROWS, 3, "CRAFTER_VISIBLE_ROWS == 3")
     assertTrue(type(NS.CreateSleekScrollbar) == "function", "NS.CreateSleekScrollbar exposed")
 
     local f = NS.BuildUI(true)
@@ -2005,13 +2080,13 @@ runTest("14. v0.4.2 Fixes: Non-Overlapping Rows, Sleek Yellow Auto-Hiding Scroll
 
     -- Verify recipe row layout: 36px height, 38px vertical pitch, matching TOP/BOTTOM anchors, wordWrap=false, maxLines=1
     f.professionButtons["Blacksmithing"]:Click()
-    assertEqual(#f.recipeRows, 5, "5 pooled recipe rows created")
+    assertEqual(#f.recipeRows, 4, "4 pooled recipe rows created")
     local r1 = f.recipeRows[1]
     local r2 = f.recipeRows[2]
     assertEqual(r1:GetHeight(), 36, "recipe row height 36px")
     assertEqual(r1._points[1][5], 0, "row 1 y offset 0")
     assertEqual(r2._points[1][5], -38, "row 2 y offset -38 (38px pitch)")
-    assertEqual(f.recipeScroll:GetHeight(), 192, "recipeScroll height 192px")
+    assertEqual(f.recipeScroll:GetHeight(), 152, "recipeScroll height 152px")
 
     -- titleText: TOPLEFT (10, -4) and TOPRIGHT (-66, -4), height 14, wordWrap=false, maxLines=1
     assertEqual(r1.titleText._points[1][1], "TOPLEFT", "titleText anchor 1 TOPLEFT")
@@ -2242,10 +2317,340 @@ runTest("14. v0.4.2 Fixes: Non-Overlapping Rows, Sleek Yellow Auto-Hiding Scroll
     assertEqual(syncResFull.statusText, "Synced (2 recipes)", "statusText shows Synced (2 recipes)")
 end)
 
+runTest("15. v0.5.0: Level Range Filter (1-60), Real Links & Tooltips, Auctionator Connector & Settings Page", function()
+    resetAddonState()
+
+    local f = NS.BuildUI(true)
+    f:Show()
+
+    -- 1. Level Range Filter (1-60) directly below + Link Recipe row
+    assertTrue(f.levelFilterBar ~= nil, "levelFilterBar created")
+    assertTrue(f.minLevelBox ~= nil and f.maxLevelBox ~= nil, "min/max level inputs created")
+    assertEqual(f.minLevelBox._numeric, true, "minLevelBox numeric")
+    assertEqual(f.maxLevelBox._numeric, true, "maxLevelBox numeric")
+    assertEqual(f.minLevelBox:GetText(), "1", "default minLevelBox 1")
+    assertEqual(f.maxLevelBox:GetText(), "60", "default maxLevelBox 60")
+    assertEqual(f.levelResetBtn:IsShown(), false, "Reset button hidden at default 1-60")
+
+    local minL, maxL = NS.GetLevelRange()
+    assertEqual(minL, 1, "GetLevelRange min=1")
+    assertEqual(maxL, 60, "GetLevelRange max=60")
+    assertEqual(#f.lastQueryResult.recipes, 2376, "full 2,376 catalog shown at Level 1-60")
+
+    -- Filter to 55-60: strictly excludes low-level recipes and retains endgame recipes like Lionheart Helm
+    NS.SetLevelRange(55, 60)
+    minL, maxL = NS.GetLevelRange()
+    assertEqual(minL, 55, "minLevel updated to 55")
+    assertEqual(maxL, 60, "maxLevel updated to 60")
+    assertEqual(f.minLevelBox:GetText(), "55", "minLevelBox synced to 55")
+    assertEqual(f.maxLevelBox:GetText(), "60", "maxLevelBox synced to 60")
+    assertEqual(f.levelResetBtn:IsShown(), true, "Reset button shown when filtered")
+    local endgameRecipes = f.lastQueryResult.recipes
+    assertTrue(#endgameRecipes > 0 and #endgameRecipes < 2376, "55-60 strictly subsets catalog (" .. tostring(#endgameRecipes) .. ")")
+    local foundLionheart = false
+    for i = 1, #endgameRecipes do
+        local r = endgameRecipes[i]
+        assertTrue(r.effectiveLevel >= 55 and r.effectiveLevel <= 60, "recipe " .. r.name .. " effectiveLevel=" .. tostring(r.effectiveLevel) .. " in [55,60]")
+        if r.name == "Lionheart Helm" then
+            foundLionheart = true
+        end
+    end
+    assertTrue(foundLionheart, "Lionheart Helm retained in Level 55-60 filter")
+
+    -- Verify minLevelBox/maxLevelBox live edit + auto-swap when min > max
+    f.minLevelBox:SetText("40")
+    f.maxLevelBox:SetText("20")
+    f.maxLevelBox:ClearFocus()
+    minL, maxL = NS.GetLevelRange()
+    assertEqual(minL, 20, "auto-swapped min=20")
+    assertEqual(maxL, 40, "auto-swapped max=40")
+
+    -- Clicking Reset restores 1-60 & full 2,376 catalog
+    f.levelResetBtn:Click()
+    minL, maxL = NS.GetLevelRange()
+    assertEqual(minL, 1, "Reset restored min=1")
+    assertEqual(maxL, 60, "Reset restored max=60")
+    assertEqual(f.levelResetBtn:IsShown(), false, "Reset button hidden after reset")
+    assertEqual(#f.lastQueryResult.recipes, 2376, "full 2,376 catalog restored")
+
+    -- 2. Auctionator Connector: graceful behavior when Auctionator is NOT detected
+    assertEqual(NS.IsAuctionatorAvailable(), false, "Auctionator unavailable initially")
+    assertEqual(NS.IsAuctionatorEnabled(), false, "Auctionator disabled when unavailable")
+    local stOff = NS.GetAuctionatorStatus()
+    assertEqual(stOff.available, false, "status.available false")
+    assertEqual(stOff.enabled, false, "status.enabled false")
+    assertEqual(stOff.label, "Not Detected", "status.label Not Detected")
+
+    f.searchBox:SetText("Lionheart Helm")
+    NS.SelectRecipe("Lionheart Helm")
+    assertEqual(f.auctionatorShopBtn:IsEnabled(), false, "shopping list button disabled when Auctionator missing")
+    local okNoAuc, errNoAuc = NS.CreateAuctionatorShoppingList(f.recipeRows[1]._recipeEntry)
+    assertEqual(okNoAuc, false, "CreateAuctionatorShoppingList fails gracefully without Auctionator")
+    assertTrue(errNoAuc:find("not detected", 1, true) ~= nil, "clear error message without Auctionator")
+
+    -- 3. Auctionator Connector: active API v1 pricing, FormatCopper (native WoW coin icons), profit math & Shopping List creation
+    local gIcon = "|TInterface\\MoneyFrame\\UI-GoldIcon:11:11:2:0|t"
+    local sIcon = "|TInterface\\MoneyFrame\\UI-SilverIcon:11:11:2:0|t"
+    local cIcon = "|TInterface\\MoneyFrame\\UI-CopperIcon:11:11:2:0|t"
+    assertEqual(NS.FormatCopper(421500), "|cffffd70042|r" .. gIcon .. " |cffc7c7cf15|r" .. sIcon .. " |cffeda55f00|r" .. cIcon, "FormatCopper 42g 15s 00c with WoW coin icons")
+    assertEqual(NS.FormatCopper(500), "|cffc7c7cf5|r" .. sIcon .. " |cffeda55f00|r" .. cIcon, "FormatCopper 5s 00c with WoW coin icons")
+    assertEqual(NS.FormatCopper(25), "|cffeda55f25|r" .. cIcon, "FormatCopper 25c with WoW coin icon")
+    assertEqual(NS.FormatCopper(-15000), "-|cffffd7001|r" .. gIcon .. " |cffc7c7cf50|r" .. sIcon .. " |cffeda55f00|r" .. cIcon, "FormatCopper negative profit with WoW coin icons")
+    -- Verify FormatCopper output contains strictly 0 non-ASCII bytes
+    local sampleCopper = NS.FormatCopper(421500)
+    for bi = 1, #sampleCopper do
+        assertTrue(string.byte(sampleCopper, bi) < 128, "FormatCopper pure ASCII at byte " .. bi)
+    end
+
+    local aucCalls = { convert = {}, create = {}, alter = {} }
+    local mockPrices = {
+        [12359] = 10000,   -- Thorium Bar (x80 = 800,000c = 80g)
+        [12360] = 500000,  -- Arcanite Bar (x12 = 6,000,000c = 600g)
+        [8146]  = 5000,    -- Wicked Claw (x40 = 200,000c = 20g)
+        [12361] = 100000,  -- Blue Sapphire (x10 = 1,000,000c = 100g)
+        [12800] = 250000,  -- Azerothian Diamond (x4 = 1,000,000c = 100g)
+        [12640] = 10000000, -- Lionheart Helm AH Value (1000g -> +100g profit)
+    }
+    _G.Auctionator = {
+        API = {
+            v1 = {
+                GetAuctionPriceByItemID = function(caller, itemID)
+                    assertEqual(caller, "ProfDir", "caller ID is ProfDir")
+                    return mockPrices[itemID]
+                end,
+                GetAuctionPriceByItemLink = function(caller, link)
+                    return nil
+                end,
+                ConvertToSearchString = function(caller, opts)
+                    aucCalls.convert[#aucCalls.convert + 1] = { caller = caller, opts = opts }
+                    return string.format('"%s";;;;;;;;%d', opts.searchString, opts.quantity or 1)
+                end,
+                CreateShoppingList = function(caller, listName, terms)
+                    aucCalls.create[#aucCalls.create + 1] = { caller = caller, listName = listName, terms = terms }
+                end,
+                AlterShoppingList = function(caller, listName, terms)
+                    aucCalls.alter[#aucCalls.alter + 1] = { caller = caller, listName = listName, terms = terms }
+                end,
+            },
+        },
+    }
+
+    assertEqual(NS.IsAuctionatorAvailable(), true, "Auctionator detected")
+    assertEqual(NS.IsAuctionatorEnabled(), true, "Auctionator enabled")
+    local stOn = NS.GetAuctionatorStatus()
+    assertEqual(stOn.available, true, "status.available true")
+    assertEqual(stOn.enabled, true, "status.enabled true")
+    assertEqual(stOn.hasPricing, true, "status.hasPricing true")
+    assertEqual(stOn.hasShoppingList, true, "status.hasShoppingList true")
+    assertEqual(stOn.label, "Connected (Auctionator API v1)", "status.label connected")
+
+    local lhRecipe = NS.GetCatalogRecipe("Lionheart Helm")
+    local pricing = NS.CalculateRecipePricing(lhRecipe)
+    assertEqual(pricing.enabled, true, "pricing enabled")
+    assertEqual(pricing.totalReagents, 5, "5 Lionheart reagents")
+    assertEqual(pricing.pricedCount, 5, "all 5 reagents priced")
+    assertEqual(pricing.missingCount, 0, "0 missing prices")
+    assertEqual(pricing.totalMatsCopper, 9000000, "exact total mats copper 900g")
+    assertEqual(pricing.craftCopper, 10000000, "exact craft AH value 1000g")
+    assertEqual(pricing.profitCopper, 1000000, "exact profit +100g")
+
+    -- Mock icons, quality, and player bag counts for Lionheart Helm & its 5 reagents
+    mockState.itemIcons = {
+        [12640] = "Interface\\Icons\\INV_Helmet_36",
+        [12359] = "Interface\\Icons\\INV_Ingot_07",
+        [12360] = "Interface\\Icons\\INV_Misc_StoneTablet_05",
+        [8146]  = "Interface\\Icons\\INV_Misc_MonsterClaw_01",
+        [12361] = "Interface\\Icons\\INV_Misc_Gem_Sapphire_02",
+        [12800] = "Interface\\Icons\\INV_Misc_Gem_Diamond_01",
+    }
+    mockState.itemCounts = {
+        [12360] = 12, -- exact match (have >= need -> emerald green!)
+        [12359] = 20, -- partial (have < need -> muted slate!)
+    }
+
+    -- Refresh UI and verify To Craft:/Profit: pricing line + crafted item icon + 2-column reagent tiles + Shopping List button
+    NS.RefreshDirectory()
+    assertTrue(f.selectedPricingText:GetText():find("To Craft:", 1, true) ~= nil, "selectedPricingText shows To Craft:")
+    assertTrue(f.selectedPricingText:GetText():find("900|r|TInterface\\MoneyFrame\\UI-GoldIcon", 1, true) ~= nil, "selectedPricingText shows 900g with UI-GoldIcon")
+    assertTrue(f.selectedPricingText:GetText():find("Profit:", 1, true) ~= nil, "selectedPricingText shows Profit:")
+    assertTrue(f.selectedPricingText:GetText():find("+|cffffd700100|r|TInterface\\MoneyFrame\\UI-GoldIcon", 1, true) ~= nil, "selectedPricingText shows +100g profit with UI-GoldIcon")
+    assertEqual(f.auctionatorShopBtn:IsEnabled(), true, "shopping list button enabled with Auctionator")
+    assertTrue(f.selectedRecipeIconBorder:IsShown(), "crafted item icon border visible")
+    assertEqual(f.selectedRecipeIcon._iconTexture, "Interface\\Icons\\INV_Helmet_36", "crafted item icon loaded for Lionheart Helm")
+
+    -- Verify all 5 Lionheart Helm reagents rendered in compact 2-column f.reagentTiles with have/need colors
+    assertEqual(#f.reagentTiles, 8, "reusable pool of 8 reagent tiles")
+    local shownTileCount = 0
+    local arcTile, thorTile = nil, nil
+    for ti = 1, 8 do
+        local tile = f.reagentTiles[ti]
+        if tile:IsShown() then
+            shownTileCount = shownTileCount + 1
+            assertEqual(tile:GetWidth(), 218, "reagent tile width 218px")
+            assertEqual(tile:GetHeight(), 20, "reagent tile height 20px")
+            if tile._reagent.name == "Arcanite Bar" then arcTile = tile end
+            if tile._reagent.name == "Thorium Bar" then thorTile = tile end
+        end
+    end
+    assertEqual(shownTileCount, 5, "all 5 Lionheart Helm reagents rendered as compact icon tiles")
+    assertTrue(arcTile ~= nil and thorTile ~= nil, "Arcanite Bar and Thorium Bar tiles present")
+    assertEqual(arcTile._iconTexture, "Interface\\Icons\\INV_Misc_StoneTablet_05", "Arcanite Bar icon texture resolved")
+    assertTrue(arcTile._labelText:find("|cff22c55e12/12|r", 1, true) ~= nil, "Arcanite Bar 12/12 colored emerald green when have >= need")
+    assertTrue(thorTile._labelText:find("|cff94a3b820/80|r", 1, true) ~= nil, "Thorium Bar 20/80 colored muted slate when have < need")
+
+    resetMockEvents()
+    f.auctionatorShopBtn:Click()
+    assertEqual(#aucCalls.create, 1, "CreateShoppingList called once")
+    assertEqual(aucCalls.create[1].caller, "ProfDir", "CreateShoppingList caller is ProfDir")
+    assertEqual(aucCalls.create[1].listName, "ProfDir: Lionheart Helm", "listName uses default prefix")
+    assertEqual(#aucCalls.create[1].terms, 5, "5 exact reagent search terms passed")
+    assertEqual(#aucCalls.convert, 5, "ConvertToSearchString called for each reagent")
+    assertEqual(aucCalls.convert[1].opts.isExact, true, "ConvertToSearchString uses isExact=true")
+    assertTrue(f.auctionatorStatusText:GetText():find("5 mats", 1, true) ~= nil, "inline status feedback updated")
+    assertTrue(#mockState.chatMessages >= 1 and mockState.chatMessages[1]:find("Created Auctionator shopping list 'ProfDir: Lionheart Helm' (5 mats)", 1, true) ~= nil, "chat confirmation printed")
+
+    -- Verify fallback to AlterShoppingList if CreateShoppingList errors (e.g. list already exists)
+    _G.Auctionator.API.v1.CreateShoppingList = function() error("already exists") end
+    local okAlt, altName, altCnt = NS.CreateAuctionatorShoppingList(lhRecipe)
+    assertEqual(okAlt, true, "falls back to AlterShoppingList cleanly")
+    assertEqual(altName, "ProfDir: Lionheart Helm", "AlterShoppingList list name matches")
+    assertEqual(altCnt, 5, "AlterShoppingList mat count matches")
+    assertEqual(#aucCalls.alter, 1, "AlterShoppingList invoked once")
+
+    -- 4. Real Item/Spell Hyperlinks & Native GameTooltip Mouseovers
+    local lhLink = NS.GetRecipeHyperlink(lhRecipe)
+    assertTrue(lhLink:find("|cffa335ee|Hitem:12640:", 1, true) ~= nil, "Lionheart Helm hyperlink uses Epic color & item:12640")
+    assertTrue(lhLink:find("[Lionheart Helm]", 1, true) ~= nil, "Lionheart Helm hyperlink includes name")
+
+    -- Shift-clicking recipe row inserts real item link into chat
+    resetMockEvents()
+    mockState.shiftDown = true
+    f.recipeRows[1]:Click("LeftButton")
+    mockState.shiftDown = false
+    assertEqual(#mockState.insertedLinks, 1, "Shift-clicking recipe row inserted link into chat")
+    assertTrue(mockState.insertedLinks[1]:find("|Hitem:12640:", 1, true) ~= nil, "inserted real |Hitem:12640 link")
+
+    -- Clicking Link button in bottom action bar also inserts hyperlink into chat
+    resetMockEvents()
+    f.linkRecipeChatBtn:Click("LeftButton")
+    assertEqual(#mockState.insertedLinks, 1, "Link button inserted link into chat")
+
+    -- Hovering Lionheart Helm row populates GameTooltip via SetItemByID + Auctionator lines
+    f.recipeRows[1]:GetScript("OnEnter")(f.recipeRows[1])
+    assertEqual(_G.GameTooltip.shown, true, "recipe row hover shows GameTooltip")
+    assertEqual(_G.GameTooltip.itemID, 12640, "SetItemByID called with 12640")
+    local sawEstMats, sawProfit, sawShiftHint = false, false, false
+    for i = 1, #_G.GameTooltip.lines do
+        local ln = _G.GameTooltip.lines[i]
+        if ln:find("Est. Mats:", 1, true) then sawEstMats = true end
+        if ln:find("Profit:", 1, true) then sawProfit = true end
+        if ln:find("Shift-click to link in chat", 1, true) then sawShiftHint = true end
+    end
+    assertTrue(sawEstMats, "GameTooltip appended Est. Mats")
+    assertTrue(sawProfit, "GameTooltip appended Profit")
+    assertTrue(sawShiftHint, "GameTooltip appended Shift-click hint")
+    f.recipeRows[1]:GetScript("OnLeave")(f.recipeRows[1])
+    assertEqual(_G.GameTooltip.shown, false, "OnLeave hides GameTooltip")
+
+    -- Hovering a reagent tile populates GameTooltip via SetItemByID + AH Unit & Stack price, and Shift-click links it
+    assertTrue(arcTile:IsShown(), "Arcanite Bar reagent tile visible")
+    arcTile:GetScript("OnEnter")(arcTile)
+    assertEqual(_G.GameTooltip.shown, true, "reagent tile hover shows GameTooltip")
+    assertEqual(_G.GameTooltip.itemID, 12360, "reagent tile hover calls SetItemByID(12360)")
+    local sawUnitPrice = false
+    for i = 1, #_G.GameTooltip.lines do
+        if _G.GameTooltip.lines[i]:find("AH Unit:", 1, true) then sawUnitPrice = true end
+    end
+    assertTrue(sawUnitPrice, "reagent tile tooltip appended AH Unit price")
+    arcTile:GetScript("OnLeave")(arcTile)
+
+    resetMockEvents()
+    mockState.shiftDown = true
+    arcTile:Click("LeftButton")
+    mockState.shiftDown = false
+    assertEqual(#mockState.insertedLinks, 1, "Shift-clicking reagent tile inserted link into chat")
+    assertTrue(mockState.insertedLinks[1]:find("|Hitem:12360:", 1, true) ~= nil, "inserted real reagent |Hitem:12360 link")
+
+    -- Enchanting spell-only recipe (itemID == 0) uses SetSpellByID & |Henchant: link
+    local crusader = NS.GetCatalogRecipe("Enchant Weapon - Crusader")
+    assertTrue(crusader ~= nil and (crusader.itemID or 0) == 0 and (crusader.spellID or 0) > 0, "Crusader is spell-only catalog recipe")
+    local crusaderLink = NS.GetRecipeHyperlink(crusader)
+    assertTrue(crusaderLink:find("|Henchant:" .. tostring(crusader.spellID), 1, true) ~= nil, "Crusader hyperlink uses |Henchant:")
+    NS.ShowRecipeTooltip(f.recipeRows[1], crusader)
+    assertEqual(_G.GameTooltip.spellID, crusader.spellID, "Enchanting tooltip calls SetSpellByID")
+
+    -- 5. Dedicated Settings Page toggles & live side effects
+    assertTrue(f.settingsBtn ~= nil, "header Settings button exists")
+    assertEqual(f.settingsPanel:IsShown(), false, "Settings page hidden initially")
+    f.settingsBtn:Click()
+    assertEqual(f.settingsPanel:IsShown(), true, "Settings page opened on click")
+    assertEqual(f.centerDirPanel:IsShown(), false, "directory hidden while Settings open")
+    assertTrue(f.optAuctionatorStatusText:GetText():find("Connected", 1, true) ~= nil, "Settings shows Connected status")
+
+    -- Test Connector button
+    f.optTestAuctionatorBtn:Click()
+    assertTrue(f.optTestResultText:GetText():find("Connected", 1, true) ~= nil, "Test Connector reports Connected")
+
+    -- Custom shopping list prefix
+    f.optListPrefixBox:SetText("Craft: ")
+    f.optSavePrefixBtn:Click()
+    assertEqual(ProfDirDB.settings.shoppingListPrefix, "Craft: ", "custom shopping list prefix saved")
+    local okPref, prefName = NS.CreateAuctionatorShoppingList(lhRecipe)
+    assertEqual(okPref, true, "shopping list uses saved prefix")
+    assertEqual(prefName, "Craft: Lionheart Helm", "list name starts with 'Craft: '")
+
+    -- Toggle Show Active Pricing OFF
+    f.optShowPrices:Click()
+    assertEqual(ProfDirDB.settings.showAuctionatorPrices, false, "showAuctionatorPrices toggled OFF")
+    assertTrue(f.optShowPrices:GetText():find("OFF", 1, true) ~= nil, "optShowPrices label OFF")
+    assertTrue(f.selectedPricingText:GetText():find("hidden in Settings", 1, true) ~= nil, "pricing line reflects hidden setting")
+
+    -- Toggle Auctionator Connector OFF
+    f.optEnableAuctionator:Click()
+    assertEqual(ProfDirDB.settings.enableAuctionator, false, "enableAuctionator toggled OFF")
+    assertEqual(NS.IsAuctionatorEnabled(), false, "NS.IsAuctionatorEnabled() false when disabled")
+    assertEqual(f.auctionatorShopBtn:IsEnabled(), false, "shopping list button disabled when connector OFF")
+    local okDis, errDis = NS.CreateAuctionatorShoppingList(lhRecipe)
+    assertEqual(okDis, false, "shopping list blocked when connector disabled")
+    assertTrue(errDis:find("disabled", 1, true) ~= nil, "clear disabled error")
+
+    -- Toggle Item/Spell Tooltips OFF -> ShowRecipeTooltip suppressed
+    f.optEnableTooltips:Click()
+    assertEqual(ProfDirDB.settings.enableTooltips, false, "enableTooltips toggled OFF")
+    _G.GameTooltip.shown = false
+    assertEqual(NS.ShowRecipeTooltip(f.recipeRows[1], lhRecipe), false, "ShowRecipeTooltip returns false when disabled")
+    assertEqual(_G.GameTooltip.shown, false, "GameTooltip not shown when disabled")
+
+    -- Toggle Minimap Button OFF/ON -> immediately hides/shows ProfDirMinimapButton!
+    assertEqual(NS.MinimapButton:IsShown(), true, "Minimap button initially visible")
+    f.optShowMinimap:Click()
+    assertEqual(ProfDirDB.settings.showMinimap, false, "showMinimap toggled OFF")
+    assertEqual(NS.MinimapButton:IsShown(), false, "ProfDirMinimapButton immediately hidden")
+    f.optShowMinimap:Click()
+    assertEqual(ProfDirDB.settings.showMinimap, true, "showMinimap toggled ON")
+    assertEqual(NS.MinimapButton:IsShown(), true, "ProfDirMinimapButton immediately shown")
+
+    -- Toggle Auto-Join & Passive Trade Parser
+    f.optAutoJoin:Click()
+    assertEqual(ProfDirDB.settings.autoJoinChannel, false, "autoJoinChannel toggled OFF")
+    f.optParseTrade:Click()
+    assertEqual(ProfDirDB.settings.parseTradeChat, false, "parseTradeChat toggled OFF")
+
+    -- Close Settings returns cleanly to directory
+    f.settingsCloseBtn:Click()
+    assertEqual(f.settingsPanel:IsShown(), false, "Settings page closed")
+    assertEqual(f.centerDirPanel:IsShown(), true, "directory restored")
+    assertEqual(f.levelFilterBar:IsShown(), true, "levelFilterBar restored")
+
+    -- Slash command /profdir settings opens Settings directly
+    NS.HandleSlashCommand("settings")
+    assertEqual(f.settingsPanel:IsShown(), true, "/profdir settings opens Settings page")
+end)
+
 -- ============================================================================
 -- Summary
 -- ============================================================================
-print(string.format("\nProfDir v0.4.2 Test Summary: %d passed, %d failed", passed, failed))
+print(string.format("\nProfDir v0.5.0 Test Summary: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
 end

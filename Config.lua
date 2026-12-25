@@ -4,8 +4,17 @@ if type(NS) ~= "table" then
 end
 
 NS.ADDON_NAME = ADDON_NAME or "ProfDir"
-NS.VERSION = "0.4.2"
+NS.VERSION = "0.5.0"
 NS.PREFIX = "PROFDIR"
+
+NS.QUALITY_COLORS = {
+    [0] = "9d9d9d",
+    [1] = "ffffff",
+    [2] = "1eff00",
+    [3] = "0070dd",
+    [4] = "a335ee",
+    [5] = "ff8000",
+}
 NS.HEARTBEAT_INTERVAL = 300
 NS.SEND_QUEUE_INTERVAL = 0.35
 NS.REQ_DEBOUNCE_WINDOW = 120
