@@ -16,6 +16,9 @@ local sendQueueKeys = {}
 local lastReqSentAt = 0
 local requestedHashByPeer = {}
 local spotChunkBuffers = {}
+local signedSpotChunkBuffers = {}
+local lastSpotRelayByPeer = {}
+local lastSpotRelayVerByPeer = {}
 
 local function trim(str)
     if NS.Trim then
@@ -110,6 +113,9 @@ local function ensureShardStructure(shard, shardKey)
     end
     if type(shard.spotlights.newRecipes) ~= "table" then
         shard.spotlights.newRecipes = {}
+    end
+    if type(shard.signedSpotBlob) ~= "table" then
+        shard.signedSpotBlob = nil
     end
     if type(shard.snapshotMeta) ~= "table" then
         shard.snapshotMeta = { version = 0 }
@@ -368,6 +374,9 @@ function NS.ResetSyncRuntime()
     lastReqSentAt = 0
     requestedHashByPeer = {}
     spotChunkBuffers = {}
+    signedSpotChunkBuffers = {}
+    lastSpotRelayByPeer = {}
+    lastSpotRelayVerByPeer = {}
     NS.lastScanSummary = nil
     if type(NS.ResetTipsRuntime) == "function" then
         NS.ResetTipsRuntime()
@@ -1898,6 +1907,14 @@ function NS.PruneExpiredTradeCrafters(now)
         end
     end
 
+    if type(shard.signedSpotBlob) == "table" then
+        local bExp = tonumber(shard.signedSpotBlob.expires) or 0
+        if bExp > 0 and bExp <= currentTime then
+            shard.signedSpotBlob = nil
+            pruned = pruned + 1
+        end
+    end
+
     if pruned > 0 then
         notifyUpdated()
     end
@@ -2205,6 +2222,14 @@ function NS.PruneExpiredSpotlights(now)
         end
     end
 
+    if type(shard.signedSpotBlob) == "table" then
+        local bExp = tonumber(shard.signedSpotBlob.expires) or 0
+        if bExp > 0 and bExp <= currentTime then
+            shard.signedSpotBlob = nil
+            pruned = pruned + 1
+        end
+    end
+
     if pruned > 0 then
         notifyUpdated()
     end
@@ -2458,6 +2483,7 @@ function NS.BroadcastAllSpotlights(targetChatType, targetPlayer)
         end
     else
         shard.spotVersion = ver
+        shard.signedSpotBlob = nil
     end
 
     local serialized = NS.SerializeStructuredSpotlights(shard.spotlights)
@@ -2471,17 +2497,178 @@ function NS.BroadcastAllSpotlights(targetChatType, targetPlayer)
 end
 
 -- ============================================================================
+-- NIST SP 800-208 Post-Quantum Signed Spotlights & 24/7 Zero-Trust Peer Relay
+-- (Protects Spotlights ONLY; recipes/heartbeats/Trade remain unencumbered)
+-- ============================================================================
+
+local MAX_SIGNED_SPOT_CHUNKS = 64
+
+function NS.BuildSignedSpotlightPackets(version, expires, sigB64, entriesStr)
+    local ver = tonumber(version)
+    local exp = tonumber(expires) or 0
+    if not ver or ver <= 0 then
+        return nil, "invalid_version"
+    end
+    local sig = trim(tostring(sigB64 or ""))
+    if sig == "" then
+        return nil, "missing_signature"
+    end
+    local body = tostring(exp) .. "|" .. sig .. "|" .. tostring(entriesStr or "")
+    local headerReserve = #("SPOTSC:" .. tostring(ver) .. "|64|64|")
+    local maxPayload = MAX_PACKET_LEN - headerReserve
+    if maxPayload < 20 then
+        return nil, "packet_limit_too_small"
+    end
+
+    local chunks = {}
+    local pos = 1
+    local bodyLen = #body
+    while pos <= bodyLen do
+        chunks[#chunks + 1] = body:sub(pos, pos + maxPayload - 1)
+        pos = pos + maxPayload
+    end
+
+    local total = #chunks
+    if total == 0 or total > MAX_SIGNED_SPOT_CHUNKS then
+        return nil, "too_many_chunks"
+    end
+
+    local packets = {}
+    for i = 1, total do
+        local pkt = string.format("SPOTSC:%d|%d|%d|%s", ver, i, total, chunks[i])
+        if #pkt > MAX_PACKET_LEN then
+            return nil, "packet_exceeds_limit"
+        end
+        packets[i] = pkt
+    end
+    return packets
+end
+
+function NS.ApplySignedSpotlightBlob(blobStr, broadcastNow, now, pubKeyHexOverride)
+    if type(blobStr) ~= "string" then
+        return false, "invalid_blob"
+    end
+    local cleaned = trim(blobStr)
+    if cleaned == "" then
+        return false, "empty_blob"
+    end
+
+    local verStr, expStr, sigB64, entriesStr = cleaned:match("^(%d+)|(%d+)|([^|]+)|(.*)$")
+    if not verStr then
+        return false, "malformed_blob"
+    end
+
+    local ver = tonumber(verStr)
+    local expires = tonumber(expStr)
+    sigB64 = trim(sigB64)
+    if not ver or ver <= 0 then
+        return false, "invalid_version"
+    end
+    if not expires or expires < 0 then
+        return false, "invalid_expires"
+    end
+
+    local shard, shardKey = NS.GetActiveShard()
+    local currentTime = now or nowTime()
+    if ver <= (shard.spotVersion or 0) then
+        return false, "stale_version"
+    end
+    if expires > 0 and expires <= currentTime then
+        return false, "expired"
+    end
+
+    if type(NS.VerifySignedSpotlight) ~= "function" then
+        return false, "crypto_unavailable"
+    end
+    local ok, leafOrErr = NS.VerifySignedSpotlight(shardKey, ver, expires, entriesStr, sigB64, pubKeyHexOverride)
+    if not ok then
+        return false, leafOrErr or "invalid_signature"
+    end
+
+    shard.spotlights = NS.ParseStructuredSpotlights(entriesStr, currentTime)
+    shard.spotVersion = ver
+    shard.signedSpotBlob = {
+        shard = shardKey,
+        version = ver,
+        expires = expires,
+        entries = entriesStr,
+        sigB64 = sigB64,
+        verifiedPQC = true,
+        leafQ = leafOrErr,
+    }
+
+    local pktCount = 0
+    if broadcastNow then
+        local packets = NS.BuildSignedSpotlightPackets(ver, expires, sigB64, entriesStr)
+        if type(packets) == "table" then
+            pktCount = #packets
+            for i = 1, pktCount do
+                NS.EnqueuePacket(packets[i], "BROADCAST", nil, "SPOTSC:" .. tostring(ver) .. ":" .. tostring(i))
+            end
+        end
+    end
+
+    notifyUpdated()
+    return true, ver, pktCount
+end
+
+function NS.RelaySignedSpotlightToPeer(targetPlayer, peerSpotVer, now)
+    local normTarget = NS.NormalizeName and NS.NormalizeName(targetPlayer)
+    if not normTarget then
+        return false, "invalid_target"
+    end
+    local shard, shardKey = NS.GetActiveShard()
+    local blob = shard.signedSpotBlob
+    if type(blob) ~= "table" or blob.verifiedPQC ~= true then
+        return false, "no_signed_blob"
+    end
+    if blob.shard ~= shardKey then
+        return false, "shard_mismatch"
+    end
+
+    local currentTime = now or nowTime()
+    local blobVer = tonumber(blob.version) or 0
+    local blobExp = tonumber(blob.expires) or 0
+    if blobVer <= (tonumber(peerSpotVer) or 0) then
+        return false, "peer_up_to_date"
+    end
+    if blobExp > 0 and blobExp <= currentTime then
+        shard.signedSpotBlob = nil
+        return false, "expired"
+    end
+
+    local lastAt = lastSpotRelayByPeer[normTarget] or 0
+    local lastVer = lastSpotRelayVerByPeer[normTarget] or 0
+    if lastVer == blobVer and (currentTime - lastAt) < REQ_DEBOUNCE_WINDOW then
+        return false, "debounced"
+    end
+
+    local packets, err = NS.BuildSignedSpotlightPackets(blobVer, blobExp, blob.sigB64, blob.entries)
+    if not packets then
+        return false, err or "packet_build_failed"
+    end
+
+    lastSpotRelayByPeer[normTarget] = currentTime
+    lastSpotRelayVerByPeer[normTarget] = blobVer
+    for i = 1, #packets do
+        NS.EnqueuePacket(packets[i], "WHISPER", targetPlayer, "SPOTSC:" .. tostring(blobVer) .. ":" .. tostring(i))
+    end
+    return true, #packets
+end
+
+-- ============================================================================
 -- Incoming Addon Message Handler
 -- ============================================================================
 
 local function applyIncomingSpotlights(shard, ver, bodyStr, now)
     shard.spotVersion = ver
+    shard.signedSpotBlob = nil
     shard.spotlights = NS.ParseStructuredSpotlights(bodyStr, now)
     notifyUpdated()
     return true
 end
 
-function NS.HandleAddonMessage(prefix, message, channel, sender)
+function NS.HandleAddonMessage(prefix, message, channel, sender, pubKeyHexOverride)
     if prefix ~= PREFIX then
         return false
     end
@@ -2571,9 +2758,17 @@ function NS.HandleAddonMessage(prefix, message, channel, sender)
             NS.OnShardAdminSeen(sender)
         end
         local peerSpotVer = tonumber(peerSpotVerStr) or 0
-        if NS.IsLocalAdmin and NS.IsLocalAdmin() and (shard.spotVersion or 0) > peerSpotVer and normSender ~= me then
-            NS.BroadcastAllSpotlights("WHISPER", sender)
-            return true
+        if normSender ~= me then
+            -- Zero-Trust 24/7 Peer Relay: ANY online peer holding an unexpired
+            -- NIST PQC verified Spotlight blob can safely whisper SPOTSC: chunks.
+            local relayed = NS.RelaySignedSpotlightToPeer(sender, peerSpotVer, now)
+            if relayed then
+                return true
+            end
+            if not NS.REQUIRE_SIGNED_SPOTLIGHTS and NS.IsLocalAdmin and NS.IsLocalAdmin() and (shard.spotVersion or 0) > peerSpotVer then
+                NS.BroadcastAllSpotlights("WHISPER", sender)
+                return true
+            end
         end
         return true
     end
@@ -2669,9 +2864,12 @@ function NS.HandleAddonMessage(prefix, message, channel, sender)
         end
     end
 
-    -- 7. Single-packet Structured Spotlights: SPOT:<ver>|<body...>
+    -- 7. Single-packet Structured Spotlights (unsigned admin): SPOT:<ver>|<body...>
     local verStr, entriesStr = message:match("^SPOT:(%d+)|(.*)$")
     if verStr then
+        if NS.REQUIRE_SIGNED_SPOTLIGHTS then
+            return false
+        end
         if not NS.IsAdmin or not NS.IsAdmin(sender) then
             return false
         end
@@ -2685,9 +2883,12 @@ function NS.HandleAddonMessage(prefix, message, channel, sender)
         return applyIncomingSpotlights(shard, ver, entriesStr, now)
     end
 
-    -- 8. Multi-packet Structured Spotlights: SPOTC:<ver>:<idx>:<total>|<chunk>
+    -- 8. Multi-packet Structured Spotlights (unsigned admin): SPOTC:<ver>:<idx>:<total>|<chunk>
     local cVerStr, cIdxStr, cTotStr, cBody = message:match("^SPOTC:(%d+):(%d+):(%d+)|(.*)$")
     if cVerStr then
+        if NS.REQUIRE_SIGNED_SPOTLIGHTS then
+            return false
+        end
         if not NS.IsAdmin or not NS.IsAdmin(sender) then
             return false
         end
@@ -2722,6 +2923,44 @@ function NS.HandleAddonMessage(prefix, message, channel, sender)
             end
             spotChunkBuffers[bufKey] = nil
             return applyIncomingSpotlights(shard, ver, table.concat(full), now)
+        end
+        return true
+    end
+
+    -- 8b. Chunked NIST PQC Signed Spotlights (Zero-Trust Peer Relay): SPOTSC:<ver>|<idx>|<total>|<chunk>
+    -- Accepted from ANY peer (no IsAdmin check) ONLY if NIST SP 800-208 LMS signature verifies.
+    local scVerStr, scIdxStr, scTotStr, scBody = message:match("^SPOTSC:(%d+)|(%d+)|(%d+)|(.*)$")
+    if scVerStr then
+        local ver = tonumber(scVerStr)
+        local idx = tonumber(scIdxStr)
+        local total = tonumber(scTotStr)
+        if not ver or not idx or not total or idx < 1 or idx > total or total > MAX_SIGNED_SPOT_CHUNKS then
+            return false
+        end
+        if ver <= (shard.spotVersion or 0) then
+            return false
+        end
+
+        local bufKey = normSender .. ":" .. tostring(ver)
+        local buf = signedSpotChunkBuffers[bufKey]
+        if not buf or buf.total ~= total then
+            buf = { total = total, received = 0, parts = {} }
+            signedSpotChunkBuffers[bufKey] = buf
+        end
+        if not buf.parts[idx] then
+            buf.received = buf.received + 1
+        end
+        buf.parts[idx] = scBody
+
+        if buf.received >= buf.total then
+            local full = {}
+            for i = 1, buf.total do
+                full[i] = buf.parts[i] or ""
+            end
+            signedSpotChunkBuffers[bufKey] = nil
+            local blobStr = tostring(ver) .. "|" .. table.concat(full)
+            local ok = NS.ApplySignedSpotlightBlob(blobStr, false, now, pubKeyHexOverride)
+            return ok == true
         end
         return true
     end

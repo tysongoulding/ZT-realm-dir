@@ -2235,6 +2235,26 @@ function NS.RefreshRightColumn()
     local mains = NS.GetActiveMainSpotlights and NS.GetActiveMainSpotlights() or {}
     mainFrame.lastMainSpotlights = mains
     local shard = NS.GetActiveShard and NS.GetActiveShard()
+    local now = nowTime()
+    local pqcBlob = shard and shard.signedSpotBlob
+    local pqcActive = (type(pqcBlob) == "table" and pqcBlob.verifiedPQC == true
+        and (tonumber(pqcBlob.expires) == 0 or (tonumber(pqcBlob.expires) or 0) > now))
+    if mainFrame.newRecipesCard and mainFrame.newRecipesCard.pqcBadge then
+        if pqcActive then
+            mainFrame.newRecipesCard.pqcBadge:SetText("|cff22c55e[PQC]|r")
+            mainFrame.newRecipesCard.pqcBadge:Show()
+        else
+            mainFrame.newRecipesCard.pqcBadge:SetText("")
+            mainFrame.newRecipesCard.pqcBadge:Hide()
+        end
+    end
+    if mainFrame.adminPqcStatusText then
+        if pqcActive then
+            mainFrame.adminPqcStatusText:SetText("|cff22c55ePQC Verified (LMS v" .. tostring(pqcBlob.version) .. ")|r")
+        else
+            mainFrame.adminPqcStatusText:SetText("|cff64748bNo active PQC Spotlight|r")
+        end
+    end
     if mainFrame.mainSpotlightCards then
         for slot = 1, 3 do
             local card = mainFrame.mainSpotlightCards[slot]
@@ -3895,7 +3915,7 @@ function NS.BuildUI(forceRebuild)
 
     f.versionText = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.versionText:SetPoint("LEFT", f.shardBadge, "RIGHT", 8, 0)
-    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.6.0") .. "|r")
+    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.7.0") .. "|r")
 
     -- Top-header "My Professions" quick-launch secure pills (non-gathering crafting professions)
     f.myProfsLabel = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -4625,7 +4645,7 @@ function NS.BuildUI(forceRebuild)
 
     local settingsHeader = f.settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     settingsHeader:SetPoint("TOPLEFT", f.settingsPanel, "TOPLEFT", 12, -12)
-    settingsHeader:SetText("|cffffd100Settings|r |cff94a3b8(ProfDir v" .. tostring(NS.VERSION or "0.6.0") .. ")|r")
+    settingsHeader:SetText("|cffffd100Settings|r |cff94a3b8(ProfDir v" .. tostring(NS.VERSION or "0.7.0") .. ")|r")
 
     f.settingsCloseBtn = createFlatButton(f.settingsPanel, 58, 22, "default")
     f.settingsCloseBtn:SetPoint("TOPRIGHT", f.settingsPanel, "TOPRIGHT", -10, -10)
@@ -5194,26 +5214,26 @@ function NS.BuildUI(forceRebuild)
 
         -- Main Spotlight #1-#3 controls
         local mLbl = f.adminPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        mLbl:SetPoint("TOPLEFT", f.adminPanel, "TOPLEFT", 12, -48)
+        mLbl:SetPoint("TOPLEFT", f.adminPanel, "TOPLEFT", 12, -46)
         mLbl:SetText("|cffcbd5e1Main Spotlight (Slot 1-3 | Player | Profession | Top Recipes):|r")
 
-        f.adminMainSlotBox = createModernInput(f.adminPanel, 34, 24, "1")
-        f.adminMainSlotBox:SetPoint("TOPLEFT", mLbl, "BOTTOMLEFT", 0, -5)
+        f.adminMainSlotBox = createModernInput(f.adminPanel, 34, 22, "1")
+        f.adminMainSlotBox:SetPoint("TOPLEFT", mLbl, "BOTTOMLEFT", 0, -4)
         f.adminMainSlotBox:SetText("1")
 
-        f.adminMainPlayerBox = createModernInput(f.adminPanel, 120, 24, "Player-Realm")
+        f.adminMainPlayerBox = createModernInput(f.adminPanel, 120, 22, "Player-Realm")
         f.adminMainPlayerBox:SetPoint("LEFT", f.adminMainSlotBox, "RIGHT", 6, 0)
 
-        f.adminMainProfBox = createModernInput(f.adminPanel, 108, 24, "Profession")
+        f.adminMainProfBox = createModernInput(f.adminPanel, 108, 22, "Profession")
         f.adminMainProfBox:SetPoint("LEFT", f.adminMainPlayerBox, "RIGHT", 6, 0)
 
-        f.adminMainTopBox = createModernInput(f.adminPanel, 164, 24, "Top Recipes")
+        f.adminMainTopBox = createModernInput(f.adminPanel, 164, 22, "Top Recipes")
         f.adminMainTopBox:SetPoint("LEFT", f.adminMainProfBox, "RIGHT", 6, 0)
 
-        f.adminMainNoteBox = createModernInput(f.adminPanel, 316, 24, "Spotlight note (optional)")
-        f.adminMainNoteBox:SetPoint("TOPLEFT", f.adminMainSlotBox, "BOTTOMLEFT", 0, -6)
+        f.adminMainNoteBox = createModernInput(f.adminPanel, 316, 22, "Spotlight note (optional)")
+        f.adminMainNoteBox:SetPoint("TOPLEFT", f.adminMainSlotBox, "BOTTOMLEFT", 0, -5)
 
-        f.adminMainSaveBtn = createFlatButton(f.adminPanel, 122, 24, "default")
+        f.adminMainSaveBtn = createFlatButton(f.adminPanel, 122, 22, "default")
         f.adminMainSaveBtn:SetPoint("LEFT", f.adminMainNoteBox, "RIGHT", 6, 0)
         f.adminMainSaveBtn:SetText("Set Main Slot")
         f.adminMainSaveBtn:SetScript("OnClick", function()
@@ -5236,21 +5256,21 @@ function NS.BuildUI(forceRebuild)
 
         -- Per-Profession Spotlight controls
         local pLbl = f.adminPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        pLbl:SetPoint("TOPLEFT", f.adminMainNoteBox, "BOTTOMLEFT", 0, -16)
+        pLbl:SetPoint("TOPLEFT", f.adminMainNoteBox, "BOTTOMLEFT", 0, -10)
         pLbl:SetText("|cffcbd5e1Per-Profession Spotlight (Profession | Player | Note):|r")
 
-        f.adminProfNameBox = createModernInput(f.adminPanel, 114, 24, "Blacksmithing")
-        f.adminProfNameBox:SetPoint("TOPLEFT", pLbl, "BOTTOMLEFT", 0, -5)
+        f.adminProfNameBox = createModernInput(f.adminPanel, 114, 22, "Blacksmithing")
+        f.adminProfNameBox:SetPoint("TOPLEFT", pLbl, "BOTTOMLEFT", 0, -4)
         f.adminProfNameBox:SetText("Blacksmithing")
 
-        f.adminProfPlayerBox = createModernInput(f.adminPanel, 124, 24, "Player-Realm")
+        f.adminProfPlayerBox = createModernInput(f.adminPanel, 124, 22, "Player-Realm")
         f.adminProfPlayerBox:SetPoint("LEFT", f.adminProfNameBox, "RIGHT", 6, 0)
 
-        f.adminProfNoteBox = createModernInput(f.adminPanel, 194, 24, "Note")
+        f.adminProfNoteBox = createModernInput(f.adminPanel, 194, 22, "Note")
         f.adminProfNoteBox:SetPoint("LEFT", f.adminProfPlayerBox, "RIGHT", 6, 0)
 
-        f.adminProfSaveBtn = createFlatButton(f.adminPanel, 148, 24, "default")
-        f.adminProfSaveBtn:SetPoint("TOPLEFT", f.adminProfNameBox, "BOTTOMLEFT", 0, -6)
+        f.adminProfSaveBtn = createFlatButton(f.adminPanel, 148, 22, "default")
+        f.adminProfSaveBtn:SetPoint("TOPLEFT", f.adminProfNameBox, "BOTTOMLEFT", 0, -5)
         f.adminProfSaveBtn:SetText("Set Prof Spotlight")
         f.adminProfSaveBtn:SetScript("OnClick", function()
             local prof = trim(f.adminProfNameBox:GetText() or "")
@@ -5270,13 +5290,13 @@ function NS.BuildUI(forceRebuild)
 
         -- New Recipes Spotlight controls
         local nLbl = f.adminPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        nLbl:SetPoint("TOPLEFT", f.adminProfSaveBtn, "BOTTOMLEFT", 0, -16)
+        nLbl:SetPoint("TOPLEFT", f.adminProfSaveBtn, "BOTTOMLEFT", 0, -10)
         nLbl:SetText("|cffcbd5e1New Recipes Spotlight (comma-separated recipe names):|r")
 
-        f.adminNewRecipesBox = createModernInput(f.adminPanel, 316, 24, "Lionheart Helm, Flask of the Titans")
-        f.adminNewRecipesBox:SetPoint("TOPLEFT", nLbl, "BOTTOMLEFT", 0, -5)
+        f.adminNewRecipesBox = createModernInput(f.adminPanel, 316, 22, "Lionheart Helm, Flask of the Titans")
+        f.adminNewRecipesBox:SetPoint("TOPLEFT", nLbl, "BOTTOMLEFT", 0, -4)
 
-        f.adminNewRecipesSaveBtn = createFlatButton(f.adminPanel, 122, 24, "default")
+        f.adminNewRecipesSaveBtn = createFlatButton(f.adminPanel, 122, 22, "default")
         f.adminNewRecipesSaveBtn:SetPoint("LEFT", f.adminNewRecipesBox, "RIGHT", 6, 0)
         f.adminNewRecipesSaveBtn:SetText("Set New Recipes")
         f.adminNewRecipesSaveBtn:SetScript("OnClick", function()
@@ -5294,6 +5314,37 @@ function NS.BuildUI(forceRebuild)
                 NS.RefreshRightColumn()
             else
                 printMsg(err or "Failed to update New Recipes Spotlight.")
+            end
+        end)
+
+        -- Signed Spotlight Blob (NIST PQC) paste box + Verify & Broadcast
+        local sLbl = f.adminPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        sLbl:SetPoint("TOPLEFT", f.adminNewRecipesBox, "BOTTOMLEFT", 0, -12)
+        sLbl:SetText("|cffcbd5e1Signed Spotlight Blob (NIST PQC):|r")
+
+        f.adminPqcStatusText = f.adminPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        f.adminPqcStatusText:SetPoint("RIGHT", f.adminPanel, "RIGHT", -12, 0)
+        f.adminPqcStatusText:SetPoint("TOP", sLbl, "TOP", 0, 0)
+        f.adminPqcStatusText:SetText("|cff64748bNo active PQC Spotlight|r")
+
+        f.adminSignedBlobBox = createModernInput(f.adminPanel, 316, 24, "<ver>|<expires>|<lmsSigB64>|<entries>")
+        f.adminSignedBlobBox:SetPoint("TOPLEFT", sLbl, "BOTTOMLEFT", 0, -4)
+        if type(f.adminSignedBlobBox.SetMaxLetters) == "function" then
+            f.adminSignedBlobBox:SetMaxLetters(0)
+        end
+
+        f.adminSignedApplyBtn = createFlatButton(f.adminPanel, 122, 24, "primary")
+        f.adminSignedApplyBtn:SetPoint("LEFT", f.adminSignedBlobBox, "RIGHT", 6, 0)
+        f.adminSignedApplyBtn:SetText("Verify & Broadcast")
+        f.adminSignedApplyBtn:SetScript("OnClick", function()
+            local blob = trim(f.adminSignedBlobBox:GetText() or "")
+            local ok, verOrErr, pktCount = NS.ApplySignedSpotlightBlob(blob, true)
+            if ok then
+                f.adminSignedBlobBox:SetText("")
+                printMsg("Verified NIST PQC Spotlight v" .. tostring(verOrErr) .. " (" .. tostring(pktCount or 0) .. " SPOTSC packet(s) queued).")
+                NS.RefreshDirectory()
+            else
+                printMsg("Signed Spotlight rejected: " .. tostring(verOrErr or "invalid_signature") .. ".")
             end
         end)
 
@@ -5354,6 +5405,11 @@ function NS.BuildUI(forceRebuild)
     f.newRecipesCard.titleText = f.newRecipesCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     f.newRecipesCard.titleText:SetPoint("TOPLEFT", f.newRecipesCard, "TOPLEFT", 10, -9)
     f.newRecipesCard.titleText:SetText("|cffffd100SPOTLIGHT - NEW RECIPES|r")
+
+    f.newRecipesCard.pqcBadge = f.newRecipesCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.newRecipesCard.pqcBadge:SetPoint("TOPRIGHT", f.newRecipesCard, "TOPRIGHT", -8, -9)
+    f.newRecipesCard.pqcBadge:SetText("")
+    f.newRecipesCard.pqcBadge:Hide()
 
     f.newRecipeButtons = {}
     for i = 1, 4 do
@@ -5496,7 +5552,7 @@ local function parseLinkSlashArgs(rest)
     return recipePart, profPart, matsPart
 end
 
-function NS.HandleSlashCommand(msg)
+function NS.HandleSlashCommand(msg, pubKeyHexOverride)
     local input = trim(msg or "")
     if input == "" then
         NS.ToggleUI()
@@ -5560,12 +5616,29 @@ function NS.HandleSlashCommand(msg)
             return false
         end
     elseif cmd == "spot" then
+        local sub, subRest = trim(rest or ""):match("^(%S+)%s*(.*)$")
+        sub = (sub or ""):lower()
+        if sub == "signed" then
+            if trim(subRest or "") == "" then
+                printMsg("Usage: /profdir spot signed <version>|<expires>|<sigB64>|<entries>")
+                return false
+            end
+            local ok, verOrErr, pktCount = NS.ApplySignedSpotlightBlob(subRest, true, nil, pubKeyHexOverride)
+            if ok then
+                printMsg("Applied NIST PQC signed spotlights v" .. tostring(verOrErr) .. " (" .. tostring(pktCount or 0) .. " SPOTSC packet(s) queued).")
+                if mainFrame and mainFrame:IsShown() then
+                    NS.RefreshDirectory()
+                end
+                return true, verOrErr, pktCount
+            else
+                printMsg("Signed spotlight rejected: " .. tostring(verOrErr or "invalid_signature") .. ".")
+                return false, verOrErr
+            end
+        end
         if not NS.IsLocalAdmin or not NS.IsLocalAdmin() then
             printMsg("Unauthorized: only ProfDir admins for this shard can manage spotlights.")
             return false
         end
-        local sub, subRest = trim(rest or ""):match("^(%S+)%s*(.*)$")
-        sub = (sub or ""):lower()
         if sub == "broadcast" or sub == "send" then
             local ok, ver = NS.BroadcastAllSpotlights()
             if ok then
@@ -5629,7 +5702,7 @@ function NS.HandleSlashCommand(msg)
             printMsg(err or "Failed to set New Recipes Spotlight.")
             return false
         else
-            printMsg("Usage: /profdir spot main <1-3> <player> <prof> [top | note] | prof <prof> <player> [note] | new <r1, r2> | broadcast")
+            printMsg("Usage: /profdir spot signed <ver>|<exp>|<sigB64>|<entries> | main <1-3> <player> <prof> [top | note] | prof <prof> <player> [note] | new <r1, r2> | broadcast")
             return false
         end
     else

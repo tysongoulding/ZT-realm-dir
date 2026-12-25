@@ -1,6 +1,6 @@
-# ProfDir v0.6.0 (WoW: Forever — Interface `16001`)
+# ProfDir v0.7.0 (WoW: Forever — Interface `16001`)
 
-`ProfDir` is a modern 3-column professions directory addon for **WoW: Forever** (`## Interface: 16001`) featuring the **complete WoW: Forever Build `1.60.1.71619` Recipe Catalog (2,376 recipes across all 7 professions)**, **Level Range Filter (`1-60`) & Rarity Dropdown**, **Real In-Game Item/Spell Links & Mouseover Tooltips (`GameTooltip`)**, **Auctionator API v1 Connector with Live Active Pricing & One-Click Shopping List Creation**, **Private Tip & Creation Tracker (Crafts, Enchants, Spikes/Kits & Mail CoD) + Admin-Only Shard Tip Economy**, a **Dedicated Settings Page**, **60 FPS virtual scrolling**, **Right-click-to-whisper crafter list**, **8 isolated ServerType x Faction shards**, and **signed external `ProfDirSnapshot` imports**.
+`ProfDir` is a modern 3-column professions directory addon for **WoW: Forever** (`## Interface: 16001`) featuring the **complete WoW: Forever Build `1.60.1.71619` Recipe Catalog (2,376 recipes across all 7 professions)**, **Level Range Filter (`1-60`) & Rarity Dropdown**, **Real In-Game Item/Spell Links & Mouseover Tooltips (`GameTooltip`)**, **Auctionator API v1 Connector with Live Active Pricing & One-Click Shopping List Creation**, **Private Tip & Creation Tracker (Crafts, Enchants, Spikes/Kits & Mail CoD) + Admin-Only Shard Tip Economy**, **NIST SP 800-208 / RFC 8554 Post-Quantum LMS Signed Spotlights & 24/7 Zero-Trust Peer Relay**, a **Dedicated Settings Page**, **60 FPS virtual scrolling**, **Right-click-to-whisper crafter list**, **8 isolated ServerType x Faction shards**, and **signed external `ProfDirSnapshot` imports**.
 
 ## Features
 - **Full WoW: Forever Recipe Catalog (`RecipesCatalog.lua`, 2,376 Recipes)**:
@@ -31,6 +31,12 @@
   - **Left Column**: `All Professions` reset button, 7 profession buttons with cropped WoW icons, and dynamic bottom-left **Per-Profession Player Spotlight** card.
   - **Center Column**: Unified **Search Scope Dropdown** (`All`, `Recipes`, `Players`, `Crafting Materials`), **Filter Options** bar (`Online Only`, `Sort`, `+ Link Recipe`, shard-admin-only `Admin`), **Level Range Filter (`1-60`)**, **Virtual-Scrolled Recipes Card** (`4` visible rows with yellow auto-hiding scrollbar), and **Selected Recipe + Crafters Card** (`3` visible rows, green/amber/grey status dots, right-click to whisper, interactive reagent pills, active pricing line, and bottom `Create Auctionator Shopping List` + `Link` bar).
   - **Right Column**: Top-right **Sync** button, **Spot Light - New Recipes** card, and **Main Spot Light #1, #2, #3** cards.
+- **NIST SP 800-208 / RFC 8554 Post-Quantum LMS Spotlight Protection (`Crypto.lua`) & 24/7 Zero-Trust Peer Relay (Spotlights ONLY)**:
+  - Pure-Lua 5.1 FIPS 180-4 SHA-256 + RFC 8554 `LMS_SHA256_M32_H10` (`0x00000006`, 1,024 signatures) + `LMOTS_SHA256_N32_W4` (`0x00000003`) verifier with zero external libraries and zero bit-library dependencies.
+  - Only the 56-byte public key lives in `Config.lua` inside a locked read-only metatable (`NS.SPOTLIGHT_PUBLIC_KEY`); offline private key state never enters the addon or repository.
+  - Chunked `SPOTSC:` packets (`<= 200` bytes each, up to 64 chunks) are verified mathematically against the active shard, monotonic version, and expiry timestamp — enabling **24/7 Zero-Trust Peer Relay** where any online peer safely relays verified Spotlights on `REQ:` even when all 8 shard admins are offline.
+  - Regular recipes (`REC:`/`MAT:`), heartbeats (`HB:`), Trade chat discovery, and manual linking remain completely unencumbered (Spotlights ONLY).
+  - Flip `NS.REQUIRE_SIGNED_SPOTLIGHTS = true` in `Config.lua` to strictly reject unsigned `SPOT:`/`SPOTC:` packets even from admin senders.
 - **8 Isolated Shards, Zero-Spam Rate-Limited Sync & Signed Snapshots**:
   - Strict per-shard admin isolation (`NS.ADMINS_BY_SHARD`, read-only metatable protected) across all 8 `ServerType x Faction` shards.
   - Compact `<= 200` byte packets, `0.35s` rate-limited outbound queue, hash-deduped `HB:`/`NEED:`/`REC:`/`MAT:` sync, `BYE:` logout, `GUILD_ROSTER_UPDATE` reconciliation, and pure-Lua 32-bit FNV-1a signed `ProfDirSnapshot` imports.
@@ -41,6 +47,7 @@
    ProfDir/
    ├── ProfDir.toc
    ├── Config.lua
+   ├── Crypto.lua
    ├── RecipesCatalog.lua
    ├── Connectors.lua
    ├── Snapshot.lua
@@ -60,6 +67,7 @@
 - `/profdir unlink <name>` — Remove a manually linked recipe.
 - `/profdir scan` — Rescan open profession, refresh `ProfDirCharDB`, and send `HB:` + `REQ:`.
 - `/profdir join` — Join or rejoin the `ProfDirectory` channel.
+- `/profdir spot signed <version>|<expires>|<sigB64>|<entries>` — Verify a NIST SP 800-208 LMS signed Spotlight blob locally, apply Spotlights, and broadcast via chunked `SPOTSC:` (also available in the Admin Hub paste box).
 - `/profdir spot main <1-3> <player> <prof> [top | note]` — *(Shard Admin only)* Set & broadcast a Main Spotlight.
 - `/profdir spot prof <prof> <player> [note]` — *(Shard Admin only)* Set & broadcast a Per-Profession Spotlight.
 - `/profdir spot new <recipe1, recipe2>` — *(Shard Admin only)* Set & broadcast New Recipes Spotlight.
@@ -68,6 +76,7 @@
 ## Verification
 ```bash
 luac -p /home/tyson/.gemini/antigravity/scratch/ProfDir/Config.lua
+luac -p /home/tyson/.gemini/antigravity/scratch/ProfDir/Crypto.lua
 luac -p /home/tyson/.gemini/antigravity/scratch/ProfDir/RecipesCatalog.lua
 luac -p /home/tyson/.gemini/antigravity/scratch/ProfDir/Connectors.lua
 luac -p /home/tyson/.gemini/antigravity/scratch/ProfDir/Snapshot.lua

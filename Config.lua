@@ -4,7 +4,7 @@ if type(NS) ~= "table" then
 end
 
 NS.ADDON_NAME = ADDON_NAME or "ProfDir"
-NS.VERSION = "0.6.0"
+NS.VERSION = "0.7.0"
 NS.PREFIX = "PROFDIR"
 
 NS.QUALITY_COLORS = {
@@ -277,6 +277,25 @@ NS.ADMINS_BY_SHARD = setmetatable({}, {
     __newindex = function() end,
     __metatable = false,
 })
+
+-- NIST SP 800-208 / RFC 8554 Post-Quantum Public Key for Spotlights ONLY.
+-- 56-byte public key (u32(lms_type) || u32(lmots_type) || I (16B) || T[1] (32B)).
+-- Strictly read-only via protected metatable; private key state never enters the addon.
+local RAW_SPOTLIGHT_PUBLIC_KEY = {
+    algorithm = "NIST SP 800-208 / RFC 8554 LMS_SHA256_M32_H10 + LMOTS_SHA256_N32_W4",
+    publicKeyHex = "00000006000000032a7bb983e366bca81198e68ef5a6b120a055f0e4f8841bf70b28a0b904c1a2ec3eb6687cc64be300d3d7ef6b1f72065e",
+}
+
+NS.SPOTLIGHT_PUBLIC_KEY = setmetatable({}, {
+    __index = RAW_SPOTLIGHT_PUBLIC_KEY,
+    __newindex = function() end,
+    __metatable = false,
+})
+
+-- Flip to true to reject unsigned SPOT:/SPOTC: packets even from shard admin senders.
+-- When false, unsigned admin spotlights remain accepted for backward compatibility,
+-- while SPOTSC: signed spotlights are accepted from any peer with a valid LMS signature.
+NS.REQUIRE_SIGNED_SPOTLIGHTS = false
 
 function NS.IsAdmin(name, shardKey)
     local norm = NS.NormalizeName(name)
