@@ -2567,6 +2567,7 @@ function NS.BuildCatalogIndex()
             end
         end
         local rec = {
+            catalogId = i,
             key = key,
             name = name,
             spellID = row[1],
@@ -2592,6 +2593,22 @@ function NS.GetCatalogRecipe(keyOrName)
     if type(keyOrName) ~= "string" or keyOrName == "" then return nil end
     local map = NS.BuildCatalogIndex()
     return map[keyOrName:lower()]
+end
+
+function NS.GetCatalogIdByName(name)
+    if type(name) ~= "string" or name == "" then return nil end
+    local map = NS.BuildCatalogIndex()
+    local rec = map[name:lower()]
+    return rec and rec.catalogId or nil
+end
+
+function NS.GetCatalogRecipeById(id)
+    local num = tonumber(id)
+    if not num then return nil end
+    local idx = math.floor(num)
+    if idx ~= num or idx < 1 then return nil end
+    local _, list = NS.BuildCatalogIndex()
+    return list[idx]
 end
 
 function NS.GetCatalogReagentItemID(reagentName)

@@ -1,0 +1,57 @@
+name: ZT-realm-dir CI & Release
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  test-and-package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Lua 5.1
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.1 zip
+
+      - name: Syntax check all 8 Lua files (luac -p)
+        run: |
+          for f in Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Tips.lua UI.lua; do
+            luac5.1 -p "$f"
+          done
+          luac5.1 -p tests/test_zt_realm_dir.lua
+
+      - name: Enforce 0 non-ASCII bytes across all 8 addon Lua files
+        run: |
+          python3 -c '
+          files = ["Config.lua", "Crypto.lua", "RecipesCatalog.lua", "Connectors.lua", "Snapshot.lua", "Sync.lua", "Tips.lua", "UI.lua"]
+          bad = 0
+          for fn in files:
+              data = open(fn, "rb").read()
+              non_ascii = [i for i, b in enumerate(data) if b >= 128]
+              assert len(non_ascii) == 0, f"{fn} has {len(non_ascii)} non-ASCII bytes"
+          print("ASCII check passed for all 8 addon Lua files.")
+          '
+
+      - name: Run full ZT-realm-dir Lua 5.1 test suite
+        run: lua5.1 tests/test_zt_realm_dir.lua
+
+      - name: Package clean ZT-realm-dir zip on release tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          mkdir -p dist/ZT-realm-dir
+          cp ZT-realm-dir.toc Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Tips.lua UI.lua README.md dist/ZT-realm-dir/
+          (cd dist && zip -r "../ZT-realm-dir-${GITHUB_REF_NAME}.zip" ZT-realm-dir)
+          ls -lh "ZT-realm-dir-${GITHUB_REF_NAME}.zip"
+
+      - name: Upload release artifact
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZT-realm-dir-${{ github.ref_name }}
+          path: ZT-realm-dir-${{ github.ref_name }}.zip

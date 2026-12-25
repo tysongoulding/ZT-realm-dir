@@ -1,4 +1,4 @@
--- Comprehensive Lua 5.1 simulation test suite for ProfDir v0.7.0 (WoW: Forever Interface 16001)
+-- Comprehensive Lua 5.1 simulation test suite for ZT-realm-dir v0.8.0 (WoW: Forever Interface 16001)
 
 local passed = 0
 local failed = 0
@@ -155,6 +155,7 @@ local function createMockWidget(widgetType, name, parent, template)
     function w:StartMoving() self._moving = true end
     function w:StopMovingOrSizing() self._moving = false end
     function w:SetAutoFocus(v) self._autoFocus = v end
+    function w:SetMultiLine(v) self._multiLine = v end
     function w:SetNumeric(v) self._numeric = v end
     function w:SetMaxLetters(n) self._maxLetters = n end
     function w:SetFontObject(f) self._fontObject = f end
@@ -660,14 +661,14 @@ end
 _G.SlashCmdList = {}
 
 -- Load addon files in exact .toc order sharing the same (ADDON_NAME, NS) pair
-local baseDir = "/home/tyson/.gemini/antigravity/scratch/ProfDir"
+local baseDir = "/home/tyson/.gemini/antigravity/scratch/ZT-realm-dir"
 local NS = {}
 local function loadAddonFile(relPath)
     local chunk, err = loadfile(baseDir .. "/" .. relPath)
     if not chunk then
         error("Failed to load " .. relPath .. ": " .. tostring(err))
     end
-    return chunk("ProfDir", NS)
+    return chunk("ZT-realm-dir", NS)
 end
 
 loadAddonFile("Config.lua")
@@ -680,16 +681,16 @@ loadAddonFile("Tips.lua")
 loadAddonFile("UI.lua")
 
 local function resetAddonState()
-    ProfDirDB = nil
-    ProfDirCharDB = nil
-    ProfDirSnapshot = nil
+    ZTRealmDirDB = nil
+    ZTRealmDirCharDB = nil
+    ZTRealmDirSnapshot = nil
     NS.ResetSyncRuntime()
     mockState.playerName = "Zertier"
     mockState.playerRealm = "Forever Normal"
     mockState.normalizedRealm = "ForeverNormal"
     mockState.playerFaction = "Horde"
     mockState.inGuild = true
-    mockState.channels = { ProfDirectory = 4 }
+    mockState.channels = { ZTRealmDir = 4 }
     mockState.mapID = 1454
     mockState.posX = 0.50
     mockState.posY = 0.50
@@ -760,9 +761,15 @@ end
 -- ============================================================================
 
 runTest("1. Config constants, 7 exact professions, shard helpers & FNV-1a 32-bit vectors", function()
-    assertEqual(NS.VERSION, "0.7.0", "VERSION")
-    assertEqual(NS.PREFIX, "PROFDIR", "PREFIX")
+    assertEqual(NS.ADDON_NAME, "ZT-realm-dir", "ADDON_NAME")
+    assertEqual(NS.VERSION, "0.8.0", "VERSION")
+    assertEqual(NS.PREFIX, "ZTRDIR", "PREFIX")
+    assertEqual(NS.CUSTOM_CHANNEL_NAME, "ZTRealmDir", "CUSTOM_CHANNEL_NAME")
     assertEqual(NS.MAX_PACKET_LEN, 200, "MAX_PACKET_LEN")
+    assertEqual(NS.REQUIRE_SIGNED_SPOTLIGHTS, true, "production default enforces NIST PQC signed spotlights")
+    assertEqual(NS.MAX_SEND_QUEUE, 120, "MAX_SEND_QUEUE")
+    assertEqual(NS.MAX_RELAY_CRAFTERS, 25, "MAX_RELAY_CRAFTERS")
+    assertEqual(NS.DREQ_DEBOUNCE_WINDOW, 60, "DREQ_DEBOUNCE_WINDOW")
     assertTrue(type(NS.QUALITY_COLORS) == "table", "QUALITY_COLORS table exists")
     assertEqual(NS.QUALITY_COLORS[0], "9d9d9d", "quality 0 poor")
     assertEqual(NS.QUALITY_COLORS[1], "ffffff", "quality 1 common")
@@ -876,11 +883,11 @@ runTest("3. Snapshot.lua: checksum determinism, BuildShardSnapshotPayload, valid
     assertEqual(exported.shard, "normal:horde", "exported shard")
     assertEqual(exported.version, 5, "exported version")
     assertEqual(exported.checksum, NS.ComputeSnapshotChecksum(exported), "checksum matches")
-    assertEqual(ProfDirDB.exportedSnapshots["normal:horde"], exported, "stored in exportedSnapshots")
+    assertEqual(ZTRealmDirDB.exportedSnapshots["normal:horde"], exported, "stored in exportedSnapshots")
 
     -- Import into a fresh client DB that ALREADY has a fresher live online crafter
-    ProfDirDB = nil
-    ProfDirCharDB = nil
+    ZTRealmDirDB = nil
+    ZTRealmDirCharDB = nil
     NS.EnsureDB()
     local freshShard = NS.GetActiveShard("normal:horde")
     freshShard.crafters["zertier-forevernormal"] = {
@@ -1032,15 +1039,15 @@ runTest("5. Manual & Shift-click recipe linking (NS.LinkRecipe, UnlinkRecipe, /p
     assertEqual(mats2[2].count, 4, "shard count")
 
     -- Link via WoW hyperlink + materials
-    local prevRev = ProfDirCharDB.catalogRev
+    local prevRev = ZTRealmDirCharDB.catalogRev
     local linkStr = "|cffa335ee|Hitem:13510:0:0:0|h[Flask of the Titans]|h|r"
     local ok, entry = NS.LinkRecipe(linkStr, "Alchemy", "Gromsblood x30, Stonescale Oil x10, Black Lotus x1")
     assertEqual(ok, true, "LinkRecipe succeeded")
     assertEqual(entry.name, "Flask of the Titans", "extracted hyperlink name")
     assertEqual(entry.profession, "Alchemy", "profession normalized")
     assertEqual(#entry.reagents, 3, "3 reagents parsed")
-    assertTrue(ProfDirCharDB.catalogRev > prevRev, "catalogRev bumped")
-    assertTrue(ProfDirCharDB.linkedRecipes["Flask of the Titans"] ~= nil, "persisted in ProfDirCharDB.linkedRecipes")
+    assertTrue(ZTRealmDirCharDB.catalogRev > prevRev, "catalogRev bumped")
+    assertTrue(ZTRealmDirCharDB.linkedRecipes["Flask of the Titans"] ~= nil, "persisted in ZTRealmDirCharDB.linkedRecipes")
 
     -- Flush and verify delta packets <= 200B
     NS.FlushSendQueue()
@@ -1075,36 +1082,36 @@ runTest("5. Manual & Shift-click recipe linking (NS.LinkRecipe, UnlinkRecipe, /p
     ChatEdit_InsertLink("|cffa335ee|Hitem:12640:0:0:0|h[Lionheart Helm]|h|r")
     assertEqual(#mockState.insertedLinks, 1, "unfocused Shift-click passes through to chat")
 
-    -- UnlinkRecipe removes from ProfDirCharDB.linkedRecipes & crafters[me]
+    -- UnlinkRecipe removes from ZTRealmDirCharDB.linkedRecipes & crafters[me]
     local unOk = NS.UnlinkRecipe("flask of the titans")
     assertEqual(unOk, true, "case-insensitive UnlinkRecipe succeeded")
-    assertEqual(ProfDirCharDB.linkedRecipes["Flask of the Titans"], nil, "removed from linkedRecipes")
+    assertEqual(ZTRealmDirCharDB.linkedRecipes["Flask of the Titans"], nil, "removed from linkedRecipes")
     assertEqual(shard.crafters["zertier-forevernormal"].recipes["Flask of the Titans"], nil, "removed from local crafter")
 end)
 
 runTest("6. Dynamic login refresh, HB hash-mismatch -> targeted WHISPER NEED -> REC/MAT sync, BYE & GUILD_ROSTER_UPDATE", function()
     resetAddonState()
 
-    -- Pre-populate ProfDirCharDB (simulating returning character on login)
-    ProfDirCharDB.linkedRecipes["Lionheart Helm"] = {
+    -- Pre-populate ZTRealmDirCharDB (simulating returning character on login)
+    ZTRealmDirCharDB.linkedRecipes["Lionheart Helm"] = {
         name = "Lionheart Helm",
         profession = "Blacksmithing",
         reagents = { { name = "Arcanite Bar", count = 12 } },
         addedAt = mockState.now - 100,
     }
-    ProfDirCharDB.catalogRev = 2
+    ZTRealmDirCharDB.catalogRev = 2
 
-    -- Fire PLAYER_ENTERING_WORLD: should hydrate ProfDirCharDB immediately & send HB:<hash> + REQ:<spotVer>
+    -- Fire PLAYER_ENTERING_WORLD: should hydrate ZTRealmDirCharDB immediately & send HB:<hash> + REQ:<spotVer>
     NS.SyncFrame:FireEvent("PLAYER_ENTERING_WORLD")
     local shard = NS.GetActiveShard()
-    assertTrue(shard.crafters["zertier-forevernormal"].recipes["Lionheart Helm"] == true, "hydrated ProfDirCharDB on login")
-    assertTrue(ProfDirCharDB.catalogHash ~= "", "computed catalogHash on login")
+    assertTrue(shard.crafters["zertier-forevernormal"].recipes["Lionheart Helm"] == true, "hydrated ZTRealmDirCharDB on login")
+    assertTrue(ZTRealmDirCharDB.catalogHash ~= "", "computed catalogHash on login")
 
     NS.FlushSendQueue()
     local sawHB, sawReq = false, false
     for i = 1, #mockState.sentMessages do
         local p = mockState.sentMessages[i].payload
-        if p:match("^HB:1454:0%.5000:0%.5000:" .. ProfDirCharDB.catalogHash .. ":2$") then sawHB = true end
+        if p:match("^HB:1454:0%.5000:0%.5000:" .. ZTRealmDirCharDB.catalogHash .. ":2:0%.8%.0$") then sawHB = true end
         if p == "REQ:0" then sawReq = true end
     end
     assertTrue(sawHB, "sent compact HB with catalogHash and rev")
@@ -1112,7 +1119,7 @@ runTest("6. Dynamic login refresh, HB hash-mismatch -> targeted WHISPER NEED -> 
 
     -- Incoming HB from peer Kael with a new hash -> triggers targeted WHISPER NEED:kael-forevernormal
     resetMockEvents()
-    NS.HandleAddonMessage("PROFDIR", "HB:1454:0.5200:0.5100:abcdef12:1", "GUILD", "Kael-ForeverNormal")
+    NS.HandleAddonMessage("ZTRDIR", "HB:1454:0.5200:0.5100:abcdef12:1", "GUILD", "Kael-ForeverNormal")
     NS.FlushSendQueue()
     assertEqual(#mockState.sentMessages, 1, "exactly 1 targeted NEED whisper sent")
     assertEqual(mockState.sentMessages[1].chatType, "WHISPER", "NEED uses WHISPER")
@@ -1121,13 +1128,13 @@ runTest("6. Dynamic login refresh, HB hash-mismatch -> targeted WHISPER NEED -> 
 
     -- Duplicate HB with same hash does NOT re-send NEED
     resetMockEvents()
-    NS.HandleAddonMessage("PROFDIR", "HB:1454:0.5200:0.5100:abcdef12:1", "GUILD", "Kael-ForeverNormal")
+    NS.HandleAddonMessage("ZTRDIR", "HB:1454:0.5200:0.5100:abcdef12:1", "GUILD", "Kael-ForeverNormal")
     NS.FlushSendQueue()
     assertEqual(#mockState.sentMessages, 0, "no duplicate NEED spam for same hash")
 
     -- Peer receives NEED:<me> -> whispers back compact REC: and MAT: chunks
     resetMockEvents()
-    NS.HandleAddonMessage("PROFDIR", "NEED:zertier-forevernormal", "WHISPER", "Kael-ForeverNormal")
+    NS.HandleAddonMessage("ZTRDIR", "NEED:zertier-forevernormal", "WHISPER", "Kael-ForeverNormal")
     NS.FlushSendQueue()
     local whisperedRec, whisperedMat = false, false
     for i = 1, #mockState.sentMessages do
@@ -1142,14 +1149,14 @@ runTest("6. Dynamic login refresh, HB hash-mismatch -> targeted WHISPER NEED -> 
     assertTrue(whisperedMat, "whispered MAT chunk")
 
     -- Peer sends REC + MAT to us
-    NS.HandleAddonMessage("PROFDIR", "REC:Alchemy^Flask of Supreme Power", "WHISPER", "Kael-ForeverNormal")
-    NS.HandleAddonMessage("PROFDIR", "MAT:Flask of Supreme Power^Dreamfoil*30~Black Lotus*1", "WHISPER", "Kael-ForeverNormal")
+    NS.HandleAddonMessage("ZTRDIR", "REC:Alchemy^Flask of Supreme Power", "WHISPER", "Kael-ForeverNormal")
+    NS.HandleAddonMessage("ZTRDIR", "MAT:Flask of Supreme Power^Dreamfoil*30~Black Lotus*1", "WHISPER", "Kael-ForeverNormal")
     assertTrue(shard.crafters["kael-forevernormal"].recipes["Flask of Supreme Power"] == true, "peer recipe synced")
     assertEqual(#shard.recipes["Flask of Supreme Power"].reagents, 2, "peer reagents synced")
     assertEqual(NS.GetCrafterStatus(shard.crafters["kael-forevernormal"]), "online", "Kael currently online")
 
     -- Peer logs out (BYE:) -> immediately marked offline!
-    NS.HandleAddonMessage("PROFDIR", "BYE:", "GUILD", "Kael-ForeverNormal")
+    NS.HandleAddonMessage("ZTRDIR", "BYE:", "GUILD", "Kael-ForeverNormal")
     assertEqual(shard.crafters["kael-forevernormal"].online, false, "BYE marks offline immediately")
     assertEqual(NS.GetCrafterStatus(shard.crafters["kael-forevernormal"]), "offline", "status is offline after BYE")
 
@@ -1177,6 +1184,8 @@ end)
 
 runTest("7. Structured Spotlights (Main #1-#3, Per-Prof, New Recipes), chunked SPOTC <=200B, anti-spoof/replay & expiry", function()
     resetAddonState()
+    -- Temporarily allow legacy unsigned admin SPOT:/SPOTC: inside this legacy test; restored at end
+    NS.REQUIRE_SIGNED_SPOTLIGHTS = false
 
     -- Admin configures all 3 spotlight categories (long enough to trigger multi-packet SPOTC chunking!)
     assertTrue(NS.SetMainSpotlight(1, {
@@ -1234,22 +1243,22 @@ runTest("7. Structured Spotlights (Main #1-#3, Per-Prof, New Recipes), chunked S
     assertEqual(#wirePackets, pktCount, "all spotlight packets emitted to GUILD")
 
     -- Fresh non-admin peer on normal:horde
-    ProfDirDB = nil
+    ZTRealmDirDB = nil
     NS.ResetSyncRuntime()
     mockState.playerName = "RegularPeer"
     NS.EnsureDB()
 
     -- 1. Spoofed non-admin sender MUST be rejected
-    local spoofOk = NS.HandleAddonMessage("PROFDIR", "SPOT:99|M1~Hacker-ForeverNormal~Alchemy~Flask~Fake~0", "GUILD", "Hacker-ForeverNormal")
+    local spoofOk = NS.HandleAddonMessage("ZTRDIR", "SPOT:99|M1~Hacker-ForeverNormal~Alchemy~Flask~Fake~0", "GUILD", "Hacker-ForeverNormal")
     assertEqual(spoofOk, false, "non-admin SPOT rejected")
 
     -- 2. Cross-shard admin (pvp:horde admin trying to alter normal:horde) MUST be rejected
-    local crossOk = NS.HandleAddonMessage("PROFDIR", "SPOT:99|M1~Hacker-ForeverNormal~Alchemy~Flask~CrossShard~0", "GUILD", "AdminPvPH-ForeverPvP")
+    local crossOk = NS.HandleAddonMessage("ZTRDIR", "SPOT:99|M1~Hacker-ForeverNormal~Alchemy~Flask~CrossShard~0", "GUILD", "AdminPvPH-ForeverPvP")
     assertEqual(crossOk, false, "cross-shard admin SPOT rejected")
 
     -- 3. Legitimate normal:horde admin chunked packets reassemble cleanly
     for i = 1, #wirePackets do
-        local rOk = NS.HandleAddonMessage("PROFDIR", wirePackets[i], "GUILD", "Zertier-ForeverNormal")
+        local rOk = NS.HandleAddonMessage("ZTRDIR", wirePackets[i], "GUILD", "Zertier-ForeverNormal")
         assertEqual(rOk, true, "accepted SPOTC chunk #" .. i)
     end
     local peerShard = NS.GetActiveShard()
@@ -1265,7 +1274,7 @@ runTest("7. Structured Spotlights (Main #1-#3, Per-Prof, New Recipes), chunked S
     assertEqual(newRecs[1].curated, true, "curated flag true")
 
     -- 4. Replay of stale version 1 rejected
-    local replayOk = NS.HandleAddonMessage("PROFDIR", "SPOT:1|M1~Other-ForeverNormal~Alchemy~X~Y~0", "GUILD", "Zertier-ForeverNormal")
+    local replayOk = NS.HandleAddonMessage("ZTRDIR", "SPOT:1|M1~Other-ForeverNormal~Alchemy~X~Y~0", "GUILD", "Zertier-ForeverNormal")
     assertEqual(replayOk, false, "stale version replay rejected")
 
     -- 5. Expiry pruning removes expired Alchemy spotlight after 120s while keeping permanent Blacksmithing
@@ -1282,6 +1291,8 @@ runTest("7. Structured Spotlights (Main #1-#3, Per-Prof, New Recipes), chunked S
     local fallback = NS.GetNewRecipesSpotlight(2)
     assertEqual(fallback[1].name, "Newest Recipe", "fallback sorts newest first")
     assertEqual(fallback[1].curated, false, "fallback curated=false")
+    -- Restore strict production PQC default
+    NS.REQUIRE_SIGNED_SPOTLIGHTS = true
 end)
 
 runTest("8. Wireframe 3-Column UI: Unified Search (Recipe/Material/Player), 7-Prof Sidebar, Offline Graying & Admin Gating", function()
@@ -1367,7 +1378,7 @@ runTest("8. Wireframe 3-Column UI: Unified Search (Recipe/Material/Player), 7-Pr
     adminFrame:Show()
     assertEqual(adminFrame._width, 900, "frame width 900")
     assertEqual(adminFrame._height, 540, "frame height 540")
-    assertTrue(adminFrame.TitleText:GetText():find("ProfDir", 1, true) ~= nil, "title shows ProfDir")
+    assertTrue(adminFrame.TitleText:GetText():find("ZT-realm-dir", 1, true) ~= nil, "title shows ZT-realm-dir")
     assertTrue(adminFrame.shardBadgeText:GetText():find("Normal - Horde", 1, true) ~= nil, "shard badge shows active shard label")
     assertTrue(adminFrame.adminToggleBtn ~= nil, "Admin button exists for shard admin")
     assertTrue(adminFrame.adminPanel ~= nil, "Admin panel exists for shard admin")
@@ -1474,7 +1485,7 @@ runTest("8. Wireframe 3-Column UI: Unified Search (Recipe/Material/Player), 7-Pr
     assertEqual(crossFrame.adminToggleBtn, nil, "Admin button nil for cross-shard admin")
 end)
 
-runTest("9. Passive shard-scoped Trade chat parser & TTL expiry without overwriting addon crafters", function()
+runTest("9. Persistent, user-locked Trade chat parser, Offline (Trade) UI, zero relay/export & clean addon upgrade", function()
     resetAddonState()
     local shard = NS.GetActiveShard()
 
@@ -1496,21 +1507,94 @@ runTest("9. Passive shard-scoped Trade chat parser & TTL expiry without overwrit
     -- Trade chat without crafting intent ignored
     assertEqual(NS.ParseTradeMessage("WTS |Hitem:12640:0:0:0|h[Lionheart Helm]|h 500g", "Seller-ForeverNormal", "Trade - City"), false, "WTS ignored")
 
-    -- Valid trade chat crafting ad captured
+    -- Valid trade chat crafting ad captured with localOnly = true
     assertEqual(NS.ParseTradeMessage("LFW crafting |Hitem:12640:0:0:0|h[Lionheart Helm]|h your mats free tip", "Trader-ForeverNormal", "Trade - City"), true, "Trade craft captured")
-    assertEqual(shard.crafters["trader-forevernormal"].source, "trade", "source is trade")
-    assertTrue(shard.crafters["trader-forevernormal"].recipes["Lionheart Helm"] == true, "trade recipe recorded")
+    local tRec = shard.crafters["trader-forevernormal"]
+    assertEqual(tRec.source, "trade", "source is trade")
+    assertEqual(tRec.localOnly, true, "trade crafter marked localOnly = true")
+    assertEqual(tRec.tradeExpired, nil, "fresh trade crafter not expired")
+    assertTrue(tRec.recipes["Lionheart Helm"] == true, "trade recipe recorded")
+
+    -- Fresh trade crafter renders amber Seen in Trade and allows whisper
+    local freshRows = NS.GetRecipeCrafters("Lionheart Helm", { now = mockState.now })
+    local freshTradeRow = nil
+    for i = 1, #freshRows do
+        if freshRows[i].name == "trader-forevernormal" then freshTradeRow = freshRows[i] end
+    end
+    assertTrue(freshTradeRow ~= nil, "fresh trade crafter visible in recipe list")
+    assertEqual(freshTradeRow.status, "trade", "fresh trade status is trade")
+    assertEqual(freshTradeRow.canWhisper, true, "fresh trade crafter can be whispered")
+    assertTrue(freshTradeRow.formattedText:find("Seen in Trade", 1, true) ~= nil, "fresh trade row shows Seen in Trade")
 
     -- Trade chat from verified addon crafter merges missing recipe WITHOUT downgrading source
     assertEqual(NS.ParseTradeMessage("Can make |Hitem:12784:0:0:0|h[Arcanite Reaper]|h your mats", "Verified-ForeverNormal", "Trade - City"), true, "verified trade merge")
     assertEqual(shard.crafters["verified-forevernormal"].source, "addon", "verified source NOT downgraded")
+    assertEqual(shard.crafters["verified-forevernormal"].localOnly, nil, "verified addon crafter NOT marked localOnly")
     assertTrue(shard.crafters["verified-forevernormal"].recipes["Arcanite Reaper"] == true, "new recipe merged")
 
-    -- Trade crafter expires after TRADE_WINDOW
-    local pruned = NS.PruneExpiredTradeCrafters(mockState.now + NS.TRADE_WINDOW + 1)
-    assertEqual(pruned, 1, "expired trade crafter pruned")
-    assertEqual(shard.crafters["trader-forevernormal"], nil, "trader removed")
+    -- Strictly locked to local user: BuildCompactCrafterPackets & BuildShardSnapshotPayload NEVER emit Trade crafters!
+    local tradePkts = NS.BuildCompactCrafterPackets("trader-forevernormal", tRec)
+    assertEqual(#tradePkts, 0, "BuildCompactCrafterPackets returns 0 packets for trade/localOnly crafter")
+    local snapPayload = NS.BuildShardSnapshotPayload(10)
+    assertTrue(type(snapPayload) == "table", "admin snapshot built")
+    assertEqual(snapPayload.crafters["trader-forevernormal"], nil, "Trade/localOnly crafter NEVER exported in Snapshot")
+    assertTrue(snapPayload.crafters["verified-forevernormal"] ~= nil, "verified addon crafter exported in Snapshot")
+
+    -- After TRADE_WINDOW: Trade crafter is NEVER deleted! Marked offline + tradeExpired = true, renders muted grey Offline (Trade) and right-click does NOT whisper
+    local expiredAt = mockState.now + NS.TRADE_WINDOW + 1
+    local expiredCount = NS.PruneExpiredTradeCrafters(expiredAt)
+    assertEqual(expiredCount, 1, "expired trade crafter transitioned to offline")
+    assertTrue(shard.crafters["trader-forevernormal"] ~= nil, "PERSISTENT: expired trade crafter NEVER deleted from SavedVariables")
+    assertEqual(shard.crafters["trader-forevernormal"].source, "trade", "source stays trade")
+    assertEqual(shard.crafters["trader-forevernormal"].localOnly, true, "localOnly stays true")
+    assertEqual(shard.crafters["trader-forevernormal"].online, false, "expired trade crafter marked online = false")
+    assertEqual(shard.crafters["trader-forevernormal"].tradeExpired, true, "expired trade crafter marked tradeExpired = true")
+    assertTrue(shard.crafters["trader-forevernormal"].recipes["Lionheart Helm"] == true, "recipes preserved permanently")
     assertTrue(shard.crafters["verified-forevernormal"] ~= nil, "verified addon crafter untouched")
+
+    -- Calling PruneExpiredTradeCrafters again is idempotent (0 transitions)
+    assertEqual(NS.PruneExpiredTradeCrafters(expiredAt + 60), 0, "repeat prune is idempotent")
+
+    -- UI renders expired Trade crafter as grey Offline (Trade) with whisper disabled & right-click blocked
+    local expiredRows = NS.GetRecipeCrafters("Lionheart Helm", { now = expiredAt })
+    local expTradeRow = nil
+    for i = 1, #expiredRows do
+        if expiredRows[i].name == "trader-forevernormal" then expTradeRow = expiredRows[i] end
+    end
+    assertTrue(expTradeRow ~= nil, "expired trade crafter remains visible in local directory")
+    assertEqual(expTradeRow.status, "offline", "expired trade crafter status is offline")
+    assertEqual(expTradeRow.isOffline, true, "expired trade crafter isOffline true")
+    assertEqual(expTradeRow.isTradeOffline, true, "expired trade crafter isTradeOffline true")
+    assertEqual(expTradeRow.canWhisper, false, "expired trade crafter whisper disabled")
+    assertEqual(expTradeRow.locationText, "Offline (Trade)", "expired trade locationText is Offline (Trade)")
+    assertTrue(expTradeRow.formattedText:find("Offline (Trade)", 1, true) ~= nil, "formattedText shows Offline (Trade)")
+    assertTrue(expTradeRow.formattedText:find("|cff777777", 1, true) ~= nil, "expired trade row is grayed out")
+
+    local fTrade = NS.BuildUI(true)
+    fTrade:Show()
+    NS.SelectRecipe("Lionheart Helm")
+    resetMockEvents()
+    local targetRowWidget = nil
+    for i = 1, #(fTrade.crafterRows or {}) do
+        local rw = fTrade.crafterRows[i]
+        if rw and rw.entryData and rw.entryData.name == "trader-forevernormal" then
+            targetRowWidget = rw
+            break
+        end
+    end
+    assertTrue(targetRowWidget ~= nil, "expired trade crafter widget rendered")
+    targetRowWidget:Click("RightButton")
+    assertEqual(#mockState.openedChats, 0, "right-clicking Offline (Trade) crafter does NOT open whisper")
+
+    -- Clean upgrade: if Trader later installs ZT-realm-dir and sends HB:/REC:, upgrade to source="addon", localOnly=nil, tradeExpired=nil!
+    NS.HandleAddonMessage(NS.PREFIX, "HB:1454:0.5100:0.4900:deadbeef:1:0.8.0", "CHANNEL", "Trader-ForeverNormal")
+    local upgraded = shard.crafters["trader-forevernormal"]
+    assertEqual(upgraded.source, "addon", "upgraded from trade to addon on HB:")
+    assertEqual(upgraded.localOnly, nil, "localOnly cleared on addon upgrade")
+    assertEqual(upgraded.tradeExpired, nil, "tradeExpired cleared on addon upgrade")
+    assertEqual(upgraded.online, true, "upgraded crafter marked online")
+    local upgradedPkts = NS.BuildCompactCrafterPackets("trader-forevernormal", upgraded)
+    assertTrue(#upgradedPkts >= 1, "upgraded addon crafter CAN now be relayed via CREC:")
 end)
 
 runTest("10. Search Scope Dropdown Menu (All, Recipes, Players, Crafting Materials) attached left of Search", function()
@@ -1644,9 +1728,13 @@ end)
 runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unicode, UISpecialFrames, /pd & Minimap Button", function()
     resetAddonState()
 
-    -- 1. Verify /pd short slash alias
-    assertEqual(_G.SLASH_PROFDIR1, "/profdir", "primary slash /profdir")
-    assertEqual(_G.SLASH_PROFDIR2, "/pd", "short slash alias /pd")
+    -- 1. Verify /ztrealmdir, /ztrd, /rd plus backward-compatible /profdir, /pd slash aliases
+    assertEqual(_G.SLASH_ZTREALMDIR1, "/ztrealmdir", "primary slash /ztrealmdir")
+    assertEqual(_G.SLASH_ZTREALMDIR2, "/ztrd", "short slash alias /ztrd")
+    assertEqual(_G.SLASH_ZTREALMDIR3, "/rd", "short slash alias /rd")
+    assertEqual(_G.SLASH_ZTREALMDIR4, "/profdir", "backward-compatible slash /profdir")
+    assertEqual(_G.SLASH_ZTREALMDIR5, "/pd", "backward-compatible slash /pd")
+    assertTrue(type(_G.SlashCmdList["ZTREALMDIR"]) == "function", "SlashCmdList.ZTREALMDIR registered")
 
     -- 2. Verify modern styling helpers & headless fallback without SetBackdrop
     assertTrue(type(NS.ApplyBackdrop) == "function", "NS.ApplyBackdrop exposed")
@@ -1706,11 +1794,11 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
     NS.BuildUI(true)
     local specialCount = 0
     for i = 1, #_G.UISpecialFrames do
-        if _G.UISpecialFrames[i] == "ProfDirFrame" then
+        if _G.UISpecialFrames[i] == "ZTRealmDirFrame" then
             specialCount = specialCount + 1
         end
     end
-    assertEqual(specialCount, 1, "ProfDirFrame registered exactly once in UISpecialFrames")
+    assertEqual(specialCount, 1, "ZTRealmDirFrame registered exactly once in UISpecialFrames")
 
     -- 5. Verify real cropped WoW profession icons on sidebar buttons
     assertEqual(NS.MainFrame.professionsHeaderBtn._iconTexture, "Interface\\Icons\\INV_Misc_Book_09", "All Professions book icon")
@@ -1742,17 +1830,17 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
 
     -- 7. Verify Draggable Minimap Button creation, clicks, tooltip & angle persistence
     local mmBtn = NS.BuildMinimapButton(true)
-    assertTrue(mmBtn ~= nil, "ProfDirMinimapButton created when Minimap exists")
-    assertEqual(mmBtn._name, "ProfDirMinimapButton", "Minimap button name")
+    assertTrue(mmBtn ~= nil, "ZTRealmDirMinimapButton created when Minimap exists")
+    assertEqual(mmBtn._name, "ZTRealmDirMinimapButton", "Minimap button name")
     assertEqual(mmBtn.icon._texture[1], "Interface\\Icons\\INV_Misc_Book_09", "Minimap button uses book icon")
     assertEqual(mmBtn.border._texture[1], "Interface\\Minimap\\MiniMap-TrackingBorder", "Minimap button uses MiniMap-TrackingBorder")
 
     -- Left-click toggles UI
     NS.MainFrame:Hide()
     mmBtn:Click("LeftButton")
-    assertEqual(NS.MainFrame:IsShown(), true, "Minimap Left-Click opens ProfDirFrame")
+    assertEqual(NS.MainFrame:IsShown(), true, "Minimap Left-Click opens ZTRealmDirFrame")
     mmBtn:Click("LeftButton")
-    assertEqual(NS.MainFrame:IsShown(), false, "Minimap Left-Click hides ProfDirFrame")
+    assertEqual(NS.MainFrame:IsShown(), false, "Minimap Left-Click hides ZTRealmDirFrame")
 
     -- Right-click triggers manual sync
     resetMockEvents()
@@ -1761,7 +1849,7 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
     assertTrue(NS.GetSendQueueLength() > 0, "Minimap Right-Click triggers manual sync")
 
     -- Angle positioning & safe guard when Minimap is nil
-    ProfDirDB.settings.minimapAngle = 135
+    ZTRealmDirDB.settings.minimapAngle = 135
     NS.BuildMinimapButton(true)
     assertEqual(NS.MinimapButton._angle, 135, "Minimap button loads persisted minimapAngle")
 
@@ -1827,7 +1915,7 @@ runTest("12. Full WoW: Forever 2,376 Recipe Catalog, Material Search, Auto-Backf
 
     -- Verify REC: ingest and passive Trade chat parsing also backfill from catalog when missing
     local shard = NS.GetActiveShard()
-    NS.HandleAddonMessage("PROFDIR", "REC:Flask of the Titans", "GUILD", "Alchpeer-ForeverNormal")
+    NS.HandleAddonMessage("ZTRDIR", "REC:Flask of the Titans", "GUILD", "Alchpeer-ForeverNormal")
     assertEqual(shard.recipes["Flask of the Titans"].profession, "Alchemy", "REC: backfilled profession Alchemy")
     assertTrue(#shard.recipes["Flask of the Titans"].reagents > 0, "REC: backfilled catalog reagents")
     assertTrue(shard.recipes["Flask of the Titans"].spellID ~= nil, "REC: backfilled spellID")
@@ -2266,7 +2354,7 @@ runTest("14. v0.4.2 Fixes: Non-Overlapping Rows, Sleek Yellow Auto-Hiding Scroll
     f.crafterScrollbar:SetValue(3)
     assertEqual(NS.GetCrafterScrollState().offset, 3, "crafterScrollbar OnValueChanged updated offset to 3")
 
-    -- 3. Verify ExpandSkillHeader + CollapseSkillHeader, C_SpellBook, C_Spell.GetSpellInfo & ProfDirCharDB cache in GetPlayerCraftingProfessions()
+    -- 3. Verify ExpandSkillHeader + CollapseSkillHeader, C_SpellBook, C_Spell.GetSpellInfo & ZTRealmDirCharDB cache in GetPlayerCraftingProfessions()
     resetAddonState()
     mockState.skillLines = {
         {
@@ -2295,7 +2383,7 @@ runTest("14. v0.4.2 Fixes: Non-Overlapping Rows, Sleek Yellow Auto-Hiding Scroll
         [3908] = true,
         [4036] = false, -- unlearned must NOT appear
     }
-    ProfDirCharDB.professions["Cooking"] = {
+    ZTRealmDirCharDB.professions["Cooking"] = {
         recipes = { ["Smoked Desert Dumplings"] = { name = "Smoked Desert Dumplings", profession = "Cooking" } },
         scannedAt = mockState.now,
     }
@@ -2496,7 +2584,7 @@ runTest("15. v0.5.0: Level Range Filter (1-60), Real Links & Tooltips, Auctionat
         API = {
             v1 = {
                 GetAuctionPriceByItemID = function(caller, itemID)
-                    assertEqual(caller, "ProfDir", "caller ID is ProfDir")
+                    assertEqual(caller, "ZT-realm-dir", "caller ID is ZT-realm-dir")
                     return mockPrices[itemID]
                 end,
                 GetAuctionPriceByItemLink = function(caller, link)
@@ -2582,19 +2670,19 @@ runTest("15. v0.5.0: Level Range Filter (1-60), Real Links & Tooltips, Auctionat
     resetMockEvents()
     f.auctionatorShopBtn:Click()
     assertEqual(#aucCalls.create, 1, "CreateShoppingList called once")
-    assertEqual(aucCalls.create[1].caller, "ProfDir", "CreateShoppingList caller is ProfDir")
-    assertEqual(aucCalls.create[1].listName, "ProfDir: Lionheart Helm", "listName uses default prefix")
+    assertEqual(aucCalls.create[1].caller, "ZT-realm-dir", "CreateShoppingList caller is ZT-realm-dir")
+    assertEqual(aucCalls.create[1].listName, "ZT-realm-dir: Lionheart Helm", "listName uses default prefix")
     assertEqual(#aucCalls.create[1].terms, 5, "5 exact reagent search terms passed")
     assertEqual(#aucCalls.convert, 5, "ConvertToSearchString called for each reagent")
     assertEqual(aucCalls.convert[1].opts.isExact, true, "ConvertToSearchString uses isExact=true")
     assertTrue(f.auctionatorStatusText:GetText():find("5 mats", 1, true) ~= nil, "inline status feedback updated")
-    assertTrue(#mockState.chatMessages >= 1 and mockState.chatMessages[1]:find("Created Auctionator shopping list 'ProfDir: Lionheart Helm' (5 mats)", 1, true) ~= nil, "chat confirmation printed")
+    assertTrue(#mockState.chatMessages >= 1 and mockState.chatMessages[1]:find("Created Auctionator shopping list 'ZT-realm-dir: Lionheart Helm' (5 mats)", 1, true) ~= nil, "chat confirmation printed")
 
     -- Verify fallback to AlterShoppingList if CreateShoppingList errors (e.g. list already exists)
     _G.Auctionator.API.v1.CreateShoppingList = function() error("already exists") end
     local okAlt, altName, altCnt = NS.CreateAuctionatorShoppingList(lhRecipe)
     assertEqual(okAlt, true, "falls back to AlterShoppingList cleanly")
-    assertEqual(altName, "ProfDir: Lionheart Helm", "AlterShoppingList list name matches")
+    assertEqual(altName, "ZT-realm-dir: Lionheart Helm", "AlterShoppingList list name matches")
     assertEqual(altCnt, 5, "AlterShoppingList mat count matches")
     assertEqual(#aucCalls.alter, 1, "AlterShoppingList invoked once")
 
@@ -2675,20 +2763,20 @@ runTest("15. v0.5.0: Level Range Filter (1-60), Real Links & Tooltips, Auctionat
     -- Custom shopping list prefix
     f.optListPrefixBox:SetText("Craft: ")
     f.optSavePrefixBtn:Click()
-    assertEqual(ProfDirDB.settings.shoppingListPrefix, "Craft: ", "custom shopping list prefix saved")
+    assertEqual(ZTRealmDirDB.settings.shoppingListPrefix, "Craft: ", "custom shopping list prefix saved")
     local okPref, prefName = NS.CreateAuctionatorShoppingList(lhRecipe)
     assertEqual(okPref, true, "shopping list uses saved prefix")
     assertEqual(prefName, "Craft: Lionheart Helm", "list name starts with 'Craft: '")
 
     -- Toggle Show Active Pricing OFF
     f.optShowPrices:Click()
-    assertEqual(ProfDirDB.settings.showAuctionatorPrices, false, "showAuctionatorPrices toggled OFF")
+    assertEqual(ZTRealmDirDB.settings.showAuctionatorPrices, false, "showAuctionatorPrices toggled OFF")
     assertTrue(f.optShowPrices:GetText():find("OFF", 1, true) ~= nil, "optShowPrices label OFF")
     assertTrue(f.selectedPricingText:GetText():find("hidden in Settings", 1, true) ~= nil, "pricing line reflects hidden setting")
 
     -- Toggle Auctionator Connector OFF
     f.optEnableAuctionator:Click()
-    assertEqual(ProfDirDB.settings.enableAuctionator, false, "enableAuctionator toggled OFF")
+    assertEqual(ZTRealmDirDB.settings.enableAuctionator, false, "enableAuctionator toggled OFF")
     assertEqual(NS.IsAuctionatorEnabled(), false, "NS.IsAuctionatorEnabled() false when disabled")
     assertEqual(f.auctionatorShopBtn:IsEnabled(), false, "shopping list button disabled when connector OFF")
     local okDis, errDis = NS.CreateAuctionatorShoppingList(lhRecipe)
@@ -2697,25 +2785,25 @@ runTest("15. v0.5.0: Level Range Filter (1-60), Real Links & Tooltips, Auctionat
 
     -- Toggle Item/Spell Tooltips OFF -> ShowRecipeTooltip suppressed
     f.optEnableTooltips:Click()
-    assertEqual(ProfDirDB.settings.enableTooltips, false, "enableTooltips toggled OFF")
+    assertEqual(ZTRealmDirDB.settings.enableTooltips, false, "enableTooltips toggled OFF")
     _G.GameTooltip.shown = false
     assertEqual(NS.ShowRecipeTooltip(f.recipeRows[1], lhRecipe), false, "ShowRecipeTooltip returns false when disabled")
     assertEqual(_G.GameTooltip.shown, false, "GameTooltip not shown when disabled")
 
-    -- Toggle Minimap Button OFF/ON -> immediately hides/shows ProfDirMinimapButton!
+    -- Toggle Minimap Button OFF/ON -> immediately hides/shows ZTRealmDirMinimapButton!
     assertEqual(NS.MinimapButton:IsShown(), true, "Minimap button initially visible")
     f.optShowMinimap:Click()
-    assertEqual(ProfDirDB.settings.showMinimap, false, "showMinimap toggled OFF")
-    assertEqual(NS.MinimapButton:IsShown(), false, "ProfDirMinimapButton immediately hidden")
+    assertEqual(ZTRealmDirDB.settings.showMinimap, false, "showMinimap toggled OFF")
+    assertEqual(NS.MinimapButton:IsShown(), false, "ZTRealmDirMinimapButton immediately hidden")
     f.optShowMinimap:Click()
-    assertEqual(ProfDirDB.settings.showMinimap, true, "showMinimap toggled ON")
-    assertEqual(NS.MinimapButton:IsShown(), true, "ProfDirMinimapButton immediately shown")
+    assertEqual(ZTRealmDirDB.settings.showMinimap, true, "showMinimap toggled ON")
+    assertEqual(NS.MinimapButton:IsShown(), true, "ZTRealmDirMinimapButton immediately shown")
 
     -- Toggle Auto-Join & Passive Trade Parser
     f.optAutoJoin:Click()
-    assertEqual(ProfDirDB.settings.autoJoinChannel, false, "autoJoinChannel toggled OFF")
+    assertEqual(ZTRealmDirDB.settings.autoJoinChannel, false, "autoJoinChannel toggled OFF")
     f.optParseTrade:Click()
-    assertEqual(ProfDirDB.settings.parseTradeChat, false, "parseTradeChat toggled OFF")
+    assertEqual(ZTRealmDirDB.settings.parseTradeChat, false, "parseTradeChat toggled OFF")
 
     -- Close Settings returns cleanly to directory
     f.settingsCloseBtn:Click()
@@ -2781,8 +2869,14 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     assertEqual(NS.ClassifyTipKind("Biznicks 247x128 Accurascope"), "spike", "Scope classified as spike")
     assertEqual(NS.ClassifyTipKind("Lionheart Helm"), "craft", "Lionheart Helm classified as craft")
 
-    -- 2. Slot 7 Enchant tip (15g) with Whisper (via ProfDir) attribution + Cancelled trade guard
-    NS.TipEventFrame:FireEvent("CHAT_MSG_WHISPER", "Hey, saw you can craft Enchant Weapon - Crusader (via ProfDir)", "BuyerOne-ForeverNormal")
+    -- 2. Slot 7 Enchant tip (15g) with Whisper (via ZT-realm-dir) + legacy (via ProfDir) attribution & Cancelled trade guard
+    assertEqual(NS.BuildWhisperText("Smithy-ForeverNormal", "Enchant Weapon - Crusader"),
+        "/w Smithy-ForeverNormal Hey, saw you can craft Enchant Weapon - Crusader (via ZT-realm-dir)",
+        "BuildWhisperText uses (via ZT-realm-dir)")
+    NS.TipEventFrame:FireEvent("CHAT_MSG_WHISPER", "Hey, saw you can craft Enchant Weapon - Crusader (via ZT-realm-dir)", "BuyerOne-ForeverNormal")
+    -- Also verify legacy (via ProfDir) whisper is recognized cleanly!
+    assertEqual(NS.OnIncomingWhisper("Hey, saw you can craft Lionheart Helm (via ProfDir)", "LegacyBuyer-ForeverNormal"), true,
+        "Tips.lua recognizes legacy (via ProfDir) whisper")
 
     -- Cancelled trade MUST NOT record tip or creation!
     mockState.trade = {
@@ -2798,8 +2892,8 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     NS.TipEventFrame:FireEvent("TRADE_TARGET_ITEM_CHANGED", 7)
     NS.TipEventFrame:FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Enchant Weapon - Crusader")
     NS.TipEventFrame:FireEvent("TRADE_CLOSED") -- Cancelled! No UI_INFO_MESSAGE ERR_TRADE_COMPLETE
-    assertEqual(#ProfDirCharDB.tips, 0, "cancelled trade logs 0 tips")
-    assertEqual(ProfDirCharDB.createdByRecipe["Enchant Weapon - Crusader"], nil, "cancelled trade logs 0 creations")
+    assertEqual(#ZTRealmDirCharDB.tips, 0, "cancelled trade logs 0 tips")
+    assertEqual(ZTRealmDirCharDB.createdByRecipe["Enchant Weapon - Crusader"], nil, "cancelled trade logs 0 creations")
 
     -- Confirmed Slot 7 Enchant trade (+15g) -> committed on ERR_TRADE_COMPLETE!
     NS.TipEventFrame:FireEvent("TRADE_SHOW")
@@ -2810,14 +2904,14 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
     NS.TipEventFrame:FireEvent("TRADE_CLOSED")
 
-    assertEqual(#ProfDirCharDB.tips, 1, "Slot 7 enchant committed 1 tip")
-    assertEqual(ProfDirCharDB.tips[1].kind, "enchant", "tip 1 kind is enchant")
-    assertEqual(ProfDirCharDB.tips[1].recipe, "Enchant Weapon - Crusader", "tip 1 recipe is Crusader")
-    assertEqual(ProfDirCharDB.tips[1].tipCopper, 150000, "tip 1 amount is 15g")
-    assertEqual(ProfDirCharDB.tips[1].viaProfDir, true, "tip 1 tagged viaProfDir from whisper")
-    assertEqual(ProfDirCharDB.createdByRecipe["Enchant Weapon - Crusader"].count, 1, "Crusader creation count=1")
-    assertEqual(ProfDirCharDB.createdByRecipe["Enchant Weapon - Crusader"].tippedCount, 1, "Crusader tippedCount=1")
-    assertEqual(ProfDirCharDB.createdByRecipe["Enchant Weapon - Crusader"].totalTipCopper, 150000, "Crusader totalTipCopper=15g")
+    assertEqual(#ZTRealmDirCharDB.tips, 1, "Slot 7 enchant committed 1 tip")
+    assertEqual(ZTRealmDirCharDB.tips[1].kind, "enchant", "tip 1 kind is enchant")
+    assertEqual(ZTRealmDirCharDB.tips[1].recipe, "Enchant Weapon - Crusader", "tip 1 recipe is Crusader")
+    assertEqual(ZTRealmDirCharDB.tips[1].tipCopper, 150000, "tip 1 amount is 15g")
+    assertEqual(ZTRealmDirCharDB.tips[1].viaProfDir, true, "tip 1 tagged viaProfDir from whisper")
+    assertEqual(ZTRealmDirCharDB.createdByRecipe["Enchant Weapon - Crusader"].count, 1, "Crusader creation count=1")
+    assertEqual(ZTRealmDirCharDB.createdByRecipe["Enchant Weapon - Crusader"].tippedCount, 1, "Crusader tippedCount=1")
+    assertEqual(ZTRealmDirCharDB.createdByRecipe["Enchant Weapon - Crusader"].totalTipCopper, 150000, "Crusader totalTipCopper=15g")
 
     -- 3. Slot 7 Shield Spike tip (Thorium Shield Spike + 5g) classified as "spike"
     mockState.now = mockState.now + 30
@@ -2838,11 +2932,11 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
     NS.TipEventFrame:FireEvent("TRADE_CLOSED")
 
-    assertEqual(#ProfDirCharDB.tips, 2, "Slot 7 shield spike committed tip #2")
-    assertEqual(ProfDirCharDB.tips[2].kind, "spike", "tip 2 kind is spike")
-    assertEqual(ProfDirCharDB.tips[2].recipe, "Thorium Shield Spike", "tip 2 recipe is Thorium Shield Spike")
-    assertEqual(ProfDirCharDB.tips[2].tipCopper, 50000, "tip 2 amount is 5g")
-    assertEqual(ProfDirCharDB.tips[2].viaProfDir, false, "tip 2 not viaProfDir")
+    assertEqual(#ZTRealmDirCharDB.tips, 2, "Slot 7 shield spike committed tip #2")
+    assertEqual(ZTRealmDirCharDB.tips[2].kind, "spike", "tip 2 kind is spike")
+    assertEqual(ZTRealmDirCharDB.tips[2].recipe, "Thorium Shield Spike", "tip 2 recipe is Thorium Shield Spike")
+    assertEqual(ZTRealmDirCharDB.tips[2].tipCopper, 50000, "tip 2 amount is 5g")
+    assertEqual(ZTRealmDirCharDB.tips[2].viaProfDir, false, "tip 2 not viaProfDir")
 
     -- 4. 2-Trade Upfront Tip + Delivery Session Linking (Lionheart Helm + 25g upfront in Trade 1 -> craft -> 0g delivery in Trade 2)
     mockState.now = mockState.now + 30
@@ -2862,12 +2956,12 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     NS.TipEventFrame:FireEvent("TRADE_MONEY_CHANGED")
     NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
     NS.TipEventFrame:FireEvent("TRADE_CLOSED")
-    assertEqual(#ProfDirCharDB.tips, 2, "Trade 1 upfront mats+gold held in session until crafted delivery")
+    assertEqual(#ZTRealmDirCharDB.tips, 2, "Trade 1 upfront mats+gold held in session until crafted delivery")
 
     -- Player crafts Lionheart Helm (persisted in createdByRecipe & craftedLog)
     mockState.now = mockState.now + 10
     NS.TipEventFrame:FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Lionheart Helm")
-    assertEqual(ProfDirCharDB.createdByRecipe["Lionheart Helm"].count, 1, "Lionheart Helm creation recorded once")
+    assertEqual(ZTRealmDirCharDB.createdByRecipe["Lionheart Helm"].count, 1, "Lionheart Helm creation recorded once")
 
     -- Trade 2: player delivers Lionheart Helm for 0g -> retroactively commits 25g tip!
     mockState.now = mockState.now + 10
@@ -2885,19 +2979,19 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
     NS.TipEventFrame:FireEvent("TRADE_CLOSED")
 
-    assertEqual(#ProfDirCharDB.tips, 3, "2-trade upfront tip retroactively committed on Lionheart Helm delivery")
-    assertEqual(ProfDirCharDB.tips[3].kind, "craft", "tip 3 kind is craft")
-    assertEqual(ProfDirCharDB.tips[3].recipe, "Lionheart Helm", "tip 3 recipe is Lionheart Helm")
-    assertEqual(ProfDirCharDB.tips[3].tipCopper, 250000, "tip 3 amount is 25g")
-    assertEqual(ProfDirCharDB.createdByRecipe["Lionheart Helm"].count, 1, "Lionheart Helm count NOT double-counted (still 1)")
-    assertEqual(ProfDirCharDB.createdByRecipe["Lionheart Helm"].tippedCount, 1, "Lionheart Helm tippedCount=1")
-    assertEqual(ProfDirCharDB.createdByRecipe["Lionheart Helm"].totalTipCopper, 250000, "Lionheart Helm totalTipCopper=25g")
+    assertEqual(#ZTRealmDirCharDB.tips, 3, "2-trade upfront tip retroactively committed on Lionheart Helm delivery")
+    assertEqual(ZTRealmDirCharDB.tips[3].kind, "craft", "tip 3 kind is craft")
+    assertEqual(ZTRealmDirCharDB.tips[3].recipe, "Lionheart Helm", "tip 3 recipe is Lionheart Helm")
+    assertEqual(ZTRealmDirCharDB.tips[3].tipCopper, 250000, "tip 3 amount is 25g")
+    assertEqual(ZTRealmDirCharDB.createdByRecipe["Lionheart Helm"].count, 1, "Lionheart Helm count NOT double-counted (still 1)")
+    assertEqual(ZTRealmDirCharDB.createdByRecipe["Lionheart Helm"].tippedCount, 1, "Lionheart Helm tippedCount=1")
+    assertEqual(ZTRealmDirCharDB.createdByRecipe["Lionheart Helm"].totalTipCopper, 250000, "Lionheart Helm totalTipCopper=25g")
 
     -- 5. Direct 1-trade crafted item + tip (Arcanite Reaper + 10g) & Free/Zero-tip craft persistence
     mockState.now = mockState.now + 20
     NS.TipEventFrame:FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Lionheart Helm") -- 2nd Lionheart Helm, zero-tip free craft!
-    assertEqual(ProfDirCharDB.createdByRecipe["Lionheart Helm"].count, 2, "2nd Lionheart Helm free craft increments count to 2")
-    assertEqual(ProfDirCharDB.createdByRecipe["Lionheart Helm"].tippedCount, 1, "free craft does not increment tippedCount")
+    assertEqual(ZTRealmDirCharDB.createdByRecipe["Lionheart Helm"].count, 2, "2nd Lionheart Helm free craft increments count to 2")
+    assertEqual(ZTRealmDirCharDB.createdByRecipe["Lionheart Helm"].tippedCount, 1, "free craft does not increment tippedCount")
 
     mockState.trade = {
         partner = "RogueBro",
@@ -2913,9 +3007,9 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     NS.TipEventFrame:FireEvent("TRADE_MONEY_CHANGED")
     NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
     NS.TipEventFrame:FireEvent("TRADE_CLOSED")
-    assertEqual(#ProfDirCharDB.tips, 4, "1-trade crafted item tip committed (#4)")
-    assertEqual(ProfDirCharDB.tips[4].recipe, "Arcanite Reaper", "tip 4 recipe is Arcanite Reaper")
-    assertEqual(ProfDirCharDB.tips[4].tipCopper, 100000, "tip 4 amount is 10g")
+    assertEqual(#ZTRealmDirCharDB.tips, 4, "1-trade crafted item tip committed (#4)")
+    assertEqual(ZTRealmDirCharDB.tips[4].recipe, "Arcanite Reaper", "tip 4 recipe is Arcanite Reaper")
+    assertEqual(ZTRealmDirCharDB.tips[4].tipCopper, 100000, "tip 4 amount is 10g")
 
     -- 6. Strict False-Positive Guard: plain friend trade of 50g with NO craft/enchant/spike/whisper signal MUST NOT log!
     mockState.now = mockState.now + 20
@@ -2930,7 +3024,7 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     NS.TipEventFrame:FireEvent("TRADE_MONEY_CHANGED")
     NS.TipEventFrame:FireEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
     NS.TipEventFrame:FireEvent("TRADE_CLOSED")
-    assertEqual(#ProfDirCharDB.tips, 4, "plain friend 50g trade strictly ignored (still 4 tips)")
+    assertEqual(#ZTRealmDirCharDB.tips, 4, "plain friend 50g trade strictly ignored (still 4 tips)")
 
     -- 7. Mail / CoD Hook (TakeInboxMoney) + Auction House exclusion
     mockState.now = mockState.now + 20
@@ -2940,16 +3034,16 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     }
     _G.TakeInboxMoney(1)
     _G.TakeInboxMoney(2) -- Auction House sale MUST be ignored!
-    assertEqual(#ProfDirCharDB.tips, 5, "CoD mail logged (#5), Auction House mail ignored")
-    assertEqual(ProfDirCharDB.tips[5].source, "mail", "tip 5 source is mail")
-    assertEqual(ProfDirCharDB.tips[5].recipe, "Hide of the Wild", "tip 5 recipe extracted from COD Payment subject")
-    assertEqual(ProfDirCharDB.tips[5].tipCopper, 80000, "tip 5 amount is 8g")
+    assertEqual(#ZTRealmDirCharDB.tips, 5, "CoD mail logged (#5), Auction House mail ignored")
+    assertEqual(ZTRealmDirCharDB.tips[5].source, "mail", "tip 5 source is mail")
+    assertEqual(ZTRealmDirCharDB.tips[5].recipe, "Hide of the Wild", "tip 5 recipe extracted from COD Payment subject")
+    assertEqual(ZTRealmDirCharDB.tips[5].tipCopper, 80000, "tip 5 amount is 8g")
 
-    -- Verify creations summary & craftedLog persistence on ProfDirCharDB
+    -- Verify creations summary & craftedLog persistence on ZTRealmDirCharDB
     local craftSum = NS.GetLocalCraftedSummary()
     assertEqual(craftSum.totalCreated, 6, "6 total creations persisted (Crusader + Spike + 2x Lionheart + Reaper + Hide)")
     assertEqual(craftSum.totalTipped, 5, "5 tipped creations")
-    assertEqual(#ProfDirCharDB.craftedLog, 6, "craftedLog has 6 entries")
+    assertEqual(#ZTRealmDirCharDB.craftedLog, 6, "craftedLog has 6 entries")
     assertEqual(craftSum.recipes[1].name, "Lionheart Helm", "Lionheart Helm is #1 most created (2x)")
     assertEqual(craftSum.recipes[1].count, 2, "Lionheart Helm count=2")
     assertEqual(craftSum.recipes[1].tippedCount, 1, "Lionheart Helm tippedCount=1")
@@ -2962,7 +3056,7 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
             assertTrue(false, "TIP packet must NEVER be sent when no shard admin is online")
         end
     end
-    assertEqual(#ProfDirCharDB.pendingTipReports, 5, "5 tips queued in offline FIFO pendingTipReports")
+    assertEqual(#ZTRealmDirCharDB.pendingTipReports, 5, "5 tips queued in offline FIFO pendingTipReports")
 
     -- Non-admin UI check: NO admin tab, NO admin view, GetAdminTipSummary unauthorized, incoming TIP: dropped!
     local fUser = NS.BuildUI(true)
@@ -2985,10 +3079,10 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     assertTrue(fUser.tipsMineEarningsText:GetText():find("All-Time:", 1, true) ~= nil, "My Tips displays All-Time earnings")
 
     -- Delete local false-positive tip via row X button (deletes most recent tip #5 = Mail 8g)
-    local countBeforeDel = #ProfDirCharDB.tips
+    local countBeforeDel = #ZTRealmDirCharDB.tips
     fUser.tipsMineRows[1].deleteBtn:Click()
-    assertEqual(#ProfDirCharDB.tips, countBeforeDel - 1, "clicking X delete button removed local tip")
-    assertEqual(#ProfDirCharDB.pendingTipReports, 4, "deleted tip also pruned from pendingTipReports")
+    assertEqual(#ZTRealmDirCharDB.tips, countBeforeDel - 1, "clicking X delete button removed local tip")
+    assertEqual(#ZTRealmDirCharDB.pendingTipReports, 4, "deleted tip also pruned from pendingTipReports")
     fUser.tipsCloseBtn:Click()
     assertEqual(fUser.tipsPanel:IsShown(), false, "Tips panel closed cleanly")
 
@@ -3009,7 +3103,7 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
         end
     end
     assertEqual(#sentTipPackets, 4, "all 4 remaining pending tips automatically whispered to online shard admin")
-    assertEqual(#ProfDirCharDB.pendingTipReports, 0, "pendingTipReports drained after flush")
+    assertEqual(#ZTRealmDirCharDB.pendingTipReports, 0, "pendingTipReports drained after flush")
 
     -- 10. Switch to Shard Admin ("Zertier") and receive TIP: packets from Smithy + another crafter ("Enchanta") + duplicate retransmit
     mockState.playerName = "Zertier"
@@ -3230,8 +3324,8 @@ runTest("17. v0.7.0: NIST SP 800-208 / RFC 8554 Pure-Lua LMS Post-Quantum Spotli
     assertEqual(NS.GetActiveShard().spotVersion, 0, "Peer C spotVersion untouched after tampered relay")
     assertEqual(NS.GetActiveMainSpotlights()[1], nil, "Peer C Main Spotlight untouched after tampered relay")
 
-    -- 7. NS.REQUIRE_SIGNED_SPOTLIGHTS = true blocks unsigned SPOT:/SPOTC: even from admin!
-    NS.REQUIRE_SIGNED_SPOTLIGHTS = true
+    -- 7. Production default NS.REQUIRE_SIGNED_SPOTLIGHTS == true blocks unsigned SPOT:/SPOTC: even from admin!
+    assertEqual(NS.REQUIRE_SIGNED_SPOTLIGHTS, true, "production default has REQUIRE_SIGNED_SPOTLIGHTS=true")
     local blockedAdminSpot = NS.HandleAddonMessage(
         NS.PREFIX,
         "SPOT:99|M1~Zertier-ForeverNormal~Blacksmithing~Lionheart Helm~Unsigned~0",
@@ -3239,7 +3333,13 @@ runTest("17. v0.7.0: NIST SP 800-208 / RFC 8554 Pure-Lua LMS Post-Quantum Spotli
         "Zertier-ForeverNormal"
     )
     assertEqual(blockedAdminSpot, false, "REQUIRE_SIGNED_SPOTLIGHTS=true blocks unsigned SPOT: even from admin")
-    NS.REQUIRE_SIGNED_SPOTLIGHTS = false
+    local blockedAdminSpotC = NS.HandleAddonMessage(
+        NS.PREFIX,
+        "SPOTC:99:1:1|M1~Zertier-ForeverNormal~Blacksmithing~Lionheart Helm~Unsigned~0",
+        "GUILD",
+        "Zertier-ForeverNormal"
+    )
+    assertEqual(blockedAdminSpotC, false, "REQUIRE_SIGNED_SPOTLIGHTS=true blocks unsigned SPOTC: even from admin")
 
     -- 8. End-to-end /profdir spot signed <blob> + UI PQC indicators + Admin panel controls
     mockState.playerName = "Zertier"
@@ -3272,10 +3372,508 @@ runTest("17. v0.7.0: NIST SP 800-208 / RFC 8554 Pure-Lua LMS Post-Quantum Spotli
     assertTrue(NS.GetActiveShard().crafters["regularjoe-forevernormal"].recipes["Arcanite Reaper"] == true, "regular recipe stored cleanly")
 end)
 
+runTest("18. v0.8.0: Scalable Player A -> B -> C Transitive Relay, Base62 CREC, Trickle DCLAIM, Adaptive HB & Cross-Guild Epidemic Relay", function()
+    resetAddonState()
+    assertEqual(NS.REQUIRE_SIGNED_SPOTLIGHTS, true, "strict NIST PQC Spotlight default active in v0.8.0")
+
+    local TEST_PUBKEY_HEX = "0000000600000003c35edf16c75e0aa9e720ee059b271d75ff323fdeb3526f7d1e1be566ec7f3a7652ba302cd0945e4a6f4b44e3fbd7b972"
+    local TEST_BLOB_V42 = "42|2500000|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|M1~Grom-ForeverNormal~Blacksmithing~Lionheart Helm~Fast crafts~0;P~Enchanting~Vex-ForeverNormal~Crusader ready~0;N~Lionheart Helm~Blacksmithing~2000000"
+    local TEST_BLOB_V45 = "45|2600000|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|M1~Thrall-ForeverNormal~Alchemy~Flask of the Titans~24/7 PQC~0;P~Blacksmithing~Grom-ForeverNormal~Master Smith~0;N~Flask of the Titans~Alchemy~2000000"
+
+    -- 1. Bidirectional Catalog ID Lookup + Base62 Fixed-2-Char Codec Roundtrip
+    local testIds = { 1, 62, 500, 2376 }
+    local enc = NS.EncodeCatalogIds(testIds)
+    assertEqual(#enc, 8, "4 catalog IDs encode to exact 8 Base62 ASCII chars")
+    local dec = NS.DecodeCatalogIds(enc)
+    assertEqual(#dec, 4, "Base62 decoded 4 IDs")
+    for i = 1, #testIds do
+        assertEqual(dec[i], testIds[i], "Base62 roundtrip ID #" .. i)
+        local catRec = NS.GetCatalogRecipeById(testIds[i])
+        assertTrue(catRec ~= nil and catRec.catalogId == testIds[i], "GetCatalogRecipeById(" .. testIds[i] .. ") valid")
+        assertEqual(NS.GetCatalogIdByName(catRec.name), testIds[i], "GetCatalogIdByName roundtrip for ID " .. testIds[i])
+    end
+
+    -- 2. Pack 65 catalog recipes into ONE SINGLE <=200B CREC: packet + custom fallback CRECN: + auto reagent hydration!
+    local _, catList = NS.BuildCatalogIndex()
+    local bigCrafterRecipes = {}
+    local pickedNames = {}
+    for i = 1, 65 do
+        local cname = catList[i].name
+        bigCrafterRecipes[cname] = true
+        pickedNames[i] = cname
+    end
+    bigCrafterRecipes["Custom Guild Brew"] = true
+    bigCrafterRecipes["Secret Anvil Polish"] = true
+
+    local compactPkts = NS.BuildCompactCrafterPackets("Bigsmith-ForeverNormal", {
+        lastSeen = mockState.now - 10,
+        recipes = bigCrafterRecipes,
+    })
+    local crecPkts, crecnPkts = {}, {}
+    for i = 1, #compactPkts do
+        assertTrue(#compactPkts[i] <= NS.MAX_PACKET_LEN, "compact packet #" .. i .. " <= 200B (" .. #compactPkts[i] .. "B)")
+        if compactPkts[i]:sub(1, 5) == "CREC:" then
+            crecPkts[#crecPkts + 1] = compactPkts[i]
+        elseif compactPkts[i]:sub(1, 6) == "CRECN:" then
+            crecnPkts[#crecnPkts + 1] = compactPkts[i]
+        end
+    end
+    assertEqual(#crecPkts, 1, "all 65 catalog recipes packed into ONE single <=200B CREC: packet!")
+    assertEqual(#crecnPkts, 1, "2 custom non-catalog recipes packed into 1 CRECN: fallback packet")
+
+    -- Feed both packets to a fresh peer and verify ZERO MAT: packets needed for full reagent hydration
+    mockState.playerName = "FreshReceiver"
+    for i = 1, #compactPkts do
+        local okRx = NS.HandleAddonMessage(NS.PREFIX, compactPkts[i], "WHISPER", "Relayer-ForeverNormal")
+        assertEqual(okRx, true, "receiver accepted compact packet #" .. i)
+    end
+    local rxShard = NS.GetActiveShard()
+    local rxCrafter = rxShard.crafters["bigsmith-forevernormal"]
+    assertTrue(type(rxCrafter) == "table", "relayed crafter created")
+    assertEqual(rxCrafter.online, false, "relayed crafter defaults to offline (grey dot)")
+    local rxCount = 0
+    for _ in pairs(rxCrafter.recipes) do rxCount = rxCount + 1 end
+    assertEqual(rxCount, 67, "all 65 catalog + 2 custom recipes hydrated")
+    local sampleCatRec = rxShard.recipes[pickedNames[1]]
+    assertTrue(type(sampleCatRec) == "table" and type(sampleCatRec.reagents) == "table" and #sampleCatRec.reagents > 0,
+        "CREC automatically hydrated full reagents from RecipesCatalog without MAT: packets")
+    assertTrue(sampleCatRec.spellID ~= nil and sampleCatRec.effectiveLevel ~= nil,
+        "CREC automatically hydrated spellID and effectiveLevel from RecipesCatalog")
+    assertTrue(rxCrafter.recipes["Custom Guild Brew"] == true and rxCrafter.recipes["Secret Anvil Polish"] == true,
+        "CRECN custom non-catalog recipes hydrated")
+
+    -- 3. End-to-End Player A -> Player B -> Player C Offline Relay (Player A & ALL 8 Admins offline!)
+    resetAddonState()
+    mockState.playerName = "Playerb"
+    assertEqual(NS.IsLocalAdmin(), false, "Player B is NOT an admin")
+    assertEqual(NS.IsAdmin("Playera-ForeverNormal"), false, "Player A is NOT an admin")
+    assertEqual(NS.IsAdmin("Playerc-ForeverNormal"), false, "Player C is NOT an admin")
+
+    -- Player A scans/syncs Lionheart Helm & Arcanite Reaper to Player B, then logs out (BYE:)
+    NS.HandleAddonMessage(NS.PREFIX, "REC:Blacksmithing^Lionheart Helm|Arcanite Reaper", "CHANNEL", "Playera-ForeverNormal")
+    assertEqual(NS.GetCrafterStatus(NS.GetActiveShard().crafters["playera-forevernormal"]), "online", "Player A online before logout")
+    NS.HandleAddonMessage(NS.PREFIX, "BYE:", "CHANNEL", "Playera-ForeverNormal")
+    assertEqual(NS.GetActiveShard().crafters["playera-forevernormal"].online, false, "Player A marked offline in Player B DB after BYE")
+
+    -- Player B ALSO sees a local Trade-chat crafter ("Localtrader") -> MUST NEVER be relayed to Player C!
+    assertEqual(NS.ParseTradeMessage("LFW crafting |Hitem:12640:0:0:0|h[Lionheart Helm]|h your mats", "Localtrader-ForeverNormal", "Trade - City"), true,
+        "Player B captured local Trade crafter")
+    assertEqual(NS.GetActiveShard().crafters["localtrader-forevernormal"].localOnly, true, "Localtrader marked localOnly = true")
+
+    -- Player B also holds verified NIST PQC Spotlight v42 (received over CHANNEL while all 8 admins are offline)
+    local v42, exp42, sig42, entries42 = TEST_BLOB_V42:match("^(%d+)|(%d+)|([^|]+)|(.*)$")
+    local spotChunksV42 = NS.BuildSignedSpotlightPackets(tonumber(v42), tonumber(exp42), sig42, entries42)
+    for i = 1, #spotChunksV42 do
+        assertEqual(NS.HandleAddonMessage(NS.PREFIX, spotChunksV42[i], "CHANNEL", "Somepeer-ForeverNormal", TEST_PUBKEY_HEX), true,
+            "Player B accepted verified SPOTSC chunk #" .. i)
+    end
+    assertEqual(NS.GetActiveShard().spotVersion, 42, "Player B holds verified NIST PQC Spotlight v42")
+
+    -- Brand-new Player C (0 crafters, 0 spotlights) broadcasts DREQ:0:0
+    resetMockEvents()
+    NS.ClearSendQueue()
+    local dreqOk = NS.HandleAddonMessage(NS.PREFIX, "DREQ:0:0", "CHANNEL", "Playerc-ForeverNormal")
+    assertEqual(dreqOk, true, "Player B handled DREQ:0:0 from Player C")
+    assertEqual(NS.GetPendingDirectoryReplyCount(), 1, "Player B scheduled 1 Trickle directory reply for Player C")
+
+    -- Duplicate DREQ:0:0 from Player C within 60s is debounced
+    NS.HandleAddonMessage(NS.PREFIX, "DREQ:0:0", "CHANNEL", "Playerc-ForeverNormal")
+    assertEqual(NS.GetPendingDirectoryReplyCount(), 1, "duplicate DREQ from Player C within 60s debounced")
+
+    -- Player B wins Trickle timer -> broadcasts DCLAIM:playerc-forevernormal + whispers CREC: & SPOTSC: to Player C!
+    local execOk, queuedForC = NS.ExecutePendingDirectoryReply("playerc-forevernormal")
+    assertEqual(execOk, true, "Player B executed Trickle directory reply for Player C")
+    assertTrue(queuedForC >= (#spotChunksV42 + 2), "queued DCLAIM + SPOTSC chunks + CREC packet(s)")
+    assertEqual(NS.GetPendingDirectoryReplyCount(), 0, "pending reply cleared after execution")
+    NS.FlushSendQueue()
+
+    local sawDclaim = false
+    local whispersForC = {}
+    local sawCrecToC = false
+    local sawSpotscToC = false
+    for i = 1, #mockState.sentMessages do
+        local m = mockState.sentMessages[i]
+        assertTrue(#m.payload <= NS.MAX_PACKET_LEN, "relayed packet #" .. i .. " <= 200B")
+        if m.payload == "DCLAIM:playerc-forevernormal" then
+            sawDclaim = true
+        elseif m.chatType == "WHISPER" and m.target == "Playerc-ForeverNormal" then
+            whispersForC[#whispersForC + 1] = m.payload
+            if m.payload:sub(1, 5) == "CREC:" then sawCrecToC = true end
+            if m.payload:sub(1, 7) == "SPOTSC:" then sawSpotscToC = true end
+        end
+    end
+    assertTrue(sawDclaim, "Player B broadcast DCLAIM:playerc-forevernormal")
+    assertTrue(sawCrecToC, "Player B whispered compact CREC: with Player A offline recipes")
+    assertTrue(sawSpotscToC, "Player B whispered verified NIST PQC SPOTSC: chunks")
+
+    -- Switch to brand-new Player C (0 crafters, 0 spotlights) and verify DREQ format + delivery!
+    resetAddonState()
+    mockState.playerName = "Playerc"
+    local dSent, dPayload = NS.SendDirectorySyncRequest(true)
+    assertEqual(dSent, true, "Player C SendDirectorySyncRequest succeeded")
+    assertEqual(dPayload, "DREQ:0:0", "fresh Player C emits DREQ:0:0")
+    NS.ClearSendQueue()
+
+    for i = 1, #whispersForC do
+        local okC = NS.HandleAddonMessage(NS.PREFIX, whispersForC[i], "WHISPER", "Playerb-ForeverNormal", TEST_PUBKEY_HEX)
+        assertEqual(okC, true, "Player C accepted whispered relay packet #" .. i)
+    end
+
+    local shardC = NS.GetActiveShard()
+    local playerAOnC = shardC.crafters["playera-forevernormal"]
+    assertTrue(type(playerAOnC) == "table", "Player C received offline Player A from Player B")
+    assertEqual(shardC.crafters["localtrader-forevernormal"], nil, "STRICT PRIVACY: Player B's Trade/localOnly crafter was NEVER relayed to Player C")
+    assertEqual(playerAOnC.recipes["Lionheart Helm"], true, "Player C has Player A Lionheart Helm")
+    assertEqual(playerAOnC.recipes["Arcanite Reaper"], true, "Player C has Player A Arcanite Reaper")
+    assertEqual(NS.GetCrafterStatus(playerAOnC), "offline", "Player C shows Player A as Offline (grey dot)")
+
+    -- Verify full reagent hydration (Thorium Bar & Arcanite Bar) on Player C with ZERO MAT: packets
+    local lhMats = shardC.recipes["Lionheart Helm"] and shardC.recipes["Lionheart Helm"].reagents or {}
+    local arMats = shardC.recipes["Arcanite Reaper"] and shardC.recipes["Arcanite Reaper"].reagents or {}
+    local sawThorium, sawArcaniteLH, sawArcaniteAR = false, false, false
+    for i = 1, #lhMats do
+        if lhMats[i].name == "Thorium Bar" then sawThorium = true end
+        if lhMats[i].name == "Arcanite Bar" then sawArcaniteLH = true end
+    end
+    for i = 1, #arMats do
+        if arMats[i].name == "Arcanite Bar" then sawArcaniteAR = true end
+    end
+    assertTrue(sawThorium and sawArcaniteLH and sawArcaniteAR,
+        "Player C hydrated Thorium Bar & Arcanite Bar locally from RecipesCatalog")
+    assertEqual(shardC.spotVersion, 42, "Player C received verified NIST PQC Spotlight v42")
+    assertEqual(NS.GetActiveMainSpotlights()[1].player, "Grom-ForeverNormal", "Player C Main Spotlight #1 matches PQC blob")
+
+    -- 4. Trickle DCLAIM: Storm Suppression (Peer B2 stays completely silent when Peer B1 claims Player C!)
+    resetAddonState()
+    mockState.playerName = "Peerb2"
+    NS.HandleAddonMessage(NS.PREFIX, "REC:Blacksmithing^Lionheart Helm", "CHANNEL", "Playera-ForeverNormal")
+    resetMockEvents()
+    NS.ClearSendQueue()
+    mockState.afterTimers = {}
+
+    NS.HandleAddonMessage(NS.PREFIX, "DREQ:0:0", "CHANNEL", "Playerc-ForeverNormal")
+    assertEqual(NS.GetPendingDirectoryReplyCount(), 1, "Peer B2 scheduled pending reply for Player C")
+    -- Peer B1 broadcasts DCLAIM:playerc-forevernormal first!
+    NS.HandleAddonMessage(NS.PREFIX, "DCLAIM:playerc-forevernormal", "CHANNEL", "Peerb1-ForeverNormal")
+    assertEqual(NS.GetPendingDirectoryReplyCount(), 0, "Peer B2 immediately cancelled pending reply on DCLAIM")
+    -- Even if old timers fire, ZERO packets are queued or sent!
+    for i = 1, #mockState.afterTimers do
+        if type(mockState.afterTimers[i].callback) == "function" then
+            mockState.afterTimers[i].callback()
+        end
+    end
+    assertEqual(NS.GetSendQueueLength(), 0, "cancelled Trickle timer queued 0 packets")
+    assertEqual(NS.ExecutePendingDirectoryReply("playerc-forevernormal"), false, "no pending reply remains on Peer B2")
+
+    -- 5. Adaptive Heartbeat Scaling & Effective Online Window
+    resetAddonState()
+    assertEqual(NS.GetAdaptiveHeartbeatInterval(10), 300, "<50 peers -> 300s heartbeat")
+    assertEqual(NS.GetAdaptiveHeartbeatInterval(100), 600, "100 peers -> 600s heartbeat")
+    assertEqual(NS.GetAdaptiveHeartbeatInterval(300), 900, "300 peers -> 900s heartbeat")
+    assertEqual(NS.GetEffectiveOnlineWindow(10), 660, "<50 peers -> 660s online window")
+    assertEqual(NS.GetEffectiveOnlineWindow(100), 1320, "100 peers -> 1320s online window")
+    assertEqual(NS.GetEffectiveOnlineWindow(300), 1980, "300 peers -> 1980s online window")
+
+    -- Feed 60 live peer heartbeats -> active peer tracker automatically scales interval to 600s & window to 1320s
+    for i = 1, 60 do
+        NS.HandleAddonMessage(NS.PREFIX, "HB:1454:0.5000:0.5000", "CHANNEL", "Livepeer" .. i .. "-ForeverNormal")
+    end
+    assertEqual(NS.GetActivePeerCount(), 60, "active peer tracker counted 60 live peers")
+    assertEqual(NS.GetAdaptiveHeartbeatInterval(), 600, "live 60 peers scaled heartbeat to 600s")
+    assertEqual(NS.GetEffectiveOnlineWindow(), 1320, "live 60 peers scaled online window to 1320s")
+    local livePeer1 = NS.GetActiveShard().crafters["livepeer1-forevernormal"]
+    -- At +1000s (> 600s default, <= 1320s adaptive window), Livepeer1 stays online!
+    assertEqual(NS.GetCrafterStatus(livePeer1, mockState.now + 1000), "online",
+        "UI.GetCrafterStatus uses adaptive GetEffectiveOnlineWindow (online at 1000s <= 1320s)")
+    -- After 1200s TTL passes, stale peers prune cleanly and heartbeat returns to 300s
+    mockState.now = mockState.now + 1300
+    assertEqual(NS.GetActivePeerCount(), 0, "stale peers older than 1200s pruned")
+    assertEqual(NS.GetAdaptiveHeartbeatInterval(), 300, "heartbeat scales back down to 300s when quiet")
+
+    -- 6. Cross-Guild Epidemic Spotlight Relay & Guildmate Suppression
+    -- 6a. Suppression: receive SPOTSC v42 over CHANNEL -> schedules guild relay -> guildmate sends SPOTSC v42 over GUILD -> cancels!
+    resetAddonState()
+    mockState.playerName = "Guildpeer1"
+    mockState.inGuild = true
+    for i = 1, #spotChunksV42 do
+        NS.HandleAddonMessage(NS.PREFIX, spotChunksV42[i], "CHANNEL", "Outsiderealm-ForeverNormal", TEST_PUBKEY_HEX)
+    end
+    local pendingGuild1 = NS.GetPendingGuildSpotRelay()
+    assertTrue(pendingGuild1 ~= nil and pendingGuild1.version == 42, "CHANNEL SPOTSC v42 scheduled pending guild relay")
+    assertTrue(pendingGuild1.delay >= 2.0 and pendingGuild1.delay <= 6.0, "guild relay Trickle delay in [2.0, 6.0]s")
+
+    -- Guildmate broadcasts chunk 1 of v42 over GUILD before our timer fires -> immediately cancels our pending relay!
+    NS.HandleAddonMessage(NS.PREFIX, spotChunksV42[1], "GUILD", "Fastguildmate-ForeverNormal", TEST_PUBKEY_HEX)
+    assertEqual(NS.GetPendingGuildSpotRelay(), nil, "guildmate SPOTSC over GUILD immediately cancelled pending guild relay")
+    NS.ClearSendQueue()
+    assertEqual(NS.ExecutePendingGuildSpotRelay(), false, "no guild relay executes after guildmate suppression")
+    assertEqual(NS.GetSendQueueLength(), 0, "0 duplicate guild SPOTSC chunks queued")
+
+    -- 6b. Epidemic Relay Once-Per-Version: receive SPOTSC v45 over WHISPER -> executes once strictly to GUILD!
+    local v45, exp45, sig45, entries45 = TEST_BLOB_V45:match("^(%d+)|(%d+)|([^|]+)|(.*)$")
+    local spotChunksV45 = NS.BuildSignedSpotlightPackets(tonumber(v45), tonumber(exp45), sig45, entries45)
+    for i = 1, #spotChunksV45 do
+        NS.HandleAddonMessage(NS.PREFIX, spotChunksV45[i], "WHISPER", "Whisperpeer-ForeverNormal", TEST_PUBKEY_HEX)
+    end
+    local pendingGuild2 = NS.GetPendingGuildSpotRelay()
+    assertTrue(pendingGuild2 ~= nil and pendingGuild2.version == 45, "WHISPER SPOTSC v45 scheduled pending guild relay")
+    resetMockEvents()
+    NS.ClearSendQueue()
+    local gOk, gPkts = NS.ExecutePendingGuildSpotRelay()
+    assertEqual(gOk, true, "ExecutePendingGuildSpotRelay succeeded")
+    assertEqual(gPkts, #spotChunksV45, "queued all SPOTSC v45 chunks for GUILD")
+    assertEqual(NS.GetPendingGuildSpotRelay(), nil, "pending guild relay cleared after firing")
+    NS.FlushSendQueue()
+    assertEqual(#mockState.sentMessages, #spotChunksV45, "flushed all guild relay SPOTSC chunks")
+    for i = 1, #mockState.sentMessages do
+        assertEqual(mockState.sentMessages[i].chatType, "GUILD", "epidemic relay chunk #" .. i .. " sent ONLY to GUILD")
+        assertTrue(mockState.sentMessages[i].payload:sub(1, 7) == "SPOTSC:", "epidemic relay chunk #" .. i .. " is SPOTSC:")
+    end
+    -- Calling ExecutePendingGuildSpotRelay again never repeats!
+    assertEqual(NS.ExecutePendingGuildSpotRelay(), false, "guild relay is strictly once-per-version")
+
+    -- 7. Anti-Clobber Guard, MAX_RELAY_CRAFTERS = 25 Cap & MAX_SEND_QUEUE = 120 Safety
+    resetAddonState()
+    mockState.playerName = "Guardpeer"
+    local gShard = NS.GetActiveShard()
+    -- Fresh online crafter at mockState.now
+    NS.HandleAddonMessage(NS.PREFIX, "HB:1454:0.5000:0.5000", "CHANNEL", "Freshsmith-ForeverNormal")
+    NS.HandleAddonMessage(NS.PREFIX, "REC:Blacksmithing^Lionheart Helm", "CHANNEL", "Freshsmith-ForeverNormal")
+    assertEqual(gShard.crafters["freshsmith-forevernormal"].online, true, "Freshsmith online before stale CREC")
+    assertEqual(gShard.crafters["freshsmith-forevernormal"].lastSeen, mockState.now, "Freshsmith has fresh lastSeen")
+
+    -- Stale CREC with older timestamp (now - 500) carrying a different recipe MUST NOT clobber Freshsmith!
+    local staleId = NS.GetCatalogIdByName("Arcanite Reaper")
+    local stalePkt = "CREC:freshsmith-forevernormal|" .. tostring(mockState.now - 500) .. "|" .. NS.EncodeCatalogIds({ staleId })
+    NS.HandleAddonMessage(NS.PREFIX, stalePkt, "WHISPER", "Oldrelayer-ForeverNormal")
+    assertEqual(gShard.crafters["freshsmith-forevernormal"].online, true, "anti-clobber: Freshsmith stays online")
+    assertEqual(gShard.crafters["freshsmith-forevernormal"].lastSeen, mockState.now, "anti-clobber: lastSeen preserved")
+    assertEqual(gShard.crafters["freshsmith-forevernormal"].recipes["Arcanite Reaper"], nil, "anti-clobber: stale CREC did not overwrite fresher crafter")
+
+    -- MAX_RELAY_CRAFTERS = 25: populate 40 crafters with staggered lastSeen and verify only top 25 freshest are relayed
+    resetAddonState()
+    mockState.playerName = "Richpeer"
+    local rShard = NS.GetActiveShard()
+    local lhId = NS.GetCatalogIdByName("Lionheart Helm")
+    assertTrue(lhId ~= nil, "Lionheart Helm catalogId exists")
+    for i = 1, 40 do
+        local cname = string.format("crafter%02d-forevernormal", i)
+        rShard.crafters[cname] = {
+            source = "addon",
+            online = false,
+            lastSeen = mockState.now - (41 - i) * 10, -- crafter40 is freshest, crafter01 is oldest
+            recipes = { ["Lionheart Helm"] = true },
+            professions = { Blacksmithing = true },
+            profession = "Blacksmithing",
+        }
+    end
+    resetMockEvents()
+    NS.ClearSendQueue()
+    NS.HandleAddonMessage(NS.PREFIX, "DREQ:0:0", "CHANNEL", "Newbie-ForeverNormal")
+    assertEqual(NS.GetPendingDirectoryReplyCount(), 1, "Richpeer scheduled reply for Newbie")
+    NS.ExecutePendingDirectoryReply("newbie-forevernormal")
+    NS.FlushSendQueue()
+    local relayedCrafters = {}
+    local relayedCount = 0
+    for i = 1, #mockState.sentMessages do
+        local m = mockState.sentMessages[i]
+        if m.chatType == "WHISPER" and m.target == "Newbie-ForeverNormal" and m.payload:sub(1, 5) == "CREC:" then
+            local cn = m.payload:match("^CREC:([^|]+)|")
+            if cn and not relayedCrafters[cn] then
+                relayedCrafters[cn] = true
+                relayedCount = relayedCount + 1
+            end
+        end
+    end
+    assertEqual(relayedCount, 25, "DREQ relay strictly capped to MAX_RELAY_CRAFTERS = 25 crafters")
+    assertEqual(relayedCrafters["crafter40-forevernormal"], true, "freshest crafter40 included in relay batch")
+    assertEqual(relayedCrafters["crafter16-forevernormal"], true, "25th freshest crafter16 included in relay batch")
+    assertEqual(relayedCrafters["crafter15-forevernormal"], nil, "26th crafter15 excluded by 25-crafter cap")
+    assertEqual(relayedCrafters["crafter01-forevernormal"], nil, "oldest crafter01 excluded by 25-crafter cap")
+
+    -- MAX_SEND_QUEUE = 120 cap + high-priority HB:/DCLAIM: never dropped!
+    resetMockEvents()
+    NS.ClearSendQueue()
+    local sampleB62 = NS.EncodeCatalogIds({ lhId })
+    for i = 1, 150 do
+        NS.EnqueuePacket("CREC:spam" .. i .. "-forevernormal|2000000|" .. sampleB62, "WHISPER", "Target-ForeverNormal", "SPAM:" .. i)
+    end
+    assertEqual(NS.GetSendQueueLength(), 120, "send queue strictly capped at MAX_SEND_QUEUE = 120")
+
+    -- High-priority HB: and DCLAIM: succeed even when queue is at 120, keeping queue <= 120, with DCLAIM: at front!
+    local hbQueued = NS.EnqueuePacket("HB:1454:0.5000:0.5000:abcd1234:1", "GUILD", nil, "HB")
+    local dcQueued = NS.EnqueuePacket("DCLAIM:priority-forevernormal", "GUILD", nil, "DCLAIM:priority-forevernormal")
+    assertEqual(hbQueued, true, "high-priority HB: accepted even when queue saturated at 120")
+    assertEqual(dcQueued, true, "high-priority DCLAIM: accepted even when queue saturated at 120")
+    assertEqual(NS.GetSendQueueLength(), 120, "send queue remains strictly <= 120 after high-priority eviction")
+    NS.FlushSendQueue(1)
+    assertEqual(mockState.sentMessages[1].payload, "DCLAIM:priority-forevernormal", "DCLAIM: jumps to head of queue to suppress storms immediately")
+
+    -- 8. Invisible Background ZTRealmDir Channel + PARTY/RAID Bonus Transport
+    resetAddonState()
+    assertEqual(NS.ShouldSuppressChannelMessage("ZTRealmDir"), true, "suppresses exact ZTRealmDir")
+    assertEqual(NS.ShouldSuppressChannelMessage("ztrealmdir"), true, "suppresses case-insensitive ztrealmdir")
+    assertEqual(NS.ShouldSuppressChannelMessage("4. ZTRealmDir"), true, "suppresses numbered ZTRealmDir channel string")
+    assertEqual(NS.ShouldSuppressChannelMessage("Trade - City"), false, "NEVER suppresses Trade - City")
+    assertEqual(NS.ShouldSuppressChannelMessage("General"), false, "NEVER suppresses General")
+
+    local removedChannels = {}
+    local addedFilters = {}
+    _G.NUM_CHAT_WINDOWS = 3
+    _G.ChatFrame1 = { _name = "ChatFrame1" }
+    _G.ChatFrame2 = { _name = "ChatFrame2" }
+    _G.ChatFrame3 = { _name = "ChatFrame3" }
+    _G.ChatFrame_RemoveChannel = function(frame, chName)
+        removedChannels[#removedChannels + 1] = { frame = frame._name, ch = chName }
+    end
+    _G.ChatFrame_AddMessageEventFilter = function(ev, fn)
+        addedFilters[ev] = fn
+    end
+
+    NS.SilenceDirectoryChannel()
+    assertEqual(#removedChannels, 3, "ChatFrame_RemoveChannel called across all ChatFrame1..NUM_CHAT_WINDOWS")
+    assertEqual(removedChannels[1].ch, "ZTRealmDir", "removed ZTRealmDir from ChatFrame1")
+    assertTrue(type(addedFilters["CHAT_MSG_CHANNEL_JOIN"]) == "function", "installed CHAT_MSG_CHANNEL_JOIN filter")
+    assertTrue(type(addedFilters["CHAT_MSG_CHANNEL_LEAVE"]) == "function", "installed CHAT_MSG_CHANNEL_LEAVE filter")
+    assertTrue(type(addedFilters["CHAT_MSG_CHANNEL_NOTICE"]) == "function", "installed CHAT_MSG_CHANNEL_NOTICE filter")
+    assertTrue(type(addedFilters["CHAT_MSG_CHANNEL_NOTICE_USER"]) == "function", "installed CHAT_MSG_CHANNEL_NOTICE_USER filter")
+    -- Test filter directly: returns true for ZTRealmDir, false for Trade - City
+    local joinFilter = addedFilters["CHAT_MSG_CHANNEL_JOIN"]
+    assertEqual(joinFilter(nil, "CHAT_MSG_CHANNEL_JOIN", "", "Player", "", "4. ZTRealmDir", "", "", 0, 4, "ZTRealmDir"), true,
+        "event filter suppresses ZTRealmDir join")
+    assertEqual(joinFilter(nil, "CHAT_MSG_CHANNEL_JOIN", "", "Player", "", "2. Trade - City", "", "", 0, 2, "Trade - City"), false,
+        "event filter allows Trade - City join")
+
+    -- Idempotency: calling SilenceDirectoryChannel again does not re-register duplicate filters
+    local filterCount = 0
+    _G.ChatFrame_AddMessageEventFilter = function() filterCount = filterCount + 1 end
+    NS.SilenceDirectoryChannel()
+    assertEqual(filterCount, 0, "SilenceDirectoryChannel installs event filters idempotently once")
+
+    -- PARTY / RAID bonus broadcast transport
+    resetMockEvents()
+    NS.ClearSendQueue()
+    _G.IsInRaid = function() return true end
+    _G.IsInGroup = function() return true end
+    NS.EnqueuePacket("DREQ:0:0", "BROADCAST", nil, "DREQ_RAID_TEST")
+    NS.FlushSendQueue()
+    local sawRaid = false
+    for i = 1, #mockState.sentMessages do
+        if mockState.sentMessages[i].chatType == "RAID" then sawRaid = true end
+    end
+    assertEqual(sawRaid, true, "BROADCAST includes RAID channel when in raid")
+
+    resetMockEvents()
+    NS.ClearSendQueue()
+    _G.IsInRaid = function() return false end
+    _G.IsInGroup = function() return true end
+    NS.EnqueuePacket("DREQ:0:0", "BROADCAST", nil, "DREQ_PARTY_TEST")
+    NS.FlushSendQueue()
+    local sawParty = false
+    for i = 1, #mockState.sentMessages do
+        if mockState.sentMessages[i].chatType == "PARTY" then sawParty = true end
+    end
+    assertEqual(sawParty, true, "BROADCAST includes PARTY channel when in party")
+    _G.IsInRaid = nil
+    _G.IsInGroup = nil
+    _G.ChatFrame_RemoveChannel = nil
+    _G.ChatFrame_AddMessageEventFilter = nil
+
+    -- 9. Multi-Key Public Key Rotation (NS.SPOTLIGHT_PUBLIC_KEYS, k<id>: prefix & unknown k99 rejection)
+    assertEqual(NS.ACTIVE_PUBLIC_KEY_ID, 1, "ACTIVE_PUBLIC_KEY_ID defaults to 1")
+    assertEqual(NS.SPOTLIGHT_PUBLIC_KEYS[1], NS.SPOTLIGHT_PUBLIC_KEY.publicKeyHex, "SPOTLIGHT_PUBLIC_KEYS[1] matches production key")
+    assertEqual(getmetatable(NS.SPOTLIGHT_PUBLIC_KEYS), false, "SPOTLIGHT_PUBLIC_KEYS metatable locked")
+    NS.SPOTLIGHT_PUBLIC_KEYS[1] = "deadbeef"
+    NS.SPOTLIGHT_PUBLIC_KEYS[99] = "deadbeef"
+    assertEqual(NS.SPOTLIGHT_PUBLIC_KEYS[1], NS.SPOTLIGHT_PUBLIC_KEY.publicKeyHex, "SPOTLIGHT_PUBLIC_KEYS ignores overwrite")
+    assertEqual(NS.SPOTLIGHT_PUBLIC_KEYS[99], nil, "SPOTLIGHT_PUBLIC_KEYS ignores arbitrary insertion")
+
+    -- k1:<sigB64> verifies cleanly; unknown k99:<sigB64> is strictly rejected!
+    local k1Ok, k1Leaf = NS.VerifySignedSpotlight("normal:horde", tonumber(v42), tonumber(exp42), entries42, "k1:" .. sig42, TEST_PUBKEY_HEX)
+    assertEqual(k1Ok, true, "k1:<sigB64> prefix verifies cleanly")
+    assertEqual(k1Leaf, 0, "k1:<sigB64> returns leaf q=0")
+    local k99Ok, k99Err = NS.VerifySignedSpotlight("normal:horde", tonumber(v42), tonumber(exp42), entries42, "k99:" .. sig42, TEST_PUBKEY_HEX)
+    assertEqual(k99Ok, false, "unknown k99:<sigB64> prefix strictly rejected")
+    assertEqual(k99Err, "unknown_key_id", "unknown k99 rejection reason is unknown_key_id")
+    -- Also verify multi-key table lookup (e.g. rotated key k2 alongside k1)
+    local k2TableOk = NS.VerifySignedSpotlight("normal:horde", tonumber(v42), tonumber(exp42), entries42, "k2:" .. sig42, {
+        [1] = NS.SPOTLIGHT_PUBLIC_KEY.publicKeyHex,
+        [2] = TEST_PUBKEY_HEX,
+    })
+    assertEqual(k2TableOk, true, "rotated k2:<sigB64> resolves key 2 from multi-key table")
+    local bareTableOk = NS.VerifySignedSpotlight("normal:horde", tonumber(v42), tonumber(exp42), entries42, sig42, {
+        [1] = NS.SPOTLIGHT_PUBLIC_KEY.publicKeyHex,
+        [2] = TEST_PUBKEY_HEX,
+    })
+    assertEqual(bareTableOk, true, "bare <sigB64> falls back cleanly across registered keys")
+
+    -- 10. /pd spotpaste Multi-Line Ctrl+V Modal (accepts 3,500+ char NIST PQC blob, Verify & Broadcast!)
+    resetAddonState()
+    mockState.playerName = "Zertier"
+    local fModal = NS.BuildUI(true)
+    assertTrue(fModal.spotPasteModal ~= nil, "spotPasteModal exists on UI frame")
+    assertTrue(fModal.spotPasteBox ~= nil, "spotPasteBox exists on UI frame")
+    assertTrue(fModal.spotPasteApplyBtn ~= nil, "spotPasteApplyBtn exists on UI frame")
+    assertTrue(fModal.spotPasteStatus ~= nil, "spotPasteStatus exists on UI frame")
+    assertTrue(fModal.adminSpotPasteBtn ~= nil, "Admin panel has Paste PQC Blob button")
+    assertEqual(fModal.spotPasteModal:IsShown(), false, "spotPasteModal hidden initially")
+    assertEqual(fModal.spotPasteBox._multiLine, true, "spotPasteBox has multi-line enabled")
+    assertEqual(fModal.spotPasteBox._maxLetters, 0, "spotPasteBox has unlimited maxLetters (0)")
+
+    -- Open via /pd spotpaste
+    local spOk = NS.HandleSlashCommand("spotpaste", TEST_PUBKEY_HEX)
+    assertEqual(spOk, true, "/pd spotpaste succeeded")
+    assertEqual(fModal.spotPasteModal:IsShown(), true, "/pd spotpaste opened f.spotPasteModal")
+
+    -- Paste full 3,500+ char NIST PQC blob (with k1: prefix and wrapped newline!) and click Verify & Broadcast
+    local k1BlobV45 = v45 .. "|" .. exp45 .. "|k1:" .. sig45 .. "|" .. entries45
+    assertTrue(#k1BlobV45 > 3500, "full NIST PQC blob exceeds 3,500 chars (" .. #k1BlobV45 .. " chars)")
+    fModal.spotPasteBox:SetText(k1BlobV45:sub(1, 1200) .. "\n" .. k1BlobV45:sub(1201))
+    assertTrue(fModal.spotPasteStatus:GetText():find("chars ready", 1, true) ~= nil, "live char counter updated on paste")
+
+    resetMockEvents()
+    NS.ClearSendQueue()
+    fModal.spotPasteApplyBtn:Click("LeftButton")
+    assertEqual(NS.GetActiveShard().spotVersion, 45, "spotPasteApplyBtn verified & committed v45")
+    assertEqual(NS.GetActiveMainSpotlights()[1].player, "Thrall-ForeverNormal", "spotPasteApplyBtn updated Main Spotlight #1")
+    assertTrue(NS.GetSendQueueLength() >= 10, "spotPasteApplyBtn queued SPOTSC broadcast chunks")
+    NS.FlushSendQueue()
+    assertTrue(#mockState.sentMessages >= 10, "spotPasteApplyBtn flushed SPOTSC broadcast packets")
+    assertEqual(fModal.spotPasteBox:GetText(), "", "spotPasteBox cleared after successful broadcast")
+    assertTrue(fModal.spotPasteStatus:GetText():find("Verified v45", 1, true) ~= nil, "spotPasteStatus shows Verified v45")
+
+    -- 11. Zero-Noise Version Check piggybacked on HB: (NS.CompareSemVer, HasUpdateAvailable, subtle header indicator)
+    resetAddonState()
+    local fVer = NS.BuildUI(true)
+    fVer:Show()
+    assertEqual(NS.CompareSemVer("0.9.0", "0.8.0"), 1, "0.9.0 > 0.8.0")
+    assertEqual(NS.CompareSemVer("0.8.0", "0.8.0"), 0, "0.8.0 == 0.8.0")
+    assertEqual(NS.CompareSemVer("0.7.0", "0.8.0"), -1, "0.7.0 < 0.8.0")
+    assertEqual(NS.CompareSemVer("0.10.0", "0.9.0"), 1, "numeric compare 0.10.0 > 0.9.0")
+    assertEqual(NS.HasUpdateAvailable(), false, "no update initially")
+    assertEqual(fVer.versionText:GetText():find("Update:", 1, true), nil, "header versionText has no Update tag initially")
+
+    resetMockEvents()
+    -- Older (0.7.0) and same (0.8.0) peer HB versions MUST NOT trigger update available
+    NS.HandleAddonMessage(NS.PREFIX, "HB:1454:0.5000:0.5000:abcd1234:1:0.7.0", "CHANNEL", "Oldpeer-ForeverNormal")
+    NS.HandleAddonMessage(NS.PREFIX, "HB:1454:0.5000:0.5000:abcd1234:1:0.8.0", "CHANNEL", "Samepeer-ForeverNormal")
+    assertEqual(NS.HasUpdateAvailable(), false, "0.7.0 and 0.8.0 do NOT trigger update available")
+    assertEqual(NS.GetLatestSeenVersion(), "0.8.0", "latestSeenVersion stays 0.8.0")
+    assertEqual(fVer.versionText:GetText():find("Update:", 1, true), nil, "header versionText still has no Update tag")
+    assertEqual(#mockState.chatMessages, 0, "zero chat spam on older/same versions")
+
+    -- Newer peer version (0.9.0) triggers HasUpdateAvailable() & updates header versionText with ZERO chat spam!
+    NS.HandleAddonMessage(NS.PREFIX, "HB:1454:0.5000:0.5000:abcd1234:1:0.9.0", "CHANNEL", "Newpeer-ForeverNormal")
+    assertEqual(NS.HasUpdateAvailable(), true, "0.9.0 triggers HasUpdateAvailable() == true")
+    assertEqual(NS.GetLatestSeenVersion(), "0.9.0", "GetLatestSeenVersion() == 0.9.0")
+    assertEqual(fVer.versionText:GetText(), "|cffffd100v0.8.0 (Update: v0.9.0)|r", "header versionText displays subtle gold update indicator")
+    assertEqual(#mockState.chatMessages, 0, "ZERO chat spam when newer version detected")
+end)
+
 -- ============================================================================
 -- Summary
 -- ============================================================================
-print(string.format("\nProfDir v0.7.0 Test Summary: %d passed, %d failed", passed, failed))
+print(string.format("\nZT-realm-dir v0.8.0 Test Summary: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
 end

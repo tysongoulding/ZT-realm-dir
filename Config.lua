@@ -3,9 +3,9 @@ if type(NS) ~= "table" then
     NS = {}
 end
 
-NS.ADDON_NAME = ADDON_NAME or "ProfDir"
-NS.VERSION = "0.7.0"
-NS.PREFIX = "PROFDIR"
+NS.ADDON_NAME = ADDON_NAME or "ZT-realm-dir"
+NS.VERSION = "0.8.0"
+NS.PREFIX = "ZTRDIR"
 
 NS.QUALITY_COLORS = {
     [0] = "9d9d9d",
@@ -18,7 +18,11 @@ NS.QUALITY_COLORS = {
 NS.HEARTBEAT_INTERVAL = 300
 NS.SEND_QUEUE_INTERVAL = 0.35
 NS.REQ_DEBOUNCE_WINDOW = 120
-NS.CUSTOM_CHANNEL_NAME = "ProfDirectory"
+NS.DREQ_DEBOUNCE_WINDOW = 60
+NS.SENDER_DEBOUNCE_WINDOW = 60
+NS.MAX_RELAY_CRAFTERS = 25
+NS.MAX_SEND_QUEUE = 120
+NS.CUSTOM_CHANNEL_NAME = "ZTRealmDir"
 NS.ONLINE_WINDOW = 600
 NS.TRADE_WINDOW = 1200
 NS.MAX_PACKET_LEN = 200
@@ -234,7 +238,7 @@ end
 -- Strict local per-shard admin whitelist across all 8 ServerType x Faction shards.
 -- Replace placeholder character-realm keys with your exact normalized WoW: Forever
 -- character names (lowercase, realm spaces stripped) before deploying in-game.
--- Never stored in _G or ProfDirDB.
+-- Never stored in _G or ZTRealmDirDB.
 local RAW_ADMINS_BY_SHARD = {
     ["normal:alliance"] = {
         ["adminnormala-forevernormal"] = true,
@@ -292,10 +296,43 @@ NS.SPOTLIGHT_PUBLIC_KEY = setmetatable({}, {
     __metatable = false,
 })
 
--- Flip to true to reject unsigned SPOT:/SPOTC: packets even from shard admin senders.
--- When false, unsigned admin spotlights remain accepted for backward compatibility,
--- while SPOTSC: signed spotlights are accepted from any peer with a valid LMS signature.
-NS.REQUIRE_SIGNED_SPOTLIGHTS = false
+-- Multi-key rotation registry (strictly read-only). Append key ID 2, 3, ... for
+-- zero-downtime NIST SP 800-208 LMS key rotation while older signed blobs expire.
+local RAW_SPOTLIGHT_PUBLIC_KEYS = {
+    [1] = "00000006000000032a7bb983e366bca81198e68ef5a6b120a055f0e4f8841bf70b28a0b904c1a2ec3eb6687cc64be300d3d7ef6b1f72065e",
+}
+
+NS.ACTIVE_PUBLIC_KEY_ID = 1
+
+NS.SPOTLIGHT_PUBLIC_KEYS = setmetatable({}, {
+    __index = RAW_SPOTLIGHT_PUBLIC_KEYS,
+    __newindex = function() end,
+    __metatable = false,
+})
+
+function NS.GetSpotlightPublicKey(keyId)
+    local id = tonumber(keyId)
+    if not id then
+        return nil
+    end
+    return RAW_SPOTLIGHT_PUBLIC_KEYS[id]
+end
+
+function NS.GetSpotlightPublicKeyIds()
+    local ids = {}
+    for k in pairs(RAW_SPOTLIGHT_PUBLIC_KEYS) do
+        if type(k) == "number" then
+            ids[#ids + 1] = k
+        end
+    end
+    table.sort(ids)
+    return ids
+end
+
+-- Production default (true): strictly reject unsigned SPOT:/SPOTC: packets even from
+-- shard admin senders; ONLY accept NIST SP 800-208 Post-Quantum signed Spotlights
+-- (SPOTSC: / /ztrd spot signed). Flip to false only for local legacy testing.
+NS.REQUIRE_SIGNED_SPOTLIGHTS = true
 
 function NS.IsAdmin(name, shardKey)
     local norm = NS.NormalizeName(name)

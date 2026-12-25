@@ -1,0 +1,7 @@
+package-as: ZT-realm-dir
+
+ignore:
+  - tests
+  - .github
+  - .gitignore
+  - .pkgmeta

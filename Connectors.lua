@@ -3,7 +3,7 @@ if type(NS) ~= "table" then
     NS = {}
 end
 
-local CALLER_ID = "ProfDir"
+local CALLER_ID = "ZT-realm-dir"
 
 local ICON_GOLD = "|TInterface\\MoneyFrame\\UI-GoldIcon:11:11:2:0|t"
 local ICON_SILVER = "|TInterface\\MoneyFrame\\UI-SilverIcon:11:11:2:0|t"
@@ -13,7 +13,7 @@ local ICON_QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
 local DEFAULT_SETTINGS = {
     enableAuctionator = true,
     showAuctionatorPrices = true,
-    shoppingListPrefix = "ProfDir: ",
+    shoppingListPrefix = "ZT-realm-dir: ",
     enableTooltips = true,
     showMinimap = true,
     autoJoinChannel = true,
@@ -25,13 +25,13 @@ local DEFAULT_SETTINGS = {
 -- ============================================================================
 
 local function getSettings()
-    if type(ProfDirDB) ~= "table" then
-        ProfDirDB = {}
+    if type(ZTRealmDirDB) ~= "table" then
+        ZTRealmDirDB = {}
     end
-    if type(ProfDirDB.settings) ~= "table" then
-        ProfDirDB.settings = {}
+    if type(ZTRealmDirDB.settings) ~= "table" then
+        ZTRealmDirDB.settings = {}
     end
-    local s = ProfDirDB.settings
+    local s = ZTRealmDirDB.settings
     for k, defaultVal in pairs(DEFAULT_SETTINGS) do
         if s[k] == nil then
             s[k] = defaultVal
@@ -328,7 +328,7 @@ function NS.CreateAuctionatorShoppingList(recipe)
     end
 
     local s = getSettings()
-    local prefix = type(s.shoppingListPrefix) == "string" and s.shoppingListPrefix or "ProfDir: "
+    local prefix = type(s.shoppingListPrefix) == "string" and s.shoppingListPrefix or "ZT-realm-dir: "
     local listName = prefix .. recipe.name
 
     local terms = {}
@@ -554,7 +554,7 @@ function NS.ShowRecipeTooltip(owner, recipe, pricing)
     if type(GameTooltip.AddLine) == "function" then
         GameTooltip:AddLine(" ")
         local profLabel = (prof ~= "") and prof or "Crafting"
-        GameTooltip:AddLine(string.format("|cffffd100ProfDir:|r %s (Lv %d)", profLabel, effLevel), 0.80, 0.84, 0.90)
+        GameTooltip:AddLine(string.format("|cffffd100ZT-realm-dir:|r %s (Lv %d)", profLabel, effLevel), 0.80, 0.84, 0.90)
 
         if s.showAuctionatorPrices ~= false and NS.IsAuctionatorEnabled() then
             local p = pricing or NS.CalculateRecipePricing(recipe)

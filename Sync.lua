@@ -3,22 +3,39 @@ if type(NS) ~= "table" then
     NS = {}
 end
 
-local PREFIX = NS.PREFIX or "PROFDIR"
+local PREFIX = NS.PREFIX or "ZTRDIR"
 local MAX_PACKET_LEN = NS.MAX_PACKET_LEN or 200
 local SEND_QUEUE_INTERVAL = NS.SEND_QUEUE_INTERVAL or 0.35
 local REQ_DEBOUNCE_WINDOW = NS.REQ_DEBOUNCE_WINDOW or 120
+local DREQ_DEBOUNCE_WINDOW = NS.DREQ_DEBOUNCE_WINDOW or 60
+local SENDER_DEBOUNCE_WINDOW = NS.SENDER_DEBOUNCE_WINDOW or 60
+local MAX_RELAY_CRAFTERS = NS.MAX_RELAY_CRAFTERS or 25
+local MAX_SEND_QUEUE = NS.MAX_SEND_QUEUE or 120
+local ACTIVE_PEER_TTL = 1200
 
 local prefixRegistered = false
+local channelFiltersInstalled = false
 local heartbeatTicker = nil
+local heartbeatTimerHandle = nil
+local loginDreqTimerHandle = nil
 local sendQueueTicker = nil
 local sendQueue = {}
 local sendQueueKeys = {}
 local lastReqSentAt = 0
+local lastDreqSentAt = 0
 local requestedHashByPeer = {}
 local spotChunkBuffers = {}
 local signedSpotChunkBuffers = {}
 local lastSpotRelayByPeer = {}
 local lastSpotRelayVerByPeer = {}
+local activePeersSeen = {}
+local lastIncomingDreqBySender = {}
+local lastIncomingReqBySender = {}
+local lastIncomingNeedBySender = {}
+local pendingDirectoryReplies = {}
+local guildRelayedSpotVersion = {}
+local pendingGuildSpotRelay = nil
+local latestSeenVersion = nil
 
 local function trim(str)
     if NS.Trim then
@@ -48,10 +65,50 @@ end
 
 local function printSyncMsg(text)
     if type(DEFAULT_CHAT_FRAME) == "table" and type(DEFAULT_CHAT_FRAME.AddMessage) == "function" then
-        DEFAULT_CHAT_FRAME:AddMessage("|cffffd100[ProfDir]|r " .. tostring(text))
+        DEFAULT_CHAT_FRAME:AddMessage("|cff33ccff[ZT-realm-dir]|r " .. tostring(text))
     elseif type(print) == "function" then
-        print("[ProfDir] " .. tostring(text))
+        print("[ZT-realm-dir] " .. tostring(text))
     end
+end
+
+local function parseSemVer(v)
+    if type(v) ~= "string" then
+        return nil
+    end
+    local cleaned = trim(v):gsub("^[vV]", "")
+    local maj, min, pat = cleaned:match("^(%d+)%.(%d+)%.(%d+)$")
+    if not maj then
+        maj, min = cleaned:match("^(%d+)%.(%d+)$")
+        pat = "0"
+    end
+    if not maj then
+        return nil
+    end
+    local n1, n2, n3 = tonumber(maj), tonumber(min), tonumber(pat)
+    return n1, n2, n3, string.format("%d.%d.%d", n1, n2, n3)
+end
+
+function NS.CompareSemVer(a, b)
+    local a1, a2, a3 = parseSemVer(a)
+    local b1, b2, b3 = parseSemVer(b)
+    if not a1 or not b1 then
+        return 0
+    end
+    if a1 ~= b1 then return (a1 > b1) and 1 or -1 end
+    if a2 ~= b2 then return (a2 > b2) and 1 or -1 end
+    if a3 ~= b3 then return (a3 > b3) and 1 or -1 end
+    return 0
+end
+
+function NS.GetLatestSeenVersion()
+    return latestSeenVersion or NS.VERSION or "0.8.0"
+end
+
+function NS.HasUpdateAvailable()
+    if not latestSeenVersion then
+        return false
+    end
+    return NS.CompareSemVer(latestSeenVersion, NS.VERSION or "0.8.0") > 0
 end
 
 local function sanitizeWireText(str, forbidPattern)
@@ -138,96 +195,96 @@ local function ensureShardStructure(shard, shardKey)
 end
 
 function NS.EnsureCharDB()
-    if type(ProfDirCharDB) ~= "table" then
-        ProfDirCharDB = {}
+    if type(ZTRealmDirCharDB) ~= "table" then
+        ZTRealmDirCharDB = {}
     end
-    if type(ProfDirCharDB.professions) ~= "table" then
-        ProfDirCharDB.professions = {}
+    if type(ZTRealmDirCharDB.professions) ~= "table" then
+        ZTRealmDirCharDB.professions = {}
     end
-    if type(ProfDirCharDB.linkedRecipes) ~= "table" then
-        ProfDirCharDB.linkedRecipes = {}
+    if type(ZTRealmDirCharDB.linkedRecipes) ~= "table" then
+        ZTRealmDirCharDB.linkedRecipes = {}
     end
-    if type(ProfDirCharDB.catalogHash) ~= "string" then
-        ProfDirCharDB.catalogHash = ""
+    if type(ZTRealmDirCharDB.catalogHash) ~= "string" then
+        ZTRealmDirCharDB.catalogHash = ""
     end
-    if type(ProfDirCharDB.catalogRev) ~= "number" then
-        ProfDirCharDB.catalogRev = 0
+    if type(ZTRealmDirCharDB.catalogRev) ~= "number" then
+        ZTRealmDirCharDB.catalogRev = 0
     end
-    if type(ProfDirCharDB.lastFullScan) ~= "number" then
-        ProfDirCharDB.lastFullScan = 0
+    if type(ZTRealmDirCharDB.lastFullScan) ~= "number" then
+        ZTRealmDirCharDB.lastFullScan = 0
     end
-    if type(ProfDirCharDB.tips) ~= "table" then
-        ProfDirCharDB.tips = {}
+    if type(ZTRealmDirCharDB.tips) ~= "table" then
+        ZTRealmDirCharDB.tips = {}
     end
-    if type(ProfDirCharDB.pendingTipReports) ~= "table" then
-        ProfDirCharDB.pendingTipReports = {}
+    if type(ZTRealmDirCharDB.pendingTipReports) ~= "table" then
+        ZTRealmDirCharDB.pendingTipReports = {}
     end
-    if type(ProfDirCharDB.nextTipId) ~= "number" or ProfDirCharDB.nextTipId < 1 then
-        ProfDirCharDB.nextTipId = 1
+    if type(ZTRealmDirCharDB.nextTipId) ~= "number" or ZTRealmDirCharDB.nextTipId < 1 then
+        ZTRealmDirCharDB.nextTipId = 1
     end
-    if type(ProfDirCharDB.createdByRecipe) ~= "table" then
-        ProfDirCharDB.createdByRecipe = {}
+    if type(ZTRealmDirCharDB.createdByRecipe) ~= "table" then
+        ZTRealmDirCharDB.createdByRecipe = {}
     end
-    if type(ProfDirCharDB.craftedLog) ~= "table" then
-        ProfDirCharDB.craftedLog = {}
+    if type(ZTRealmDirCharDB.craftedLog) ~= "table" then
+        ZTRealmDirCharDB.craftedLog = {}
     end
-    return ProfDirCharDB
+    return ZTRealmDirCharDB
 end
 
 function NS.GetActiveShard(shardKey)
-    if type(ProfDirDB) ~= "table" then
-        ProfDirDB = {}
+    if type(ZTRealmDirDB) ~= "table" then
+        ZTRealmDirDB = {}
     end
-    if type(ProfDirDB.shards) ~= "table" then
-        ProfDirDB.shards = {}
+    if type(ZTRealmDirDB.shards) ~= "table" then
+        ZTRealmDirDB.shards = {}
     end
     local key = shardKey or (NS.GetShardKey and NS.GetShardKey()) or "normal:horde"
-    local shard = ProfDirDB.shards[key]
+    local shard = ZTRealmDirDB.shards[key]
     if type(shard) ~= "table" then
         shard = {}
-        ProfDirDB.shards[key] = shard
+        ZTRealmDirDB.shards[key] = shard
     end
     return ensureShardStructure(shard, key), key
 end
 
 function NS.EnsureDB()
-    if type(ProfDirDB) ~= "table" then
-        ProfDirDB = {}
+    if type(ZTRealmDirDB) ~= "table" then
+        ZTRealmDirDB = {}
     end
-    if type(ProfDirDB.shards) ~= "table" then
-        ProfDirDB.shards = {}
+    if type(ZTRealmDirDB.shards) ~= "table" then
+        ZTRealmDirDB.shards = {}
     end
-    if type(ProfDirDB.exportedSnapshots) ~= "table" then
-        ProfDirDB.exportedSnapshots = {}
+    if type(ZTRealmDirDB.exportedSnapshots) ~= "table" then
+        ZTRealmDirDB.exportedSnapshots = {}
     end
-    if type(ProfDirDB.settings) ~= "table" then
-        ProfDirDB.settings = {}
+    if type(ZTRealmDirDB.settings) ~= "table" then
+        ZTRealmDirDB.settings = {}
     end
-    if ProfDirDB.settings.autoJoinChannel == nil then
-        ProfDirDB.settings.autoJoinChannel = true
+    if ZTRealmDirDB.settings.autoJoinChannel == nil then
+        ZTRealmDirDB.settings.autoJoinChannel = true
     end
-    if ProfDirDB.settings.parseTradeChat == nil then
-        ProfDirDB.settings.parseTradeChat = true
+    if ZTRealmDirDB.settings.parseTradeChat == nil then
+        ZTRealmDirDB.settings.parseTradeChat = true
     end
-    if ProfDirDB.settings.enableAuctionator == nil then
-        ProfDirDB.settings.enableAuctionator = true
+    if ZTRealmDirDB.settings.enableAuctionator == nil then
+        ZTRealmDirDB.settings.enableAuctionator = true
     end
-    if ProfDirDB.settings.showAuctionatorPrices == nil then
-        ProfDirDB.settings.showAuctionatorPrices = true
+    if ZTRealmDirDB.settings.showAuctionatorPrices == nil then
+        ZTRealmDirDB.settings.showAuctionatorPrices = true
     end
-    if ProfDirDB.settings.shoppingListPrefix == nil then
-        ProfDirDB.settings.shoppingListPrefix = "ProfDir: "
+    if ZTRealmDirDB.settings.shoppingListPrefix == nil then
+        ZTRealmDirDB.settings.shoppingListPrefix = "ZT-realm-dir: "
     end
-    if ProfDirDB.settings.enableTooltips == nil then
-        ProfDirDB.settings.enableTooltips = true
+    if ZTRealmDirDB.settings.enableTooltips == nil then
+        ZTRealmDirDB.settings.enableTooltips = true
     end
-    if ProfDirDB.settings.showMinimap == nil then
-        ProfDirDB.settings.showMinimap = true
+    if ZTRealmDirDB.settings.showMinimap == nil then
+        ZTRealmDirDB.settings.showMinimap = true
     end
 
     NS.EnsureCharDB()
     NS.GetActiveShard()
-    return ProfDirDB
+    return ZTRealmDirDB
 end
 
 -- ============================================================================
@@ -277,6 +334,61 @@ local function ensureQueueTicker()
     end
 end
 
+local function scheduleCancellableTimer(delaySeconds, callback)
+    local handle = {
+        cancelled = false,
+        delay = delaySeconds,
+        timer = nil,
+    }
+    local function wrapped()
+        if handle.cancelled then
+            return
+        end
+        callback()
+    end
+    if type(C_Timer) == "table" then
+        if type(C_Timer.NewTimer) == "function" then
+            handle.timer = C_Timer.NewTimer(delaySeconds, wrapped)
+        elseif type(C_Timer.After) == "function" then
+            handle.timer = C_Timer.After(delaySeconds, wrapped)
+        end
+    end
+    return handle
+end
+
+local function cancelTimerHandle(handle)
+    if type(handle) ~= "table" then
+        return
+    end
+    handle.cancelled = true
+    if type(handle.timer) == "table" and type(handle.timer.Cancel) == "function" then
+        pcall(handle.timer.Cancel, handle.timer)
+    end
+end
+
+local function isHighPriorityPayload(payload)
+    if type(payload) ~= "string" then
+        return false
+    end
+    if payload == "BYE:" then
+        return true
+    end
+    if payload:sub(1, 3) == "HB:" then
+        return true
+    end
+    if payload:sub(1, 7) == "DCLAIM:" then
+        return true
+    end
+    return false
+end
+
+local function reindexSendQueueKeys()
+    sendQueueKeys = {}
+    for i = 1, #sendQueue do
+        sendQueueKeys[sendQueue[i].key] = i
+    end
+end
+
 local function enqueueSingle(payload, chatType, target, dedupeKey)
     if type(payload) ~= "string" or payload == "" then
         return false
@@ -291,14 +403,43 @@ local function enqueueSingle(payload, chatType, target, dedupeKey)
         return true
     end
 
-    local idx = #sendQueue + 1
-    sendQueue[idx] = {
+    local highPrio = isHighPriorityPayload(payload)
+    local maxQ = NS.MAX_SEND_QUEUE or MAX_SEND_QUEUE
+    if #sendQueue >= maxQ then
+        if not highPrio then
+            -- Gracefully shed excess low-priority relay packets when saturated
+            return false
+        end
+        local evictIdx = nil
+        for i = #sendQueue, 1, -1 do
+            if not isHighPriorityPayload(sendQueue[i].payload) then
+                evictIdx = i
+                break
+            end
+        end
+        if evictIdx then
+            table.remove(sendQueue, evictIdx)
+            reindexSendQueueKeys()
+        else
+            table.remove(sendQueue, 1)
+            reindexSendQueueKeys()
+        end
+    end
+
+    local item = {
         key = key,
         payload = payload,
         chatType = chatType,
         target = target,
     }
-    sendQueueKeys[key] = idx
+    if payload:sub(1, 7) == "DCLAIM:" then
+        table.insert(sendQueue, 1, item)
+        reindexSendQueueKeys()
+    else
+        local idx = #sendQueue + 1
+        sendQueue[idx] = item
+        sendQueueKeys[key] = idx
+    end
     ensureQueueTicker()
     return true
 end
@@ -315,6 +456,15 @@ function NS.EnqueuePacket(payload, chatType, target, dedupeKey)
         local queuedAny = false
         if type(IsInGuild) == "function" and IsInGuild() then
             if enqueueSingle(payload, "GUILD", nil, dedupeKey) then
+                queuedAny = true
+            end
+        end
+        if type(IsInRaid) == "function" and IsInRaid() then
+            if enqueueSingle(payload, "RAID", nil, dedupeKey) then
+                queuedAny = true
+            end
+        elseif type(IsInGroup) == "function" and IsInGroup() then
+            if enqueueSingle(payload, "PARTY", nil, dedupeKey) then
                 queuedAny = true
             end
         end
@@ -372,11 +522,35 @@ function NS.ResetSyncRuntime()
     sendQueue = {}
     sendQueueKeys = {}
     lastReqSentAt = 0
+    lastDreqSentAt = 0
     requestedHashByPeer = {}
     spotChunkBuffers = {}
     signedSpotChunkBuffers = {}
     lastSpotRelayByPeer = {}
     lastSpotRelayVerByPeer = {}
+    activePeersSeen = {}
+    lastIncomingDreqBySender = {}
+    lastIncomingReqBySender = {}
+    lastIncomingNeedBySender = {}
+    for k, entry in pairs(pendingDirectoryReplies) do
+        cancelTimerHandle(entry.timer)
+        pendingDirectoryReplies[k] = nil
+    end
+    guildRelayedSpotVersion = {}
+    if pendingGuildSpotRelay then
+        cancelTimerHandle(pendingGuildSpotRelay.timer)
+        pendingGuildSpotRelay = nil
+    end
+    if heartbeatTimerHandle then
+        cancelTimerHandle(heartbeatTimerHandle)
+        heartbeatTimerHandle = nil
+    end
+    if loginDreqTimerHandle then
+        cancelTimerHandle(loginDreqTimerHandle)
+        loginDreqTimerHandle = nil
+    end
+    channelFiltersInstalled = false
+    latestSeenVersion = nil
     NS.lastScanSummary = nil
     if type(NS.ResetTipsRuntime) == "function" then
         NS.ResetTipsRuntime()
@@ -388,10 +562,60 @@ function NS.SendPacket(payload, dedupeKey)
     return NS.EnqueuePacket(payload, "BROADCAST", nil, dedupeKey)
 end
 
+function NS.ShouldSuppressChannelMessage(channelName)
+    if type(channelName) ~= "string" or channelName == "" then
+        return false
+    end
+    local target = (NS.CUSTOM_CHANNEL_NAME or "ZTRealmDir"):lower()
+    local cleaned = trim(channelName):lower()
+    if cleaned == target then
+        return true
+    end
+    local afterNum = cleaned:match("^%d+%.%s*(.+)$")
+    if afterNum and afterNum == target then
+        return true
+    end
+    return false
+end
+
+local function directoryChannelEventFilter(_, _, _, _, _, channelString, _, _, _, _, channelBaseName)
+    if NS.ShouldSuppressChannelMessage(channelBaseName) or NS.ShouldSuppressChannelMessage(channelString) then
+        return true
+    end
+    return false
+end
+
+function NS.SilenceDirectoryChannel()
+    local chName = NS.CUSTOM_CHANNEL_NAME or "ZTRealmDir"
+    if type(ChatFrame_RemoveChannel) == "function" then
+        local numWindows = tonumber(NUM_CHAT_WINDOWS) or 10
+        for i = 1, numWindows do
+            local cf = _G["ChatFrame" .. tostring(i)]
+            if cf then
+                pcall(ChatFrame_RemoveChannel, cf, chName)
+            end
+        end
+    end
+    if not channelFiltersInstalled and type(ChatFrame_AddMessageEventFilter) == "function" then
+        local filterEvents = {
+            "CHAT_MSG_CHANNEL_JOIN",
+            "CHAT_MSG_CHANNEL_LEAVE",
+            "CHAT_MSG_CHANNEL_NOTICE",
+            "CHAT_MSG_CHANNEL_NOTICE_USER",
+        }
+        for i = 1, #filterEvents do
+            pcall(ChatFrame_AddMessageEventFilter, filterEvents[i], directoryChannelEventFilter)
+        end
+        channelFiltersInstalled = true
+    end
+    return true
+end
+
 function NS.JoinDirectoryChannel()
     if type(GetChannelName) == "function" then
         local existingId = GetChannelName(NS.CUSTOM_CHANNEL_NAME)
         if type(existingId) == "number" and existingId > 0 then
+            NS.SilenceDirectoryChannel()
             return existingId, true
         end
     end
@@ -401,8 +625,11 @@ function NS.JoinDirectoryChannel()
     elseif type(JoinChannelByName) == "function" then
         JoinChannelByName(NS.CUSTOM_CHANNEL_NAME)
     else
+        NS.SilenceDirectoryChannel()
         return nil, false
     end
+
+    NS.SilenceDirectoryChannel()
 
     if type(GetChannelName) == "function" then
         local channelId = GetChannelName(NS.CUSTOM_CHANNEL_NAME)
@@ -688,10 +915,10 @@ function NS.GetPlayerCraftingProfessions()
         end
     end)
 
-    -- 4. Cached non-gathering professions already scanned in ProfDirCharDB.professions
+    -- 4. Cached non-gathering professions already scanned in ZTRealmDirCharDB.professions
     pcall(function()
-        if type(ProfDirCharDB) == "table" and type(ProfDirCharDB.professions) == "table" then
-            for profName, profData in pairs(ProfDirCharDB.professions) do
+        if type(ZTRealmDirCharDB) == "table" and type(ZTRealmDirCharDB.professions) == "table" then
+            for profName, profData in pairs(ZTRealmDirCharDB.professions) do
                 if type(profData) == "table" then
                     recordProfession(profName, profData.rank or 0, profData.maxRank or 0)
                 end
@@ -1065,6 +1292,8 @@ function NS.HydrateLocalCatalogToShard()
     local now = nowTime()
 
     rec.source = "addon"
+    rec.localOnly = nil
+    rec.tradeExpired = nil
     rec.online = true
     rec.zoneID = mapID
     rec.x = x
@@ -1242,7 +1471,7 @@ function NS.SendHeartbeat(immediate)
     local mapID, x, y = NS.GetPlayerLocation()
     local rev = charDB.catalogRev or 0
 
-    local payload = string.format("HB:%d:%.4f:%.4f:%s:%d", mapID, x, y, hash or "", rev)
+    local payload = string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev, tostring(NS.VERSION or "0.8.0"))
     NS.EnqueuePacket(payload, "BROADCAST", nil, "HB")
     if immediate then
         NS.FlushSendQueue()
@@ -1264,6 +1493,13 @@ function NS.SendLogout()
     local sent = false
     if type(IsInGuild) == "function" and IsInGuild() then
         rawSendAddonMessage(payload, "GUILD")
+        sent = true
+    end
+    if type(IsInRaid) == "function" and IsInRaid() then
+        rawSendAddonMessage(payload, "RAID")
+        sent = true
+    elseif type(IsInGroup) == "function" and IsInGroup() then
+        rawSendAddonMessage(payload, "PARTY")
         sent = true
     end
     if type(GetChannelName) == "function" then
@@ -1374,7 +1610,7 @@ local function commitScannedProfession(profName, scannedRecipes, forceBroadcast)
     local queued = queueCatalogEntries(changed, "BROADCAST", nil)
     -- Also push updated HB with new hash
     local mapID, x, y = NS.GetPlayerLocation()
-    NS.EnqueuePacket(string.format("HB:%d:%.4f:%.4f:%s:%d", mapID, x, y, newHash, charDB.catalogRev), "BROADCAST", nil, "HB")
+    NS.EnqueuePacket(string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, newHash, charDB.catalogRev, tostring(NS.VERSION or "0.8.0")), "BROADCAST", nil, "HB")
 
     printSyncMsg(scanSummary)
     if type(NS.RefreshMyProfessionButtons) == "function" then
@@ -1734,7 +1970,7 @@ function NS.LinkRecipe(recipeInput, profession, reagentsInput)
     -- Push compact delta for this recipe + updated HB
     queueCatalogEntries({ [cleanName] = entry }, "BROADCAST", nil)
     local mapID, x, y = NS.GetPlayerLocation()
-    NS.EnqueuePacket(string.format("HB:%d:%.4f:%.4f:%s:%d", mapID, x, y, newHash, charDB.catalogRev), "BROADCAST", nil, "HB")
+    NS.EnqueuePacket(string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, newHash, charDB.catalogRev, tostring(NS.VERSION or "0.8.0")), "BROADCAST", nil, "HB")
 
     notifyUpdated()
     return true, entry
@@ -1771,7 +2007,7 @@ function NS.UnlinkRecipe(recipeKey)
     charDB.catalogHash = newHash
 
     local mapID, x, y = NS.GetPlayerLocation()
-    NS.EnqueuePacket(string.format("HB:%d:%.4f:%.4f:%s:%d", mapID, x, y, newHash, charDB.catalogRev), "BROADCAST", nil, "HB")
+    NS.EnqueuePacket(string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, newHash, charDB.catalogRev, tostring(NS.VERSION or "0.8.0")), "BROADCAST", nil, "HB")
 
     notifyUpdated()
     return true, foundKey
@@ -1895,14 +2131,20 @@ end
 function NS.PruneExpiredTradeCrafters(now)
     local shard = NS.GetActiveShard()
     local currentTime = now or nowTime()
-    local pruned = 0
+    local updated = 0
 
-    for normName, rec in pairs(shard.crafters) do
+    -- Persistent & user-locked Trade crafters: NEVER delete source == "trade" records!
+    -- Mark expired entries offline (tradeExpired = true) while preserving their full record locally.
+    for _, rec in pairs(shard.crafters) do
         if type(rec) == "table" and rec.source == "trade" then
+            rec.localOnly = true
             local age = currentTime - (rec.tradeSeen or 0)
             if age > NS.TRADE_WINDOW then
-                shard.crafters[normName] = nil
-                pruned = pruned + 1
+                if rec.online ~= false or rec.tradeExpired ~= true then
+                    rec.online = false
+                    rec.tradeExpired = true
+                    updated = updated + 1
+                end
             end
         end
     end
@@ -1911,14 +2153,14 @@ function NS.PruneExpiredTradeCrafters(now)
         local bExp = tonumber(shard.signedSpotBlob.expires) or 0
         if bExp > 0 and bExp <= currentTime then
             shard.signedSpotBlob = nil
-            pruned = pruned + 1
+            updated = updated + 1
         end
     end
 
-    if pruned > 0 then
+    if updated > 0 then
         notifyUpdated()
     end
-    return pruned
+    return updated
 end
 
 function NS.ParseTradeMessage(msg, sender, channelName, now)
@@ -1973,7 +2215,10 @@ function NS.ParseTradeMessage(msg, sender, channelName, now)
 
     local rec = ensureCrafterRecord(normSender)
     rec.source = "trade"
+    rec.localOnly = true
     rec.tradeSeen = currentTime
+    rec.tradeExpired = nil
+    rec.online = true
     for i = 1, #links do
         local rName = links[i].name
         rec.recipes[rName] = true
@@ -2367,7 +2612,7 @@ end
 
 function NS.SetMainSpotlight(slot, entry)
     if not NS.IsLocalAdmin or not NS.IsLocalAdmin() then
-        return false, "Unauthorized: local player is not a ProfDir admin for this shard."
+        return false, "Unauthorized: local player is not a ZT-realm-dir admin for this shard."
     end
     local s = tonumber(slot)
     if s ~= 1 and s ~= 2 and s ~= 3 then
@@ -2400,7 +2645,7 @@ end
 
 function NS.SetProfessionSpotlight(prof, entry)
     if not NS.IsLocalAdmin or not NS.IsLocalAdmin() then
-        return false, "Unauthorized: local player is not a ProfDir admin for this shard."
+        return false, "Unauthorized: local player is not a ZT-realm-dir admin for this shard."
     end
     local normProf = NS.NormalizeProfession and NS.NormalizeProfession(prof)
     if not normProf or normProf == "" then
@@ -2432,7 +2677,7 @@ end
 
 function NS.SetNewRecipesSpotlight(list)
     if not NS.IsLocalAdmin or not NS.IsLocalAdmin() then
-        return false, "Unauthorized: local player is not a ProfDir admin for this shard."
+        return false, "Unauthorized: local player is not a ZT-realm-dir admin for this shard."
     end
     local shard = NS.GetActiveShard()
     local normalized = {}
@@ -2469,7 +2714,7 @@ end
 
 function NS.BroadcastAllSpotlights(targetChatType, targetPlayer)
     if not NS.IsLocalAdmin or not NS.IsLocalAdmin() then
-        return false, "Unauthorized: local player is not a ProfDir admin for this shard."
+        return false, "Unauthorized: local player is not a ZT-realm-dir admin for this shard."
     end
     local shard = NS.GetActiveShard()
     NS.PruneExpiredSpotlights()
@@ -2605,6 +2850,12 @@ function NS.ApplySignedSpotlightBlob(blobStr, broadcastNow, now, pubKeyHexOverri
             for i = 1, pktCount do
                 NS.EnqueuePacket(packets[i], "BROADCAST", nil, "SPOTSC:" .. tostring(ver) .. ":" .. tostring(i))
             end
+            if type(IsInGuild) == "function" and IsInGuild() then
+                local curRelayed = guildRelayedSpotVersion[shardKey] or 0
+                if ver > curRelayed then
+                    guildRelayedSpotVersion[shardKey] = ver
+                end
+            end
         end
     end
 
@@ -2657,6 +2908,448 @@ function NS.RelaySignedSpotlightToPeer(targetPlayer, peerSpotVer, now)
 end
 
 -- ============================================================================
+-- v0.8.0 Scalable P2P Anti-Noise Engine:
+-- Base62 Catalog Codec, Adaptive Heartbeats, Trickle DREQ/DCLAIM, Cross-Guild Relay
+-- ============================================================================
+
+local BASE62_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+local BASE62_ENC = {}
+local BASE62_DEC = {}
+for i = 1, 62 do
+    local ch = BASE62_ALPHABET:sub(i, i)
+    BASE62_ENC[i - 1] = ch
+    BASE62_DEC[string.byte(ch)] = i - 1
+end
+
+function NS.EncodeCatalogIds(idList)
+    if type(idList) ~= "table" then
+        return ""
+    end
+    local out = {}
+    local seen = {}
+    for i = 1, #idList do
+        local n = tonumber(idList[i])
+        if n then
+            local id = math.floor(n)
+            if id == n and id >= 1 and id <= 3843 and not seen[id] then
+                seen[id] = true
+                local hi = math.floor(id / 62)
+                local lo = id % 62
+                out[#out + 1] = BASE62_ENC[hi] .. BASE62_ENC[lo]
+            end
+        end
+    end
+    return table.concat(out)
+end
+
+function NS.DecodeCatalogIds(str)
+    local out = {}
+    if type(str) ~= "string" or #str < 2 then
+        return out
+    end
+    local len = #str
+    local i = 1
+    while i + 1 <= len do
+        local hi = BASE62_DEC[string.byte(str, i)]
+        local lo = BASE62_DEC[string.byte(str, i + 1)]
+        if hi ~= nil and lo ~= nil then
+            local id = hi * 62 + lo
+            if id >= 1 and id <= 3843 then
+                out[#out + 1] = id
+            end
+        end
+        i = i + 2
+    end
+    return out
+end
+
+function NS.BuildCompactCrafterPackets(crafterNorm, crafterData)
+    local packets = {}
+    if type(crafterNorm) ~= "string" or type(crafterData) ~= "table" or type(crafterData.recipes) ~= "table" then
+        return packets
+    end
+    -- Strictly lock Trade-discovered crafters to the local user (NEVER relay over P2P!)
+    if crafterData.source == "trade" or crafterData.localOnly == true then
+        return packets
+    end
+    local cleanCrafter = (NS.NormalizeName and NS.NormalizeName(crafterNorm)) or trim(crafterNorm):lower()
+    cleanCrafter = cleanCrafter:gsub("[|\r\n]", "")
+    if cleanCrafter == "" then
+        return packets
+    end
+
+    local lastSeen = math.max(0, math.floor(tonumber(crafterData.lastSeen) or 0))
+    local catalogIds = {}
+    local seenIds = {}
+    local customNames = {}
+    local seenCustom = {}
+
+    for rName, known in pairs(crafterData.recipes) do
+        if known then
+            local catId = (type(NS.GetCatalogIdByName) == "function") and NS.GetCatalogIdByName(rName) or nil
+            if catId and catId >= 1 and catId <= 3843 then
+                if not seenIds[catId] then
+                    seenIds[catId] = true
+                    catalogIds[#catalogIds + 1] = catId
+                end
+            else
+                local cleanName = sanitizeRecipeName(rName)
+                if cleanName ~= "" and not seenCustom[cleanName] then
+                    seenCustom[cleanName] = true
+                    customNames[#customNames + 1] = cleanName
+                end
+            end
+        end
+    end
+
+    table.sort(catalogIds)
+    table.sort(customNames)
+
+    -- 1. Pack catalog recipe IDs into compact CREC:<crafterNorm>|<lastSeen>|<base62Ids> (<= 200B each)
+    if #catalogIds > 0 then
+        local crecHeader = "CREC:" .. cleanCrafter .. "|" .. tostring(lastSeen) .. "|"
+        local avail = MAX_PACKET_LEN - #crecHeader
+        local maxIdsPerPacket = math.floor(avail / 2)
+        if maxIdsPerPacket >= 1 then
+            local pos = 1
+            local total = #catalogIds
+            while pos <= total do
+                local slice = {}
+                local endPos = math.min(total, pos + maxIdsPerPacket - 1)
+                for idx = pos, endPos do
+                    slice[#slice + 1] = catalogIds[idx]
+                end
+                local encoded = NS.EncodeCatalogIds(slice)
+                if encoded ~= "" then
+                    packets[#packets + 1] = crecHeader .. encoded
+                end
+                pos = endPos + 1
+            end
+        end
+    end
+
+    -- 2. Fallback for rare non-catalog custom recipes: CRECN:<crafterNorm>|<lastSeen>|<r1>|<r2> (<= 200B each)
+    if #customNames > 0 then
+        local crecnHeader = "CRECN:" .. cleanCrafter .. "|" .. tostring(lastSeen) .. "|"
+        local maxBodyLen = MAX_PACKET_LEN - #crecnHeader
+        if maxBodyLen >= 8 then
+            local current = ""
+            for i = 1, #customNames do
+                local item = customNames[i]
+                if #item > maxBodyLen then
+                    item = item:sub(1, maxBodyLen)
+                end
+                if current == "" then
+                    current = item
+                elseif (#current + 1 + #item) <= maxBodyLen then
+                    current = current .. "|" .. item
+                else
+                    packets[#packets + 1] = crecnHeader .. current
+                    current = item
+                end
+            end
+            if current ~= "" then
+                packets[#packets + 1] = crecnHeader .. current
+            end
+        end
+    end
+
+    return packets
+end
+
+local function recordActivePeer(normSender, now)
+    if type(normSender) ~= "string" or normSender == "" then
+        return
+    end
+    local me = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey()
+    if me and normSender == me then
+        return
+    end
+    activePeersSeen[normSender] = now or nowTime()
+end
+
+function NS.GetActivePeerCount(now)
+    local currentTime = now or nowTime()
+    local count = 0
+    for peer, ts in pairs(activePeersSeen) do
+        if (currentTime - ts) > ACTIVE_PEER_TTL then
+            activePeersSeen[peer] = nil
+        else
+            count = count + 1
+        end
+    end
+    return count
+end
+
+function NS.GetAdaptiveHeartbeatInterval(peerCount, now)
+    local n = tonumber(peerCount)
+    if n == nil then
+        n = NS.GetActivePeerCount(now)
+    end
+    if n >= 250 then
+        return 900
+    elseif n >= 50 then
+        return 600
+    end
+    return NS.HEARTBEAT_INTERVAL or 300
+end
+
+function NS.GetEffectiveOnlineWindow(peerCount, now)
+    local interval = NS.GetAdaptiveHeartbeatInterval(peerCount, now)
+    local baseWindow = NS.ONLINE_WINDOW or 600
+    return math.max(baseWindow, math.floor(interval * 2.2))
+end
+
+local function countShardCraftersWithRecipes(shard)
+    if type(shard) ~= "table" or type(shard.crafters) ~= "table" then
+        return 0
+    end
+    local count = 0
+    for _, rec in pairs(shard.crafters) do
+        if type(rec) == "table"
+            and rec.source ~= "trade"
+            and rec.localOnly ~= true
+            and hasAnyKey(rec.recipes)
+        then
+            count = count + 1
+        end
+    end
+    return count
+end
+
+local function hasValidUnexpiredSignedSpot(shard, shardKey, peerSpotVer, now)
+    if type(shard) ~= "table" then
+        return false
+    end
+    local blob = shard.signedSpotBlob
+    if type(blob) ~= "table" or blob.verifiedPQC ~= true then
+        return false
+    end
+    if blob.shard ~= shardKey then
+        return false
+    end
+    local blobVer = tonumber(blob.version) or 0
+    if blobVer <= (tonumber(peerSpotVer) or 0) then
+        return false
+    end
+    local blobExp = tonumber(blob.expires) or 0
+    local currentTime = now or nowTime()
+    if blobExp > 0 and blobExp <= currentTime then
+        return false
+    end
+    return true
+end
+
+function NS.SendDirectorySyncRequest(force)
+    local shard = NS.GetActiveShard()
+    local now = nowTime()
+    if not force and lastDreqSentAt > 0 and (now - lastDreqSentAt) < DREQ_DEBOUNCE_WINDOW then
+        return false, nil
+    end
+    lastDreqSentAt = now
+    local myCrafterCount = countShardCraftersWithRecipes(shard)
+    local mySpotVer = tonumber(shard.spotVersion) or 0
+    local payload = string.format("DREQ:%d:%d", myCrafterCount, mySpotVer)
+    NS.EnqueuePacket(payload, "BROADCAST", nil, "DREQ")
+    return true, payload
+end
+
+function NS.GetPendingDirectoryReplyCount()
+    local count = 0
+    for _ in pairs(pendingDirectoryReplies) do
+        count = count + 1
+    end
+    return count
+end
+
+function NS.ExecutePendingDirectoryReply(normSender)
+    if type(normSender) ~= "string" or normSender == "" then
+        return false, "invalid_target"
+    end
+    local key = pendingDirectoryReplies[normSender] and normSender
+        or (NS.NormalizeName and NS.NormalizeName(normSender))
+        or normSender:lower()
+    local entry = pendingDirectoryReplies[key]
+    if not entry then
+        return false, "no_pending_reply"
+    end
+
+    pendingDirectoryReplies[key] = nil
+    cancelTimerHandle(entry.timer)
+
+    local shard, shardKey = NS.GetActiveShard()
+    local now = nowTime()
+    local queuedCount = 0
+
+    -- 1. Broadcast ONE tiny DCLAIM:<targetNorm> to suppress all other peers
+    local claimPayload = "DCLAIM:" .. entry.targetNorm
+    if #claimPayload <= MAX_PACKET_LEN then
+        if NS.EnqueuePacket(claimPayload, "BROADCAST", nil, "DCLAIM:" .. entry.targetNorm) then
+            queuedCount = queuedCount + 1
+        end
+    end
+
+    -- 2. Whisper verified unexpired NIST PQC SPOTSC: chunks if newer than peerSpotVer
+    if hasValidUnexpiredSignedSpot(shard, shardKey, entry.peerSpotVer, now) then
+        local okSpot, spotPkts = NS.RelaySignedSpotlightToPeer(entry.target, entry.peerSpotVer, now)
+        if okSpot and type(spotPkts) == "number" then
+            queuedCount = queuedCount + spotPkts
+        end
+    end
+
+    -- 3. Whisper compact CREC:/CRECN: packets for up to MAX_RELAY_CRAFTERS freshest crafters
+    --    (strictly skipping Trade / localOnly crafters; including offline verified addon crafters like Player A)
+    local candidates = {}
+    for cNorm, rec in pairs(shard.crafters or {}) do
+        if cNorm ~= entry.targetNorm
+            and type(rec) == "table"
+            and rec.source ~= "trade"
+            and rec.localOnly ~= true
+            and hasAnyKey(rec.recipes)
+        then
+            candidates[#candidates + 1] = {
+                norm = cNorm,
+                rec = rec,
+                freshness = tonumber(rec.lastSeen) or 0,
+            }
+        end
+    end
+    table.sort(candidates, function(a, b)
+        if a.freshness ~= b.freshness then
+            return a.freshness > b.freshness
+        end
+        return a.norm < b.norm
+    end)
+
+    local maxCrafters = NS.MAX_RELAY_CRAFTERS or MAX_RELAY_CRAFTERS
+    local limit = math.min(maxCrafters, #candidates)
+    local maxQ = NS.MAX_SEND_QUEUE or MAX_SEND_QUEUE
+    for i = 1, limit do
+        if NS.GetSendQueueLength() >= maxQ then
+            break
+        end
+        local cand = candidates[i]
+        local cPkts = NS.BuildCompactCrafterPackets(cand.norm, cand.rec)
+        for j = 1, #cPkts do
+            if NS.EnqueuePacket(cPkts[j], "WHISPER", entry.target, "CREC:" .. cand.norm .. ":" .. tostring(j)) then
+                queuedCount = queuedCount + 1
+            else
+                break
+            end
+        end
+    end
+
+    return true, queuedCount
+end
+
+local function scheduleDirectoryReply(rawSender, normSender, peerCrafterCount, peerSpotVer, localCrafterCount, now)
+    local existing = pendingDirectoryReplies[normSender]
+    if existing then
+        cancelTimerHandle(existing.timer)
+        pendingDirectoryReplies[normSender] = nil
+    end
+
+    local isAdmin = (NS.IsLocalAdmin and NS.IsLocalAdmin()) == true
+    local delay
+    if isAdmin then
+        delay = 1.5 + math.random() * 1.0
+    else
+        local advantage = math.min(2.5, math.max(0, (localCrafterCount - peerCrafterCount)) * 0.08)
+        local minDelay = math.max(1.5, 4.0 - advantage)
+        local maxDelay = math.min(7.0, math.max(minDelay + 1.5, 7.0 - advantage))
+        delay = minDelay + math.random() * (maxDelay - minDelay)
+    end
+
+    local entry = {
+        target = rawSender,
+        targetNorm = normSender,
+        peerCrafterCount = peerCrafterCount,
+        peerSpotVer = peerSpotVer,
+        delay = delay,
+        scheduledAt = now or nowTime(),
+        timer = nil,
+    }
+    pendingDirectoryReplies[normSender] = entry
+    entry.timer = scheduleCancellableTimer(delay, function()
+        NS.ExecutePendingDirectoryReply(normSender)
+    end)
+    return entry
+end
+
+local function scheduleGuildSpotRelay(shardKey, ver, now)
+    if pendingGuildSpotRelay then
+        if pendingGuildSpotRelay.shardKey == shardKey and pendingGuildSpotRelay.version >= ver then
+            return pendingGuildSpotRelay
+        end
+        cancelTimerHandle(pendingGuildSpotRelay.timer)
+        pendingGuildSpotRelay = nil
+    end
+    local delay = 2.0 + math.random() * 4.0
+    local entry = {
+        shardKey = shardKey,
+        version = ver,
+        delay = delay,
+        scheduledAt = now or nowTime(),
+        timer = nil,
+    }
+    pendingGuildSpotRelay = entry
+    entry.timer = scheduleCancellableTimer(delay, function()
+        NS.ExecutePendingGuildSpotRelay()
+    end)
+    return entry
+end
+
+function NS.GetPendingGuildSpotRelay()
+    return pendingGuildSpotRelay
+end
+
+function NS.ExecutePendingGuildSpotRelay()
+    local entry = pendingGuildSpotRelay
+    if not entry then
+        return false, "no_pending_guild_relay"
+    end
+    pendingGuildSpotRelay = nil
+    cancelTimerHandle(entry.timer)
+
+    if type(IsInGuild) ~= "function" or not IsInGuild() then
+        return false, "not_in_guild"
+    end
+    local shard, shardKey = NS.GetActiveShard(entry.shardKey)
+    if (guildRelayedSpotVersion[shardKey] or 0) >= entry.version then
+        return false, "already_relayed"
+    end
+
+    local blob = shard.signedSpotBlob
+    if type(blob) ~= "table" or blob.verifiedPQC ~= true or blob.shard ~= shardKey then
+        return false, "no_signed_blob"
+    end
+    local blobVer = tonumber(blob.version) or 0
+    local blobExp = tonumber(blob.expires) or 0
+    local now = nowTime()
+    if blobVer < entry.version then
+        return false, "stale_blob"
+    end
+    if blobExp > 0 and blobExp <= now then
+        shard.signedSpotBlob = nil
+        return false, "expired"
+    end
+
+    local packets, err = NS.BuildSignedSpotlightPackets(blobVer, blobExp, blob.sigB64, blob.entries)
+    if not packets then
+        return false, err or "packet_build_failed"
+    end
+
+    guildRelayedSpotVersion[shardKey] = blobVer
+    local queued = 0
+    for i = 1, #packets do
+        if NS.EnqueuePacket(packets[i], "GUILD", nil, "GSPOTSC:" .. tostring(blobVer) .. ":" .. tostring(i)) then
+            queued = queued + 1
+        end
+    end
+    return true, queued
+end
+
+-- ============================================================================
 -- Incoming Addon Message Handler
 -- ============================================================================
 
@@ -2681,21 +3374,39 @@ function NS.HandleAddonMessage(prefix, message, channel, sender, pubKeyHexOverri
         return false
     end
 
-    local shard = NS.GetActiveShard()
+    local shard, shardKey = NS.GetActiveShard()
     local now = nowTime()
     local me = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey()
 
-    -- 1. Heartbeat: HB:<mapID>:<x>:<y>:<catalogHash>:<rev> (or legacy 3-field HB:<mapID>:<x>:<y>)
-    local mapStr, xStr, yStr, hashStr, revStr = message:match("^HB:(%-?%d+):([%d%.%-]+):([%d%.%-]+):([^:]*):(%d+)$")
+    -- 1. Heartbeat: HB:<mapID>:<x>:<y>:<catalogHash>:<rev>[:<version>] (or legacy 3-field HB:<mapID>:<x>:<y>)
+    local mapStr, xStr, yStr, hashStr, revStr, verStr =
+        message:match("^HB:(%-?%d+):([%d%.%-]+):([%d%.%-]+):([^:]*):(%d+):([%w%.%-]+)$")
+    if not mapStr then
+        mapStr, xStr, yStr, hashStr, revStr =
+            message:match("^HB:(%-?%d+):([%d%.%-]+):([%d%.%-]+):([^:]*):(%d+)$")
+        verStr = nil
+    end
     if not mapStr then
         mapStr, xStr, yStr = message:match("^HB:(%-?%d+):([%d%.%-]+):([%d%.%-]+)$")
         hashStr = ""
         revStr = "0"
+        verStr = nil
     end
     if mapStr then
+        recordActivePeer(normSender, now)
+        if verStr and verStr ~= "" then
+            local _, _, _, canonVer = parseSemVer(verStr)
+            if canonVer and NS.CompareSemVer(canonVer, NS.VERSION or "0.8.0") > 0 then
+                if (not latestSeenVersion) or NS.CompareSemVer(canonVer, latestSeenVersion) > 0 then
+                    latestSeenVersion = canonVer
+                end
+            end
+        end
         local rec = ensureCrafterRecord(normSender)
         local prevHash = rec.catalogHash or ""
         rec.source = "addon"
+        rec.localOnly = nil
+        rec.tradeExpired = nil
         rec.online = true
         rec.zoneID = tonumber(mapStr) or 0
         rec.x = tonumber(xStr) or 0
@@ -2725,6 +3436,7 @@ function NS.HandleAddonMessage(prefix, message, channel, sender, pubKeyHexOverri
 
     -- 2. Logout: BYE:
     if message == "BYE:" then
+        activePeersSeen[normSender] = nil
         local rec = shard.crafters[normSender]
         if type(rec) == "table" then
             rec.online = false
@@ -2744,6 +3456,11 @@ function NS.HandleAddonMessage(prefix, message, channel, sender, pubKeyHexOverri
         if not me or (normTarget and normTarget ~= me) then
             return false
         end
+        local lastNeed = lastIncomingNeedBySender[normSender] or 0
+        if lastNeed > 0 and (now - lastNeed) < SENDER_DEBOUNCE_WINDOW then
+            return true
+        end
+        lastIncomingNeedBySender[normSender] = now
         local catalog = NS.GetLocalCatalog()
         if hasAnyKey(catalog) then
             queueCatalogEntries(catalog, "WHISPER", sender)
@@ -2759,6 +3476,11 @@ function NS.HandleAddonMessage(prefix, message, channel, sender, pubKeyHexOverri
         end
         local peerSpotVer = tonumber(peerSpotVerStr) or 0
         if normSender ~= me then
+            local lastReq = lastIncomingReqBySender[normSender] or 0
+            if lastReq > 0 and (now - lastReq) < SENDER_DEBOUNCE_WINDOW then
+                return true
+            end
+            lastIncomingReqBySender[normSender] = now
             -- Zero-Trust 24/7 Peer Relay: ANY online peer holding an unexpired
             -- NIST PQC verified Spotlight blob can safely whisper SPOTSC: chunks.
             local relayed = NS.RelaySignedSpotlightToPeer(sender, peerSpotVer, now)
@@ -2773,9 +3495,158 @@ function NS.HandleAddonMessage(prefix, message, channel, sender, pubKeyHexOverri
         return true
     end
 
+    -- 4b. Transitive Directory Sync Request (Trickle Backoff): DREQ:<peerCrafterCount>:<peerSpotVer>
+    local dreqCrafterStr, dreqSpotStr = message:match("^DREQ:(%d+):(%d+)$")
+    if dreqCrafterStr then
+        recordActivePeer(normSender, now)
+        if normSender == me then
+            return true
+        end
+        local lastDreq = lastIncomingDreqBySender[normSender] or 0
+        if lastDreq > 0 and (now - lastDreq) < SENDER_DEBOUNCE_WINDOW then
+            return true
+        end
+        lastIncomingDreqBySender[normSender] = now
+
+        local peerCrafterCount = tonumber(dreqCrafterStr) or 0
+        local peerSpotVer = tonumber(dreqSpotStr) or 0
+        local localCrafterCount = countShardCraftersWithRecipes(shard)
+        local hasMoreCrafters = (localCrafterCount > peerCrafterCount)
+        local hasNewerSpot = hasValidUnexpiredSignedSpot(shard, shardKey, peerSpotVer, now)
+
+        if hasMoreCrafters or hasNewerSpot then
+            scheduleDirectoryReply(sender, normSender, peerCrafterCount, peerSpotVer, localCrafterCount, now)
+        end
+        return true
+    end
+
+    -- 4c. Trickle Storm Suppression Claim: DCLAIM:<targetNorm>
+    local claimTargetRaw = message:match("^DCLAIM:(.+)$")
+    if claimTargetRaw then
+        local normClaim = (NS.NormalizeName and NS.NormalizeName(claimTargetRaw)) or trim(claimTargetRaw):lower()
+        if normSender ~= me and normClaim and pendingDirectoryReplies[normClaim] then
+            local pending = pendingDirectoryReplies[normClaim]
+            pendingDirectoryReplies[normClaim] = nil
+            cancelTimerHandle(pending.timer)
+        end
+        return true
+    end
+
+    -- 4d. Compact Base62 Relayed Crafter Catalog: CREC:<crafterNorm>|<lastSeen>|<base62Ids>
+    local crecTargetRaw, crecTsStr, crecB62 = message:match("^CREC:([^|]+)|(%d+)|([%w]+)$")
+    if crecTargetRaw and crecB62 then
+        recordActivePeer(normSender, now)
+        local targetCrafter = NS.NormalizeName(crecTargetRaw)
+        if not targetCrafter then
+            return false
+        end
+        if me and targetCrafter == me then
+            return true
+        end
+        local ids = NS.DecodeCatalogIds(crecB62)
+        if #ids == 0 then
+            return false
+        end
+
+        local relayedLastSeen = math.max(0, tonumber(crecTsStr) or 0)
+        local existing = shard.crafters[targetCrafter]
+        local existingLastSeen = (type(existing) == "table" and tonumber(existing.lastSeen)) or 0
+        -- Anti-clobber guard: never overwrite fresher crafter state with stale relayed data
+        if type(existing) == "table" and existingLastSeen > relayedLastSeen and existingLastSeen > 0 then
+            return true
+        end
+
+        local effectiveWindow = NS.GetEffectiveOnlineWindow(nil, now)
+        local existingFreshOnline = (type(existing) == "table")
+            and (existing.online == true)
+            and existingLastSeen > 0
+            and ((now - existingLastSeen) <= effectiveWindow)
+
+        local rec = ensureCrafterRecord(targetCrafter)
+        rec.source = "addon"
+        rec.localOnly = nil
+        rec.tradeExpired = nil
+        rec.online = existingFreshOnline and true or false
+        if relayedLastSeen > (rec.lastSeen or 0) then
+            rec.lastSeen = relayedLastSeen
+        end
+
+        local addedAt = (relayedLastSeen > 0) and relayedLastSeen or now
+        for i = 1, #ids do
+            local cat = NS.GetCatalogRecipeById and NS.GetCatalogRecipeById(ids[i])
+            if cat and type(cat.name) == "string" and cat.name ~= "" then
+                rec.recipes[cat.name] = true
+                local rEntry = upsertShardRecipe(shard, cat.name, cat.profession, nil, cat.reagents, addedAt, cat.spellID, cat.itemID)
+                if rEntry and rEntry.profession and rEntry.profession ~= "" then
+                    rec.professions[rEntry.profession] = true
+                    if not rec.profession or rec.profession == "" then
+                        rec.profession = rEntry.profession
+                    end
+                end
+            end
+        end
+
+        notifyUpdated()
+        return true
+    end
+
+    -- 4e. Compact Relayed Custom Non-Catalog Recipes: CRECN:<crafterNorm>|<lastSeen>|<r1>|<r2>
+    local crecnTargetRaw, crecnTsStr, crecnList = message:match("^CRECN:([^|]+)|(%d+)|(.+)$")
+    if crecnTargetRaw and crecnList then
+        recordActivePeer(normSender, now)
+        local targetCrafter = NS.NormalizeName(crecnTargetRaw)
+        if not targetCrafter then
+            return false
+        end
+        if me and targetCrafter == me then
+            return true
+        end
+
+        local relayedLastSeen = math.max(0, tonumber(crecnTsStr) or 0)
+        local existing = shard.crafters[targetCrafter]
+        local existingLastSeen = (type(existing) == "table" and tonumber(existing.lastSeen)) or 0
+        if type(existing) == "table" and existingLastSeen > relayedLastSeen and existingLastSeen > 0 then
+            return true
+        end
+
+        local effectiveWindow = NS.GetEffectiveOnlineWindow(nil, now)
+        local existingFreshOnline = (type(existing) == "table")
+            and (existing.online == true)
+            and existingLastSeen > 0
+            and ((now - existingLastSeen) <= effectiveWindow)
+
+        local rec = ensureCrafterRecord(targetCrafter)
+        rec.source = "addon"
+        rec.localOnly = nil
+        rec.tradeExpired = nil
+        rec.online = existingFreshOnline and true or false
+        if relayedLastSeen > (rec.lastSeen or 0) then
+            rec.lastSeen = relayedLastSeen
+        end
+
+        local addedAt = (relayedLastSeen > 0) and relayedLastSeen or now
+        for rName in crecnList:gmatch("[^|]+") do
+            local clean = sanitizeRecipeName(rName)
+            if clean ~= "" then
+                rec.recipes[clean] = true
+                local rEntry = upsertShardRecipe(shard, clean, nil, nil, nil, addedAt)
+                if rEntry and rEntry.profession and rEntry.profession ~= "" then
+                    rec.professions[rEntry.profession] = true
+                    if not rec.profession or rec.profession == "" then
+                        rec.profession = rEntry.profession
+                    end
+                end
+            end
+        end
+
+        notifyUpdated()
+        return true
+    end
+
     -- 5. Recipes: REC:<prof>^<r1>|<r2>... or legacy REC:<r1>|<r2>...
     local recBody = message:match("^REC:(.+)$")
     if recBody then
+        recordActivePeer(normSender, now)
         local rec = ensureCrafterRecord(normSender)
         rec.source = "addon"
         rec.online = true
@@ -2937,6 +3808,20 @@ function NS.HandleAddonMessage(prefix, message, channel, sender, pubKeyHexOverri
         if not ver or not idx or not total or idx < 1 or idx > total or total > MAX_SIGNED_SPOT_CHUNKS then
             return false
         end
+
+        -- Cross-Guild Epidemic Relay Suppression: if ANY guildmate already sends
+        -- SPOTSC:<ver>|... over GUILD, mark this version relayed & cancel our pending timer!
+        if channel == "GUILD" and normSender ~= me then
+            local curRelayed = guildRelayedSpotVersion[shardKey] or 0
+            if ver > curRelayed then
+                guildRelayedSpotVersion[shardKey] = ver
+            end
+            if pendingGuildSpotRelay and pendingGuildSpotRelay.shardKey == shardKey and pendingGuildSpotRelay.version <= ver then
+                cancelTimerHandle(pendingGuildSpotRelay.timer)
+                pendingGuildSpotRelay = nil
+            end
+        end
+
         if ver <= (shard.spotVersion or 0) then
             return false
         end
@@ -2960,6 +3845,12 @@ function NS.HandleAddonMessage(prefix, message, channel, sender, pubKeyHexOverri
             signedSpotChunkBuffers[bufKey] = nil
             local blobStr = tostring(ver) .. "|" .. table.concat(full)
             local ok = NS.ApplySignedSpotlightBlob(blobStr, false, now, pubKeyHexOverride)
+            if ok == true and channel ~= "GUILD" and type(IsInGuild) == "function" and IsInGuild() then
+                local relayedVer = guildRelayedSpotVersion[shardKey] or 0
+                if ver > relayedVer then
+                    scheduleGuildSpotRelay(shardKey, ver, now)
+                end
+            end
             return ok == true
         end
         return true
@@ -3001,6 +3892,7 @@ function NS.TriggerManualSync()
     NS.ReconcileGuildRoster()
     NS.SendHeartbeat()
     NS.SendSpotlightRequest(true)
+    NS.SendDirectorySyncRequest(false)
     if type(NS.RefreshMyProfessionButtons) == "function" then
         NS.RefreshMyProfessionButtons()
     end
@@ -3025,17 +3917,19 @@ function NS.TriggerManualSync()
 end
 
 local function startHeartbeatTicker()
-    if heartbeatTicker then
+    if heartbeatTimerHandle then
         return
     end
-    if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-        heartbeatTicker = C_Timer.NewTicker(NS.HEARTBEAT_INTERVAL, function()
-            NS.PruneExpiredTradeCrafters()
-            NS.PruneExpiredSpotlights()
-            NS.ReconcileGuildRoster()
-            NS.SendHeartbeat()
-        end)
-    end
+    local interval = NS.GetAdaptiveHeartbeatInterval()
+    local jitter = math.random() * math.min(30, math.floor(interval * 0.1))
+    heartbeatTimerHandle = scheduleCancellableTimer(interval + jitter, function()
+        heartbeatTimerHandle = nil
+        NS.PruneExpiredTradeCrafters()
+        NS.PruneExpiredSpotlights()
+        NS.ReconcileGuildRoster()
+        NS.SendHeartbeat()
+        startHeartbeatTicker()
+    end)
 end
 
 local function safeRegisterEvent(frame, eventName)
@@ -3070,19 +3964,32 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         registerPrefix()
 
         -- Tier-2 external companion/API signed snapshot import (if present)
-        if type(ProfDirSnapshot) == "table" and type(NS.ImportSignedSnapshot) == "function" then
-            NS.ImportSignedSnapshot(ProfDirSnapshot)
+        if type(ZTRealmDirSnapshot) == "table" and type(NS.ImportSignedSnapshot) == "function" then
+            NS.ImportSignedSnapshot(ZTRealmDirSnapshot)
         end
 
         if db.settings.autoJoinChannel and shard.settings.autoJoinChannel then
             NS.JoinDirectoryChannel()
         end
+        NS.SilenceDirectoryChannel()
         NS.HydrateLocalCatalogToShard()
         NS.PruneExpiredTradeCrafters()
         NS.PruneExpiredSpotlights()
         NS.ReconcileGuildRoster()
         NS.SendHeartbeat()
         NS.SendSpotlightRequest(false)
+        if loginDreqTimerHandle then
+            cancelTimerHandle(loginDreqTimerHandle)
+            loginDreqTimerHandle = nil
+        end
+        if type(C_Timer) == "table" and (type(C_Timer.NewTimer) == "function" or type(C_Timer.After) == "function") then
+            loginDreqTimerHandle = scheduleCancellableTimer(2.5, function()
+                loginDreqTimerHandle = nil
+                NS.SendDirectorySyncRequest(false)
+            end)
+        else
+            NS.SendDirectorySyncRequest(false)
+        end
         startHeartbeatTicker()
         if type(NS.RefreshMyProfessionButtons) == "function" then
             NS.RefreshMyProfessionButtons()

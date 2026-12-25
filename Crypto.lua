@@ -4,7 +4,7 @@ if type(NS) ~= "table" then
 end
 
 -- ============================================================================
--- ProfDir Post-Quantum Cryptographic Primitives (100% Pure Lua 5.1)
+-- ZT-realm-dir Post-Quantum Cryptographic Primitives (100% Pure Lua 5.1)
 --   - FIPS 180-4 SHA-256 (zero external libs, zero bit-library dependency)
 --   - Strict RFC 4648 Base64 Decoder
 --   - NIST SP 800-208 / RFC 8554 LMS_SHA256_M32_H10 + LMOTS_SHA256_N32_W4
@@ -406,15 +406,7 @@ local function coefW4(binStr, idx)
     return b % 16
 end
 
-function NS.LMSVerifySHA256(message, sigB64, pubKeyHexOverride)
-    if type(message) ~= "string" then
-        return false, "invalid_message"
-    end
-
-    local pkHex = pubKeyHexOverride
-    if not pkHex and type(NS.SPOTLIGHT_PUBLIC_KEY) == "table" then
-        pkHex = NS.SPOTLIGHT_PUBLIC_KEY.publicKeyHex
-    end
+local function verifyLMSWithKeyHex(message, rawSigB64, pkHex)
     if type(pkHex) ~= "string" or #pkHex ~= 112 then
         return false, "invalid_pubkey"
     end
@@ -436,7 +428,7 @@ function NS.LMSVerifySHA256(message, sigB64, pubKeyHexOverride)
     local I = strsub(pkBytes, 9, 24)
     local root = strsub(pkBytes, 25, 56)
 
-    local sigBytes, b64Err = NS.Base64Decode(sigB64)
+    local sigBytes, b64Err = NS.Base64Decode(rawSigB64)
     if not sigBytes then
         return false, b64Err or "invalid_base64"
     end
@@ -505,6 +497,115 @@ function NS.LMSVerifySHA256(message, sigB64, pubKeyHexOverride)
         return true, q
     end
     return false, "signature_mismatch"
+end
+
+function NS.LMSVerifySHA256(message, sigB64, pubKeyHexOverride)
+    if type(message) ~= "string" then
+        return false, "invalid_message"
+    end
+    if type(sigB64) ~= "string" or sigB64 == "" then
+        return false, "missing_signature"
+    end
+
+    -- Optional multi-key rotation prefix: "k<id>:<base64>"
+    local keyIdStr, strippedSig = sigB64:match("^[kK](%d+):(.+)$")
+    local requestedKeyId = nil
+    local rawSigB64 = sigB64
+    if keyIdStr then
+        requestedKeyId = tonumber(keyIdStr)
+        rawSigB64 = strippedSig
+        if not requestedKeyId or requestedKeyId < 1 then
+            return false, "unknown_key_id"
+        end
+    end
+
+    -- Explicit override (string key or table map of keyId -> pubKeyHex)
+    if type(pubKeyHexOverride) == "table" then
+        if requestedKeyId then
+            local pk = pubKeyHexOverride[requestedKeyId]
+            if type(pk) ~= "string" then
+                return false, "unknown_key_id"
+            end
+            return verifyLMSWithKeyHex(message, rawSigB64, pk)
+        end
+        local candidates = {}
+        local seen = {}
+        local activeId = tonumber(NS.ACTIVE_PUBLIC_KEY_ID) or 1
+        if type(pubKeyHexOverride[activeId]) == "string" then
+            candidates[#candidates + 1] = pubKeyHexOverride[activeId]
+            seen[pubKeyHexOverride[activeId]] = true
+        end
+        for _, pk in pairs(pubKeyHexOverride) do
+            if type(pk) == "string" and not seen[pk] then
+                candidates[#candidates + 1] = pk
+                seen[pk] = true
+            end
+        end
+        local lastErr = "invalid_pubkey"
+        for i = 1, #candidates do
+            local ok, res = verifyLMSWithKeyHex(message, rawSigB64, candidates[i])
+            if ok then
+                return true, res
+            end
+            lastErr = res
+        end
+        return false, lastErr
+    elseif type(pubKeyHexOverride) == "string" then
+        if requestedKeyId then
+            local activeId = tonumber(NS.ACTIVE_PUBLIC_KEY_ID) or 1
+            if requestedKeyId ~= activeId then
+                return false, "unknown_key_id"
+            end
+        end
+        return verifyLMSWithKeyHex(message, rawSigB64, pubKeyHexOverride)
+    end
+
+    -- Production multi-key rotation lookup from NS.SPOTLIGHT_PUBLIC_KEYS / NS.SPOTLIGHT_PUBLIC_KEY
+    if requestedKeyId then
+        local pk = (type(NS.GetSpotlightPublicKey) == "function" and NS.GetSpotlightPublicKey(requestedKeyId))
+            or (type(NS.SPOTLIGHT_PUBLIC_KEYS) == "table" and NS.SPOTLIGHT_PUBLIC_KEYS[requestedKeyId])
+            or nil
+        if type(pk) ~= "string" then
+            return false, "unknown_key_id"
+        end
+        return verifyLMSWithKeyHex(message, rawSigB64, pk)
+    end
+
+    -- Bare <b64>: try active key first, then every remaining key in NS.SPOTLIGHT_PUBLIC_KEYS
+    local candidates = {}
+    local seen = {}
+    local function addCandidate(pk)
+        if type(pk) == "string" and pk ~= "" and not seen[pk] then
+            seen[pk] = true
+            candidates[#candidates + 1] = pk
+        end
+    end
+
+    local activeId = tonumber(NS.ACTIVE_PUBLIC_KEY_ID) or 1
+    if type(NS.GetSpotlightPublicKey) == "function" then
+        addCandidate(NS.GetSpotlightPublicKey(activeId))
+    elseif type(NS.SPOTLIGHT_PUBLIC_KEYS) == "table" then
+        addCandidate(NS.SPOTLIGHT_PUBLIC_KEYS[activeId])
+    end
+    if type(NS.SPOTLIGHT_PUBLIC_KEY) == "table" then
+        addCandidate(NS.SPOTLIGHT_PUBLIC_KEY.publicKeyHex)
+    end
+    if type(NS.GetSpotlightPublicKeyIds) == "function" then
+        local ids = NS.GetSpotlightPublicKeyIds()
+        for i = 1, #ids do
+            addCandidate(NS.GetSpotlightPublicKey(ids[i]))
+        end
+    end
+
+    local lastErr = "invalid_pubkey"
+    for i = 1, #candidates do
+        local ok, res = verifyLMSWithKeyHex(message, rawSigB64, candidates[i])
+        if ok then
+            return true, res
+        end
+        lastErr = res
+    end
+    return false, lastErr
 end
 
 -- ============================================================================

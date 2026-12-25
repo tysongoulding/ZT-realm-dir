@@ -25,9 +25,9 @@ end
 
 local function printMsg(text)
     if type(DEFAULT_CHAT_FRAME) == "table" and type(DEFAULT_CHAT_FRAME.AddMessage) == "function" then
-        DEFAULT_CHAT_FRAME:AddMessage("|cffffd100[ProfDir]|r " .. tostring(text))
+        DEFAULT_CHAT_FRAME:AddMessage("|cff33ccff[ZT-realm-dir]|r " .. tostring(text))
     elseif type(print) == "function" then
-        print("[ProfDir] " .. tostring(text))
+        print("[ZT-realm-dir] " .. tostring(text))
     end
 end
 
@@ -658,7 +658,7 @@ NS.CreateSleekScrollbar = createSleekScrollbar
 function NS.BuildWhisperText(crafterName, recipeName)
     local target = tostring(crafterName or "")
     local recipe = (type(recipeName) == "string" and recipeName ~= "") and recipeName or "an item"
-    return string.format("/w %s Hey, saw you can craft %s (via ProfDir)", target, recipe)
+    return string.format("/w %s Hey, saw you can craft %s (via ZT-realm-dir)", target, recipe)
 end
 
 function NS.PrefillWhisper(crafterName, recipeName)
@@ -684,7 +684,7 @@ function NS.GetCrafterStatus(crafter, now)
 
     if crafter.source == "trade" then
         local age = currentTime - (crafter.tradeSeen or 0)
-        if age <= NS.TRADE_WINDOW then
+        if crafter.tradeExpired ~= true and (crafter.tradeSeen or 0) > 0 and age <= NS.TRADE_WINDOW then
             return "trade", 2
         end
         return "offline", 3
@@ -695,7 +695,8 @@ function NS.GetCrafterStatus(crafter, now)
     end
 
     local age = currentTime - (crafter.lastSeen or 0)
-    if crafter.lastSeen and crafter.lastSeen > 0 and age <= NS.ONLINE_WINDOW then
+    local onlineWindow = (type(NS.GetEffectiveOnlineWindow) == "function" and NS.GetEffectiveOnlineWindow()) or NS.ONLINE_WINDOW
+    if crafter.lastSeen and crafter.lastSeen > 0 and age <= onlineWindow then
         return "online", 1
     end
     return "offline", 3
@@ -782,7 +783,9 @@ function NS.FormatCrafterRow(entry)
     local indicator = NS.FormatStatusIndicator(entry.status, entry.isSpotlight)
     local displayName = entry.displayName or (NS.FormatDisplayName and NS.FormatDisplayName(entry.name)) or tostring(entry.name or "")
     if entry.isOffline or entry.status == "offline" then
-        return string.format("%s |cff777777%s  Offline|r", indicator, displayName)
+        local offLabel = (entry.isTradeOffline or (type(entry.crafter) == "table" and entry.crafter.source == "trade"))
+            and "Offline (Trade)" or "Offline"
+        return string.format("%s |cff777777%s  %s|r", indicator, displayName, offLabel)
     elseif entry.status == "trade" then
         return string.format("%s |cffffd27f%s|r  |cfff59e0bSeen in Trade|r  |cff64748bRight-click to whisper|r", indicator, displayName)
     else
@@ -1087,8 +1090,9 @@ function NS.GetRecipeCrafters(recipeName, opts)
                         isSpot, spotEntry = NS.IsCrafterSpotlighted(normName, recipeProf or crafter.profession, currentTime)
                     end
                     local sameZone, distance, locationText = NS.GetCrafterLocationInfo(crafter, playerMapID, playerX, playerY)
+                    local isTradeOffline = isOffline and (crafter.source == "trade")
                     if isOffline then
-                        locationText = "Offline"
+                        locationText = isTradeOffline and "Offline (Trade)" or "Offline"
                     end
                     local row = {
                         name = normName,
@@ -1098,6 +1102,7 @@ function NS.GetRecipeCrafters(recipeName, opts)
                         statusRank = statusRank,
                         isOnline = (status == "online"),
                         isTrade = (status == "trade"),
+                        isTradeOffline = isTradeOffline,
                         isOffline = isOffline,
                         isSpotlight = isSpot,
                         spotlight = spotEntry,
@@ -1218,8 +1223,9 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
             local isOffline = (status == "offline")
             if (not onlineOnly) or (not isOffline) then
                 local sameZone, distance, locationText = NS.GetCrafterLocationInfo(crafter, playerMapID, playerX, playerY)
+                local isTradeOffline = isOffline and (crafter.source == "trade")
                 if isOffline then
-                    locationText = "Offline"
+                    locationText = isTradeOffline and "Offline (Trade)" or "Offline"
                 end
                 local displayName = (NS.FormatDisplayName and NS.FormatDisplayName(normName)) or normName
                 local baseInfo = {
@@ -1232,6 +1238,7 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                     statusRank = statusRank,
                     isOnline = (status == "online"),
                     isTrade = (status == "trade"),
+                    isTradeOffline = isTradeOffline,
                     isOffline = isOffline,
                     sameZone = sameZone,
                     distance = distance,
@@ -1431,6 +1438,7 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                                 statusRank = bc.statusRank,
                                 isOnline = bc.isOnline,
                                 isTrade = bc.isTrade,
+                                isTradeOffline = bc.isTradeOffline,
                                 isOffline = bc.isOffline,
                                 isSpotlight = isSpot,
                                 spotlight = spotEntry,
@@ -2035,6 +2043,9 @@ local function createCrafterRow(parent, index)
             elseif entry.isTrade then
                 GameTooltip:AddLine("|cffffd27f" .. dName .. " (Seen in Trade)|r")
                 GameTooltip:AddLine("Right-click to whisper", 0.95, 0.68, 0.14)
+            elseif entry.isTradeOffline or (type(entry.crafter) == "table" and entry.crafter.source == "trade") then
+                GameTooltip:AddLine("|cff777777" .. dName .. " (Offline (Trade))|r")
+                GameTooltip:AddLine("Previously seen in Trade chat (local directory)", 0.50, 0.55, 0.62)
             else
                 GameTooltip:AddLine("|cff777777" .. dName .. " (Offline)|r")
                 GameTooltip:AddLine("Crafter is currently offline", 0.50, 0.55, 0.62)
@@ -2553,7 +2564,7 @@ end
 
 local function formatRecipePricingLine(pricing)
     local settings = (type(NS.GetSettings) == "function" and NS.GetSettings())
-        or (type(ProfDirDB) == "table" and ProfDirDB.settings)
+        or (type(ZTRealmDirDB) == "table" and ZTRealmDirDB.settings)
         or {}
     if settings.showAuctionatorPrices == false then
         return "|cff64748bAuctionator pricing hidden in Settings|r"
@@ -2857,19 +2868,35 @@ function NS.RefreshSelectedRecipeCrafters(recipeEntry)
     return rows
 end
 
+local function formatHeaderVersionText()
+    local curVer = tostring(NS.VERSION or "0.8.0")
+    if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
+        local latest = tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or curVer)
+        return "|cffffd100v" .. curVer .. " (Update: v" .. latest .. ")|r"
+    end
+    return "|cff64748b" .. "v" .. curVer .. "|r"
+end
+
+function NS.RefreshVersionText()
+    if mainFrame and mainFrame.versionText then
+        mainFrame.versionText:SetText(formatHeaderVersionText())
+    end
+end
+
 function NS.RefreshDirectory()
     if not mainFrame then
         return { recipes = {}, matchedPlayers = {}, totalRecipes = 0 }
     end
 
-    -- Keep header title & shard pill badge fresh
+    -- Keep header title, shard pill badge & zero-noise version indicator fresh
     local shardLabel = (NS.FormatShardLabel and NS.FormatShardLabel()) or "Normal - Horde"
     if mainFrame.TitleText then
-        mainFrame.TitleText:SetText("|cffffd100ProfDir|r")
+        mainFrame.TitleText:SetText("|cffffd100ZT-realm-dir|r")
     end
     if mainFrame.shardBadgeText then
         mainFrame.shardBadgeText:SetText("|cffcbd5e1" .. shardLabel .. "|r")
     end
+    NS.RefreshVersionText()
 
     -- Filter & Search Scope bar labels
     if mainFrame.searchScopeBtn then
@@ -3076,10 +3103,10 @@ end
 
 function NS.ApplyMinimapVisibility()
     local s = (type(NS.GetSettings) == "function" and NS.GetSettings())
-        or (type(ProfDirDB) == "table" and ProfDirDB.settings)
+        or (type(ZTRealmDirDB) == "table" and ZTRealmDirDB.settings)
         or {}
     local show = (s.showMinimap ~= false)
-    local btn = minimapButton or NS.MinimapButton or _G.ProfDirMinimapButton
+    local btn = minimapButton or NS.MinimapButton or _G.ZTRealmDirMinimapButton
     if btn then
         if show then
             if type(btn.Show) == "function" then btn:Show() end
@@ -3095,7 +3122,7 @@ function NS.RefreshSettingsPanel()
         return false
     end
     local s = (type(NS.GetSettings) == "function" and NS.GetSettings())
-        or (type(ProfDirDB) == "table" and ProfDirDB.settings)
+        or (type(ZTRealmDirDB) == "table" and ZTRealmDirDB.settings)
         or {}
     local status = (type(NS.GetAuctionatorStatus) == "function" and NS.GetAuctionatorStatus())
         or { available = false, enabled = false, label = "Not Detected" }
@@ -3122,11 +3149,11 @@ function NS.RefreshSettingsPanel()
     syncToggle(mainFrame.optShowPrices, "Show Active Pricing", s.showAuctionatorPrices ~= false)
     syncToggle(mainFrame.optEnableTooltips, "Item/Spell Tooltips", s.enableTooltips ~= false)
     syncToggle(mainFrame.optShowMinimap, "Minimap Button", s.showMinimap ~= false)
-    syncToggle(mainFrame.optAutoJoin, "Auto-Join ProfDirectory", s.autoJoinChannel ~= false)
+    syncToggle(mainFrame.optAutoJoin, "Auto-Join ZTRealmDir", s.autoJoinChannel ~= false)
     syncToggle(mainFrame.optParseTrade, "Passive Trade Parser", s.parseTradeChat ~= false)
 
     if mainFrame.optListPrefixBox and type(mainFrame.optListPrefixBox.SetText) == "function" then
-        local desired = type(s.shoppingListPrefix) == "string" and s.shoppingListPrefix or "ProfDir: "
+        local desired = type(s.shoppingListPrefix) == "string" and s.shoppingListPrefix or "ZT-realm-dir: "
         if mainFrame.optListPrefixBox:GetText() ~= desired then
             mainFrame.optListPrefixBox._syncing = true
             mainFrame.optListPrefixBox:SetText(desired)
@@ -3248,7 +3275,7 @@ function NS.RefreshTipsPanel()
         end
         if mainFrame.tipsAdminProfDirText then
             mainFrame.tipsAdminProfDirText:SetText(string.format(
-                "|cff22c55evia ProfDir:|r %s (%d%%)   |cff94a3b8Crafters:|r |cfff1f5f9%d|r   |cff94a3b8Tips:|r |cfff1f5f9%d|r",
+                "|cff22c55evia ZT-realm-dir:|r %s (%d%%)   |cff94a3b8Crafters:|r |cfff1f5f9%d|r   |cff94a3b8Tips:|r |cfff1f5f9%d|r",
                 formatTipCoin(summary.viaProfDirCopper),
                 tonumber(summary.viaProfDirPct) or 0,
                 tonumber(summary.uniqueCrafters) or 0,
@@ -3333,7 +3360,7 @@ function NS.RefreshTipsPanel()
                     if item then
                         row:SetWidth(rowWidth)
                         local badge = formatKindBadge(item.kind)
-                        local pdTag = item.viaProfDir and " |cff22c55e[ProfDir]|r" or ""
+                        local pdTag = item.viaProfDir and " |cff22c55e[ZT-realm-dir]|r" or ""
                         row.leftText:SetText(string.format(
                             "%s |cfff1f5f9%s|r |cff94a3b8-|r |cffcbd5e1%s|r%s",
                             badge, tostring(item.crafterName or ""), tostring(item.recipe or ""), pdTag
@@ -3388,7 +3415,7 @@ function NS.RefreshTipsPanel()
     end
     if mainFrame.tipsMineProfDirText then
         mainFrame.tipsMineProfDirText:SetText(string.format(
-            "|cff22c55evia ProfDir:|r %s (%d)   |cff94a3b8Items Created:|r |cfff1f5f9%d|r |cff94a3b8(%d tipped)|r",
+            "|cff22c55evia ZT-realm-dir:|r %s (%d)   |cff94a3b8Items Created:|r |cfff1f5f9%d|r |cff94a3b8(%d tipped)|r",
             formatTipCoin(summary.viaProfDirCopper),
             tonumber(summary.viaProfDirCount) or 0,
             tonumber(crafted.totalCreated) or 0,
@@ -3461,7 +3488,7 @@ function NS.RefreshTipsPanel()
                     local badge = formatKindBadge(item.kind)
                     local custPart = (type(item.customer) == "string" and item.customer ~= "")
                         and (" |cff94a3b8(" .. item.customer .. ")|r") or ""
-                    local pdTag = item.viaProfDir and " |cff22c55e[ProfDir]|r" or ""
+                    local pdTag = item.viaProfDir and " |cff22c55e[ZT-realm-dir]|r" or ""
                     local mailTag = (item.source == "mail") and " |cff7dd3fc[Mail]|r" or ""
                     row.leftText:SetText(badge .. " |cfff1f5f9" .. tostring(item.recipe or "") .. "|r" .. custPart .. pdTag .. mailTag)
                     row.rightText:SetText(formatTipCoin(item.tipCopper))
@@ -3658,14 +3685,14 @@ function NS.ToggleAdminPanel(forceState)
 end
 
 -- ============================================================================
--- Draggable Minimap Button (Pure Lua, Persists ProfDirDB.settings.minimapAngle)
+-- Draggable Minimap Button (Pure Lua, Persists ZTRealmDirDB.settings.minimapAngle)
 -- ============================================================================
 
 local function getSavedMinimapAngle()
-    if type(ProfDirDB) == "table" and type(ProfDirDB.settings) == "table"
-        and type(ProfDirDB.settings.minimapAngle) == "number"
+    if type(ZTRealmDirDB) == "table" and type(ZTRealmDirDB.settings) == "table"
+        and type(ZTRealmDirDB.settings.minimapAngle) == "number"
     then
-        return ProfDirDB.settings.minimapAngle
+        return ZTRealmDirDB.settings.minimapAngle
     end
     return 220
 end
@@ -3674,13 +3701,13 @@ local function saveMinimapAngle(angle)
     if NS.EnsureDB then
         NS.EnsureDB()
     end
-    if type(ProfDirDB) ~= "table" then
-        ProfDirDB = {}
+    if type(ZTRealmDirDB) ~= "table" then
+        ZTRealmDirDB = {}
     end
-    if type(ProfDirDB.settings) ~= "table" then
-        ProfDirDB.settings = {}
+    if type(ZTRealmDirDB.settings) ~= "table" then
+        ZTRealmDirDB.settings = {}
     end
-    ProfDirDB.settings.minimapAngle = angle
+    ZTRealmDirDB.settings.minimapAngle = angle
 end
 
 function NS.UpdateMinimapButtonPosition(angle)
@@ -3709,7 +3736,7 @@ function NS.BuildMinimapButton(forceRebuild)
         return minimapButton
     end
 
-    local btn = CreateFrame("Button", "ProfDirMinimapButton", Minimap)
+    local btn = CreateFrame("Button", "ZTRealmDirMinimapButton", Minimap)
     btn:SetSize(31, 31)
     if type(btn.SetFrameStrata) == "function" then
         btn:SetFrameStrata("MEDIUM")
@@ -3796,7 +3823,7 @@ function NS.BuildMinimapButton(forceRebuild)
     btn:SetScript("OnEnter", function(self)
         if type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-            GameTooltip:AddLine("|cffffd100ProfDir|r")
+            GameTooltip:AddLine("|cffffd100ZT-realm-dir|r")
             GameTooltip:AddLine("Shard: " .. ((NS.FormatShardLabel and NS.FormatShardLabel()) or "Normal - Horde"), 0.80, 0.84, 0.90)
             GameTooltip:AddLine("Left-Click: Toggle Directory", 0.95, 0.80, 0.25)
             GameTooltip:AddLine("Right-Click: Sync Directory", 0.45, 0.85, 0.60)
@@ -3858,7 +3885,7 @@ function NS.BuildUI(forceRebuild)
     uiState.lastStatusRecipe = nil
 
     -- Custom frameless dark-slate BackdropTemplate window (zero BasicFrameTemplateWithInset!)
-    local f = CreateFrame("Frame", "ProfDirFrame", UIParent, getBackdropTemplate())
+    local f = CreateFrame("Frame", "ZTRealmDirFrame", UIParent, getBackdropTemplate())
     f:SetSize(900, 540)
     f:SetPoint("CENTER")
     f:SetMovable(true)
@@ -3881,7 +3908,7 @@ function NS.BuildUI(forceRebuild)
         end
     end)
 
-    registerEscapeClose("ProfDirFrame")
+    registerEscapeClose("ZTRealmDirFrame")
 
     -- Crisp 2px warm gold top accent bar
     f.topGoldBar = createColorBar(f, "OVERLAY", THEME.goldAccent)
@@ -3900,7 +3927,7 @@ function NS.BuildUI(forceRebuild)
 
     f.TitleText = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     f.TitleText:SetPoint("LEFT", f.headerBar, "LEFT", 14, 0)
-    f.TitleText:SetText("|cffffd100ProfDir|r")
+    f.TitleText:SetText("|cffffd100ZT-realm-dir|r")
 
     -- Dark pill badge for active shard (WoW-safe ASCII "Normal - Horde")
     f.shardBadge = CreateFrame("Frame", nil, f.headerBar, getBackdropTemplate())
@@ -3915,7 +3942,7 @@ function NS.BuildUI(forceRebuild)
 
     f.versionText = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.versionText:SetPoint("LEFT", f.shardBadge, "RIGHT", 8, 0)
-    f.versionText:SetText("|cff64748b" .. "v" .. tostring(NS.VERSION or "0.7.0") .. "|r")
+    f.versionText:SetText(formatHeaderVersionText())
 
     -- Top-header "My Professions" quick-launch secure pills (non-gathering crafting professions)
     f.myProfsLabel = f.headerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -4576,7 +4603,7 @@ function NS.BuildUI(forceRebuild)
                 GameTooltip:AddLine("No materials recorded for this recipe.", 0.70, 0.75, 0.82)
             else
                 local s = (type(NS.GetSettings) == "function" and NS.GetSettings()) or {}
-                local listName = (s.shoppingListPrefix or "ProfDir: ") .. tostring(entry.name)
+                local listName = (s.shoppingListPrefix or "ZT-realm-dir: ") .. tostring(entry.name)
                 GameTooltip:AddLine("Creates '" .. listName .. "' with exact quantities.", 0.45, 0.85, 0.60)
             end
             GameTooltip:Show()
@@ -4645,7 +4672,7 @@ function NS.BuildUI(forceRebuild)
 
     local settingsHeader = f.settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     settingsHeader:SetPoint("TOPLEFT", f.settingsPanel, "TOPLEFT", 12, -12)
-    settingsHeader:SetText("|cffffd100Settings|r |cff94a3b8(ProfDir v" .. tostring(NS.VERSION or "0.7.0") .. ")|r")
+    settingsHeader:SetText("|cffffd100Settings|r |cff94a3b8(ZT-realm-dir v" .. tostring(NS.VERSION or "0.8.0") .. ")|r")
 
     f.settingsCloseBtn = createFlatButton(f.settingsPanel, 58, 22, "default")
     f.settingsCloseBtn:SetPoint("TOPRIGHT", f.settingsPanel, "TOPRIGHT", -10, -10)
@@ -4713,9 +4740,9 @@ function NS.BuildUI(forceRebuild)
         end
     end
 
-    f.optListPrefixBox = createModernInput(f.settingsAuctionatorCard, 220, 24, "ProfDir: ")
+    f.optListPrefixBox = createModernInput(f.settingsAuctionatorCard, 220, 24, "ZT-realm-dir: ")
     f.optListPrefixBox:SetPoint("TOPLEFT", prefixLbl, "BOTTOMLEFT", 0, -6)
-    f.optListPrefixBox:SetText("ProfDir: ")
+    f.optListPrefixBox:SetText("ZT-realm-dir: ")
     f.optListPrefixBox._onFocusLost = function()
         saveShoppingListPrefix()
     end
@@ -4790,7 +4817,7 @@ function NS.BuildUI(forceRebuild)
 
     f.optAutoJoin = createFlatButton(f.settingsGeneralCard, 206, 26, "pill")
     f.optAutoJoin:SetPoint("TOPLEFT", f.optEnableTooltips, "BOTTOMLEFT", 0, -10)
-    f.optAutoJoin:SetText("Auto-Join ProfDirectory: ON")
+    f.optAutoJoin:SetText("Auto-Join ZTRealmDir: ON")
     f.optAutoJoin:SetScript("OnClick", function()
         local s = NS.GetSettings()
         local nextVal = not (s.autoJoinChannel ~= false)
@@ -4818,7 +4845,7 @@ function NS.BuildUI(forceRebuild)
 
     local settingsFooter = f.settingsGeneralCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     settingsFooter:SetPoint("BOTTOMLEFT", f.settingsGeneralCard, "BOTTOMLEFT", 12, 12)
-    settingsFooter:SetText("|cff64748bAll preferences save automatically to ProfDirDB.settings.|r")
+    settingsFooter:SetText("|cff64748bAll preferences save automatically to ZTRealmDirDB.settings.|r")
 
     -- ========================================================================
     -- Dedicated Tips & Creations Page (f.tipsPanel, covers Center Column 468x482)
@@ -5373,6 +5400,13 @@ function NS.BuildUI(forceRebuild)
                 printMsg(err or "Failed to build snapshot.")
             end
         end)
+
+        f.adminSpotPasteBtn = createFlatButton(f.adminPanel, 118, 28, "default")
+        f.adminSpotPasteBtn:SetPoint("LEFT", f.adminSnapshotBtn, "RIGHT", 10, 0)
+        f.adminSpotPasteBtn:SetText("Paste PQC Blob")
+        f.adminSpotPasteBtn:SetScript("OnClick", function()
+            NS.OpenSpotPasteModal()
+        end)
     end
 
     -- ========================================================================
@@ -5483,6 +5517,125 @@ function NS.BuildUI(forceRebuild)
         f.mainSpotlightCards[slot] = card
     end
 
+    -- ========================================================================
+    -- Floating Multi-Line NIST PQC Spotlight Paste Modal (/ztrd spotpaste)
+    -- Solves WoW's 255-char chat editbox limit for ~3,500-char LMS blobs
+    -- ========================================================================
+    local modal = CreateFrame("Frame", "ZTRealmDirSpotPasteModal", UIParent, getBackdropTemplate())
+    modal:SetSize(560, 260)
+    modal:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+    modal:SetFrameStrata("DIALOG")
+    modal:SetFrameLevel(80)
+    modal:SetMovable(true)
+    modal:EnableMouse(true)
+    modal:SetClampedToScreen(true)
+    modal:RegisterForDrag("LeftButton")
+    modal:SetScript("OnDragStart", modal.StartMoving)
+    modal:SetScript("OnDragStop", modal.StopMovingOrSizing)
+    applyBackdrop(modal, THEME.windowBg, THEME.goldBorder)
+
+    local modalHeader = CreateFrame("Frame", nil, modal, getBackdropTemplate())
+    modalHeader:SetHeight(32)
+    modalHeader:SetPoint("TOPLEFT", modal, "TOPLEFT", 1, -1)
+    modalHeader:SetPoint("TOPRIGHT", modal, "TOPRIGHT", -1, -1)
+    applyBackdrop(modalHeader, THEME.headerBg, THEME.headerBorder)
+
+    local modalAccent = createColorBar(modalHeader, "OVERLAY", THEME.goldBar)
+    if modalAccent then
+        modalAccent:SetHeight(2)
+        modalAccent:SetPoint("TOPLEFT", modalHeader, "TOPLEFT", 0, 0)
+        modalAccent:SetPoint("TOPRIGHT", modalHeader, "TOPRIGHT", 0, 0)
+    end
+
+    local modalTitle = modalHeader:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    modalTitle:SetPoint("LEFT", modalHeader, "LEFT", 12, 0)
+    modalTitle:SetText("|cffffd100ZT-realm-dir|r |cffcbd5e1- Paste Signed Spotlight Blob (NIST SP 800-208 PQC)|r")
+
+    local modalClose = createFlatButton(modalHeader, 24, 22, "close")
+    modalClose:SetPoint("RIGHT", modalHeader, "RIGHT", -6, 0)
+    modalClose:SetText("X")
+    modalClose:SetScript("OnClick", function()
+        modal:Hide()
+    end)
+
+    local modalHint = modal:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    modalHint:SetPoint("TOPLEFT", modalHeader, "BOTTOMLEFT", 12, -8)
+    modalHint:SetText("|cff94a3b8Press Ctrl+V to paste the full <ver>|<expires>|<sigB64>|<entries> blob (supports 10,000+ chars):|r")
+
+    local boxWrap = CreateFrame("Frame", nil, modal, getBackdropTemplate())
+    boxWrap:SetPoint("TOPLEFT", modalHint, "BOTTOMLEFT", 0, -6)
+    boxWrap:SetPoint("TOPRIGHT", modal, "TOPRIGHT", -12, -54)
+    boxWrap:SetHeight(144)
+    applyBackdrop(boxWrap, THEME.searchBg, THEME.insetBorder)
+
+    local pasteBox = CreateFrame("EditBox", nil, boxWrap)
+    pasteBox:SetPoint("TOPLEFT", boxWrap, "TOPLEFT", 6, -6)
+    pasteBox:SetPoint("BOTTOMRIGHT", boxWrap, "BOTTOMRIGHT", -6, 6)
+    pasteBox:SetFontObject("ChatFontNormal")
+    pasteBox:SetAutoFocus(false)
+    if type(pasteBox.SetMultiLine) == "function" then
+        pasteBox:SetMultiLine(true)
+    end
+    if type(pasteBox.SetMaxLetters) == "function" then
+        pasteBox:SetMaxLetters(0)
+    end
+    pasteBox:SetText("")
+
+    local statusText = modal:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    statusText:SetPoint("BOTTOMLEFT", modal, "BOTTOMLEFT", 12, 16)
+    statusText:SetPoint("RIGHT", modal, "RIGHT", -240, 0)
+    statusText:SetJustifyH("LEFT")
+    statusText:SetText("|cff94a3b80 chars ready (Ctrl+V to paste)|r")
+
+    pasteBox:SetScript("OnTextChanged", function(self)
+        local raw = self:GetText() or ""
+        statusText:SetText(string.format("|cff94a3b8%d chars ready (Ctrl+V to paste)|r", #raw))
+    end)
+    pasteBox:SetScript("OnEscapePressed", function()
+        modal:Hide()
+    end)
+
+    local applyBtn = createFlatButton(modal, 146, 26, "primary")
+    applyBtn:SetPoint("BOTTOMRIGHT", modal, "BOTTOMRIGHT", -12, 12)
+    applyBtn:SetText("Verify & Broadcast")
+    applyBtn:SetScript("OnClick", function()
+        local raw = pasteBox:GetText() or ""
+        local cleaned = trim(raw:gsub("[\r\n]+", ""))
+        if cleaned == "" then
+            statusText:SetText("|cfff87171Paste a signed Spotlight blob first.|r")
+            return
+        end
+        local ok, verOrErr, pktCount = NS.ApplySignedSpotlightBlob(cleaned, true, nil, modal._pubKeyHexOverride)
+        if ok then
+            pasteBox:SetText("")
+            statusText:SetText("|cff22c55eVerified v" .. tostring(verOrErr) .. " (" .. tostring(pktCount or 0) .. " SPOTSC pkts queued)|r")
+            printMsg("Verified NIST PQC Spotlight v" .. tostring(verOrErr) .. " (" .. tostring(pktCount or 0) .. " SPOTSC packet(s) queued).")
+            if mainFrame and mainFrame:IsShown() then
+                NS.RefreshDirectory()
+            end
+        else
+            statusText:SetText("|cfff87171Rejected: " .. tostring(verOrErr or "invalid_signature") .. "|r")
+            printMsg("Signed Spotlight rejected: " .. tostring(verOrErr or "invalid_signature") .. ".")
+        end
+    end)
+
+    local clearBtn = createFlatButton(modal, 68, 26, "default")
+    clearBtn:SetPoint("RIGHT", applyBtn, "LEFT", -8, 0)
+    clearBtn:SetText("Clear")
+    clearBtn:SetScript("OnClick", function()
+        pasteBox:SetText("")
+        statusText:SetText("|cff94a3b80 chars ready (Ctrl+V to paste)|r")
+        pasteBox:SetFocus()
+    end)
+
+    modal:Hide()
+    f.spotPasteModal = modal
+    f.spotPasteBox = pasteBox
+    f.spotPasteStatus = statusText
+    f.spotPasteApplyBtn = applyBtn
+    f.spotPasteClearBtn = clearBtn
+    f.spotPasteCloseBtn = modalClose
+
     f:SetScript("OnShow", function()
         NS.RefreshMyProfessionButtons()
         NS.RefreshDirectory()
@@ -5505,6 +5658,19 @@ function NS.BuildUI(forceRebuild)
     return f
 end
 
+function NS.OpenSpotPasteModal(pubKeyHexOverride)
+    local f = NS.BuildUI(false)
+    if f and f.spotPasteModal then
+        f.spotPasteModal._pubKeyHexOverride = pubKeyHexOverride
+        f.spotPasteModal:Show()
+        if f.spotPasteBox and type(f.spotPasteBox.SetFocus) == "function" then
+            f.spotPasteBox:SetFocus()
+        end
+        return f.spotPasteModal
+    end
+    return nil
+end
+
 function NS.ToggleUI()
     local f = NS.BuildUI(false)
     if f:IsShown() then
@@ -5516,13 +5682,16 @@ function NS.ToggleUI()
 end
 
 function NS.OnDataUpdated()
-    if mainFrame and mainFrame:IsShown() then
-        NS.RefreshDirectory()
+    if mainFrame then
+        NS.RefreshVersionText()
+        if mainFrame:IsShown() then
+            NS.RefreshDirectory()
+        end
     end
 end
 
 -- ============================================================================
--- Slash Commands (/profdir, /pd, link, scan, join, spot)
+-- Slash Commands (/ztrealmdir, /ztrd, /rd, /profdir, /pd)
 -- ============================================================================
 
 local function parseLinkSlashArgs(rest)
@@ -5576,6 +5745,9 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
         end
         NS.ToggleTipsPanel(true)
         return true
+    elseif cmd == "spotpaste" then
+        local modal = NS.OpenSpotPasteModal(pubKeyHexOverride)
+        return modal ~= nil, modal
     elseif cmd == "join" then
         local chId, ok = NS.JoinDirectoryChannel()
         if ok then
@@ -5595,7 +5767,7 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
     elseif cmd == "link" then
         local recipePart, profPart, matsPart = parseLinkSlashArgs(rest)
         if recipePart == "" then
-            printMsg("Usage: /profdir link <link or name> [prof: <Profession>] [mats: <mat1 xN, mat2 xM>]")
+            printMsg("Usage: /ztrd link <link or name> [prof: <Profession>] [mats: <mat1 xN, mat2 xM>]")
             return false
         end
         local ok, res = NS.LinkRecipe(recipePart, profPart, matsPart)
@@ -5620,7 +5792,7 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
         sub = (sub or ""):lower()
         if sub == "signed" then
             if trim(subRest or "") == "" then
-                printMsg("Usage: /profdir spot signed <version>|<expires>|<sigB64>|<entries>")
+                printMsg("Usage: /ztrd spot signed <version>|<expires>|<sigB64>|<entries>")
                 return false
             end
             local ok, verOrErr, pktCount = NS.ApplySignedSpotlightBlob(subRest, true, nil, pubKeyHexOverride)
@@ -5636,7 +5808,7 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
             end
         end
         if not NS.IsLocalAdmin or not NS.IsLocalAdmin() then
-            printMsg("Unauthorized: only ProfDir admins for this shard can manage spotlights.")
+            printMsg("Unauthorized: only ZT-realm-dir admins for this shard can manage spotlights.")
             return false
         end
         if sub == "broadcast" or sub == "send" then
@@ -5650,7 +5822,7 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
         elseif sub == "main" then
             local slotStr, player, prof, tail = (subRest or ""):match("^(%d)%s+(%S+)%s+(%S+)%s*(.*)$")
             if not slotStr then
-                printMsg("Usage: /profdir spot main <1-3> <Player-Realm> <Profession> [Top1,Top2 | Note]")
+                printMsg("Usage: /ztrd spot main <1-3> <Player-Realm> <Profession> [Top1,Top2 | Note]")
                 return false
             end
             local topPart, notePart = (tail or ""):match("^(.-)%s*|%s*(.*)$")
@@ -5674,7 +5846,7 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
         elseif sub == "prof" then
             local prof, player, note = (subRest or ""):match("^(%S+)%s+(%S+)%s*(.*)$")
             if not prof or not player then
-                printMsg("Usage: /profdir spot prof <Profession> <Player-Realm> [Note]")
+                printMsg("Usage: /ztrd spot prof <Profession> <Player-Realm> [Note]")
                 return false
             end
             local ok, err = NS.SetProfessionSpotlight(prof, { player = player, note = note or "" })
@@ -5702,21 +5874,24 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
             printMsg(err or "Failed to set New Recipes Spotlight.")
             return false
         else
-            printMsg("Usage: /profdir spot signed <ver>|<exp>|<sigB64>|<entries> | main <1-3> <player> <prof> [top | note] | prof <prof> <player> [note] | new <r1, r2> | broadcast")
+            printMsg("Usage: /ztrd spot signed <ver>|<exp>|<sigB64>|<entries> | main <1-3> <player> <prof> [top | note] | prof <prof> <player> [note] | new <r1, r2> | broadcast")
             return false
         end
     else
-        printMsg("Commands: /profdir (/pd) | /profdir tips | /profdir settings | /profdir link <link/name> [mats: ...] | /profdir scan | /profdir join | /profdir spot ...")
+        printMsg("Commands: /ztrealmdir (/ztrd, /rd) | /ztrd tips | /ztrd settings | /ztrd spotpaste | /ztrd link <link/name> [mats: ...] | /ztrd scan | /ztrd join | /ztrd spot ...")
         return false
     end
 end
 
-SLASH_PROFDIR1 = "/profdir"
-SLASH_PROFDIR2 = "/pd"
+SLASH_ZTREALMDIR1 = "/ztrealmdir"
+SLASH_ZTREALMDIR2 = "/ztrd"
+SLASH_ZTREALMDIR3 = "/rd"
+SLASH_ZTREALMDIR4 = "/profdir"
+SLASH_ZTREALMDIR5 = "/pd"
 if type(SlashCmdList) ~= "table" then
     SlashCmdList = {}
 end
-SlashCmdList["PROFDIR"] = function(msg)
+SlashCmdList["ZTREALMDIR"] = function(msg)
     NS.HandleSlashCommand(msg)
 end
 

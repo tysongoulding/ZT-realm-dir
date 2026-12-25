@@ -467,7 +467,7 @@ function NS.BuildShardSnapshotPayload(version, shardKey)
 
     local craftersCopy = {}
     for norm, cData in pairs(shard.crafters or {}) do
-        if type(cData) == "table" and cData.source ~= "trade" then
+        if type(cData) == "table" and cData.source ~= "trade" and cData.localOnly ~= true then
             local recMap = {}
             if type(cData.recipes) == "table" then
                 for rName, enabled in pairs(cData.recipes) do

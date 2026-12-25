@@ -94,39 +94,39 @@ local function extractNameFromLink(text)
 end
 
 -- ============================================================================
--- Per-Character Storage Initialization (ProfDirCharDB)
+-- Per-Character Storage Initialization (ZTRealmDirCharDB)
 -- ============================================================================
 
 function NS.EnsureTipDB()
     if type(NS.EnsureCharDB) == "function" then
         NS.EnsureCharDB()
     end
-    if type(ProfDirCharDB) ~= "table" then
-        ProfDirCharDB = {}
+    if type(ZTRealmDirCharDB) ~= "table" then
+        ZTRealmDirCharDB = {}
     end
-    if type(ProfDirCharDB.tips) ~= "table" then
-        ProfDirCharDB.tips = {}
+    if type(ZTRealmDirCharDB.tips) ~= "table" then
+        ZTRealmDirCharDB.tips = {}
     end
-    if type(ProfDirCharDB.pendingTipReports) ~= "table" then
-        ProfDirCharDB.pendingTipReports = {}
+    if type(ZTRealmDirCharDB.pendingTipReports) ~= "table" then
+        ZTRealmDirCharDB.pendingTipReports = {}
     end
-    if type(ProfDirCharDB.nextTipId) ~= "number" or ProfDirCharDB.nextTipId < 1 then
+    if type(ZTRealmDirCharDB.nextTipId) ~= "number" or ZTRealmDirCharDB.nextTipId < 1 then
         local maxId = 0
-        for i = 1, #ProfDirCharDB.tips do
-            local tid = tonumber(ProfDirCharDB.tips[i] and ProfDirCharDB.tips[i].id) or 0
+        for i = 1, #ZTRealmDirCharDB.tips do
+            local tid = tonumber(ZTRealmDirCharDB.tips[i] and ZTRealmDirCharDB.tips[i].id) or 0
             if tid > maxId then
                 maxId = tid
             end
         end
-        ProfDirCharDB.nextTipId = maxId + 1
+        ZTRealmDirCharDB.nextTipId = maxId + 1
     end
-    if type(ProfDirCharDB.createdByRecipe) ~= "table" then
-        ProfDirCharDB.createdByRecipe = {}
+    if type(ZTRealmDirCharDB.createdByRecipe) ~= "table" then
+        ZTRealmDirCharDB.createdByRecipe = {}
     end
-    if type(ProfDirCharDB.craftedLog) ~= "table" then
-        ProfDirCharDB.craftedLog = {}
+    if type(ZTRealmDirCharDB.craftedLog) ~= "table" then
+        ZTRealmDirCharDB.craftedLog = {}
     end
-    return ProfDirCharDB
+    return ZTRealmDirCharDB
 end
 
 function NS.ResetTipsRuntime()
@@ -317,7 +317,7 @@ local function hasRecentCraftForName(recipeName, now)
 end
 
 -- ============================================================================
--- Creations Persistence (ProfDirCharDB.createdByRecipe & craftedLog)
+-- Creations Persistence (ZTRealmDirCharDB.createdByRecipe & craftedLog)
 -- ============================================================================
 
 local function ensureCreatedRecord(charDB, recipeName, kind)
@@ -1083,8 +1083,9 @@ local function findRecipeMentionInText(text)
         end
     end
 
-    -- 2. Standard ProfDir whisper template: "Hey, saw you can craft <Recipe> (via ProfDir)"
-    local templateMatch = text:match("[Cc]raft%s+(.-)%s*%([Vv]ia%s+[Pp]rof[Dd]ir%)")
+    -- 2. Standard ZT-realm-dir (and legacy ProfDir) whisper template
+    local templateMatch = text:match("[Cc]raft%s+(.-)%s*%([Vv]ia%s+[Zz][Tt]%-[Rr]ealm%-[Dd]ir%)")
+        or text:match("[Cc]raft%s+(.-)%s*%([Vv]ia%s+[Pp]rof[Dd]ir%)")
     if templateMatch and trim(templateMatch) ~= "" then
         local clean = trim(templateMatch)
         local ok, canon = isKnownCraftOrService(clean)
@@ -1117,8 +1118,9 @@ local function findRecipeMentionInText(text)
         return bestMatch
     end
 
-    -- 4. Fallback scan of full recipe catalog only when whisper mentions ProfDir or "craft"/"enchant"
-    if lowerText:find("(via profdir)", 1, true)
+    -- 4. Fallback scan of full recipe catalog only when whisper mentions ZT-realm-dir/ProfDir or "craft"/"enchant"
+    if lowerText:find("(via zt-realm-dir)", 1, true)
+        or lowerText:find("(via profdir)", 1, true)
         or lowerText:find("craft", 1, true)
         or lowerText:find("enchant", 1, true)
         or lowerText:find("spike", 1, true)
@@ -1152,7 +1154,9 @@ function NS.OnIncomingWhisper(msg, sender)
     local now = nowTime()
     pruneRuntimeCaches(now)
 
-    local hasViaProfDir = (msg:lower():find("(via profdir)", 1, true) ~= nil)
+    local lowerMsg = msg:lower()
+    local hasViaProfDir = (lowerMsg:find("(via zt-realm-dir)", 1, true) ~= nil)
+        or (lowerMsg:find("(via profdir)", 1, true) ~= nil)
     local recipe = findRecipeMentionInText(msg)
 
     if hasViaProfDir or recipe then
