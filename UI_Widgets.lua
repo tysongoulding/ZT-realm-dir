@@ -85,9 +85,10 @@ NS.SERVICE_VISIBLE_ROWS, NS.SERVICE_CAT_VISIBLE_ROWS = 9, 8
 NS.UIState = {
     activeMode = "professions",
     query = "", searchScope = "all", selectedProfession = nil, selectedRecipe = nil,
-    minLevel = 1, maxLevel = 60, qualityFilter = nil, onlineOnly = false, haveMatsOnly = false,
+    minLevel = 1, maxLevel = 60, qualityFilter = nil, onlineOnly = false, haveMatsOnly = false, stockOnly = false,
     sortMode = "online_first", linkerOpen = false, adminOpen = false,
-    settingsOpen = false, tipsOpen = false, tipsSubTab = "mine",
+    settingsOpen = false, tipsOpen = false, stockOpen = false, tipsSubTab = "mine",
+    stockTab = "craftable", stockQuery = "", stockScrollOffset = 0,
     myProgressOpen = false, myProgressProf = nil, myProgressMode = "missing",
     myProgressQuality = nil, myProgressSource = "all", myProgressQuery = "", myProgressScrollOffset = 0,
     tipsScrollOffset = 0, tipsAdminScrollOffset = 0, linkerRecipeFocused = false,
@@ -367,6 +368,10 @@ function NS.BuildWhisperText(name, recipeOrProf, opts)
         if type(lnk) == "string" and lnk:find("|H", 1, true) then display = lnk end
     end
     local hasMats = (opts.hasMats == true) or (opts.hasMats ~= false and cat and type(NS.PlayerHasMaterialsForRecipe) == "function" and NS.PlayerHasMaterialsForRecipe(cat))
+    if opts.fromStock == true then
+        local pr = (type(opts.stockPrice) == "string" and trim(opts.stockPrice) ~= "") and (" (" .. trim(opts.stockPrice) .. ")") or ""
+        return string.format("/w %s [via zt-yp] Looking to buy %s from your stock%s%s, available?", target, display, pr, locPart)
+    end
     local matsPart = hasMats and " (have mats)" or ""
     return string.format("/w %s [via zt-yp] Looking for %s%s%s, can you make this?", target, display, matsPart, locPart)
 end
@@ -431,11 +436,16 @@ function NS.FormatCrafterRow(e)
     end
     local prefStar = (e.isPreferred and type(NS.FormatRecommendedStar) == "function") and (" " .. NS.FormatRecommendedStar(13)) or ""
     local pctTag = pctVal and string.format(" |cff7dd3fc%.1f%%|r", pctVal) or ""
+    local stockTag = ""
+    if (tonumber(e.stockQty) or 0) > 0 then
+        local sp = (type(e.stockPrice) == "string" and e.stockPrice ~= "") and (" - " .. e.stockPrice) or ""
+        stockTag = string.format(" |cff22c55e[Stock: %d%s]|r", tonumber(e.stockQty), sp)
+    end
     if e.status == "trade" then
         return string.format("%s |cffffd27f%s|r%s%s  |cfff59e0bSeen in Trade|r  |cff64748bRight-click to whisper|r", ind, dn, prefStar, pctTag)
     end
     local note = (e.spotlight and type(e.spotlight.note) == "string" and e.spotlight.note ~= "") and (" |cffffd100(" .. e.spotlight.note .. ")|r") or ""
-    return string.format("%s |cffffffff%s|r%s%s%s  |cff94a3b8%s|r  |cff64748bRight-click to whisper|r", ind, dn, prefStar, pctTag, note, e.locationText or "Online")
+    return string.format("%s |cffffffff%s|r%s%s%s%s  |cff94a3b8%s|r  |cff64748bRight-click to whisper|r", ind, dn, prefStar, pctTag, stockTag, note, e.locationText or "Online")
 end
 
 -- Draggable Minimap Button & Taint-Free ChatEdit_InsertLink Hook

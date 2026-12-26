@@ -6,7 +6,7 @@ local THEME, uiState = NS.Theme, NS.UIState
 local trim, printMsg, call = U.trim, U.printMsg, U.call
 local place, addText, makeBtn, makeBox, addDivider, createColorBar = U.place, U.addText, U.makeBtn, U.makeBox, U.addDivider, U.createColorBar
 
-local TIPS_LEDGER_ROWS, TIPS_ADMIN_ROWS, MY_PROGRESS_ROWS = 6, 5, 8
+local TIPS_LEDGER_ROWS, TIPS_ADMIN_ROWS, MY_PROGRESS_ROWS, STOCK_VISIBLE_ROWS = 6, 5, 8, 8
 local MY_PROGRESS_SOURCES = {
     { key = "all",     label = "Source: All" },
     { key = "boss",    label = "Source: Boss/Drop" },
@@ -31,8 +31,8 @@ end
 local function toggleOverlay(stateKey, panelField, fullCol, forceState, onOpen)
     local f = NS.MainFrame; if not f or not f[panelField] then return false end
     local open = forceState ~= nil and (forceState == true) or (not uiState[stateKey])
-    uiState.settingsOpen, uiState.tipsOpen, uiState.myProgressOpen, uiState.linkerOpen, uiState.adminOpen, uiState.serviceLinkerOpen = false, false, false, false, false, false
-    call(f.settingsPanel, "Hide"); call(f.tipsPanel, "Hide"); call(f.myProgressPanel, "Hide"); call(f.linkerPanel, "Hide"); call(f.adminPanel, "Hide"); call(f.serviceLinkerPanel, "Hide")
+    uiState.settingsOpen, uiState.tipsOpen, uiState.stockOpen, uiState.myProgressOpen, uiState.linkerOpen, uiState.adminOpen, uiState.serviceLinkerOpen = false, false, false, false, false, false, false
+    call(f.settingsPanel, "Hide"); call(f.tipsPanel, "Hide"); call(f.stockPanel, "Hide"); call(f.myProgressPanel, "Hide"); call(f.linkerPanel, "Hide"); call(f.adminPanel, "Hide"); call(f.serviceLinkerPanel, "Hide")
     call(f.searchScopeMenu, "Hide"); call(f.qualityFilterMenu, "Hide")
     uiState[stateKey] = open
     if open then
@@ -490,6 +490,150 @@ function NS.ScrollMyProgress(delta)
     uiState.myProgressScrollOffset = math.max(0, math.min((uiState.myProgressScrollOffset or 0) + (tonumber(delta) or 0), maxOff))
     NS.RefreshMyProgressPanel()
     return uiState.myProgressScrollOffset
+end
+
+function NS.GetMyStockBrowserList(opts)
+    opts = type(opts) == "table" and opts or {}
+    local tab = tostring(opts.tab or uiState.stockTab or "craftable"):lower()
+    local q = trim(tostring(opts.query or uiState.stockQuery or "")):lower()
+    local cfg = (type(NS.EnsureStockConfig) == "function" and NS.EnsureStockConfig()) or { enabled = false, items = {} }
+    local shard = NS.GetActiveShard and NS.GetActiveShard() or { crafters = {} }
+    local me = NS.GetLocalPlayerKey and NS.GetLocalPlayerKey() or nil
+    local myCrafter = me and shard.crafters and shard.crafters[me] or nil
+
+    local learnedMap = {}
+    if type(myCrafter) == "table" and type(myCrafter.recipes) == "table" then
+        for rName, on in pairs(myCrafter.recipes) do if on then learnedMap[rName] = true end end
+    end
+    if type(ZTYellowPagesCharDB) == "table" and type(ZTYellowPagesCharDB.professions) == "table" then
+        for _, pData in pairs(ZTYellowPagesCharDB.professions) do
+            if type(pData) == "table" and type(pData.recipes) == "table" then
+                for rName, on in pairs(pData.recipes) do if on then learnedMap[rName] = true end end
+            end
+        end
+    end
+    for rName in pairs(cfg.items or {}) do learnedMap[rName] = true end
+
+    local allCount, craftableCount, activeCount, rows = 0, 0, 0, {}
+    for rName in pairs(learnedMap) do
+        allCount = allCount + 1
+        local cat = (NS.GetCatalogRecipe and NS.GetCatalogRecipe(rName)) or { name = rName, quality = 1, profession = "" }
+        local liveTotal, craftable, premade = 0, 0, 0
+        if type(NS.GetRecipeCraftableAndPremadeCount) == "function" then
+            liveTotal, craftable, premade = NS.GetRecipeCraftableAndPremadeCount(cat)
+        end
+        local ic = cfg.items[rName] or { enabled = false, cap = 0, price = "" }
+        local isOn = (ic.enabled == true)
+        if liveTotal > 0 then craftableCount = craftableCount + 1 end
+        if isOn then activeCount = activeCount + 1 end
+
+        local tabOk = (tab == "all") or (tab == "craftable" and liveTotal > 0) or (tab == "active" and isOn)
+        local qOk = (q == "") or rName:lower():find(q, 1, true) or (type(cat.profession) == "string" and cat.profession:lower():find(q, 1, true))
+        if tabOk and qOk then
+            local cap = math.max(0, math.floor(tonumber(ic.cap) or 0))
+            local advQty = (cfg.enabled == true and isOn and liveTotal > 0) and ((cap > 0) and math.min(cap, liveTotal) or liveTotal) or 0
+            rows[#rows + 1] = {
+                name = rName, profession = cat.profession or "", quality = tonumber(cat.quality) or 1,
+                itemID = tonumber(cat.itemID) or 0, spellID = tonumber(cat.spellID) or 0, reagents = cat.reagents,
+                liveTotal = liveTotal, craftable = craftable, premade = premade,
+                enabled = isOn, cap = cap, price = tostring(ic.price or ""), advertisedQty = advQty,
+            }
+        end
+    end
+
+    table.sort(rows, function(a, b)
+        if a.enabled ~= b.enabled then return a.enabled end
+        if a.liveTotal ~= b.liveTotal then return a.liveTotal > b.liveTotal end
+        if a.quality ~= b.quality then return a.quality > b.quality end
+        return a.name < b.name
+    end)
+
+    return {
+        masterEnabled = cfg.enabled == true,
+        allCount = allCount, craftableCount = craftableCount, activeCount = activeCount,
+        items = rows,
+    }
+end
+
+function NS.RefreshStockPanel()
+    local f = NS.MainFrame; if not f or not f.stockPanel then return nil end
+    local q = uiState.stockQuery or ""
+    if f.stockSearchBox and type(f.stockSearchBox.GetText) == "function" then
+        q = f.stockSearchBox:GetText() or ""; uiState.stockQuery = q
+    end
+    local data = NS.GetMyStockBrowserList({ tab = uiState.stockTab or "craftable", query = q })
+    f.stockData = data
+
+    local masterOn = data.masterEnabled == true
+    if f.stockMasterBtn then
+        call(f.stockMasterBtn, "SetActive", masterOn)
+        f.stockMasterBtn:SetText(masterOn and "|cff22c55eShare Stock: ON|r" or "|cff94a3b8Share Stock: OFF|r")
+    end
+    if f.stockTitleText then
+        f.stockTitleText:SetText("|cffffd100My Crafter Stock|r |cff94a3b8(" .. tostring(data.activeCount) .. " active)|r")
+    end
+
+    local tab = uiState.stockTab or "craftable"
+    if f.stockTabCraftableBtn then call(f.stockTabCraftableBtn, "SetActive", tab == "craftable"); f.stockTabCraftableBtn:SetText(string.format("Craftable (%d)", data.craftableCount)) end
+    if f.stockTabActiveBtn then call(f.stockTabActiveBtn, "SetActive", tab == "active"); f.stockTabActiveBtn:SetText(string.format("Active (%d)", data.activeCount)) end
+    if f.stockTabAllBtn then call(f.stockTabAllBtn, "SetActive", tab == "all"); f.stockTabAllBtn:SetText(string.format("All (%d)", data.allCount)) end
+
+    local items = data.items or {}
+    local total = #items
+    local maxOff = math.max(0, total - STOCK_VISIBLE_ROWS)
+    local off = math.max(0, math.min(tonumber(uiState.stockScrollOffset) or 0, maxOff))
+    uiState.stockScrollOffset = off
+    local hasBar = (call(f.stockScrollbar, "UpdateState", total, STOCK_VISIBLE_ROWS, off) == true)
+    local rowW = hasBar and 434 or 444
+    call(f.stockEmptyText, total == 0 and "Show" or "Hide")
+    if total == 0 then
+        call(f.stockEmptyText, "SetText", tab == "craftable"
+            and "|cff94a3b8No craftable recipes detected in bags/bank/mail. Open a profession to scan!|r"
+            or "|cff94a3b8No learned recipes match this filter.|r")
+    end
+
+    local visCnt = math.max(0, math.min(STOCK_VISIBLE_ROWS, total - off))
+    for s = 1, STOCK_VISIBLE_ROWS do
+        local row = f.stockRows[s]
+        if s <= visCnt and row then
+            local it = items[off + s]
+            row._entry = it
+            row:SetWidth(rowW)
+            call(row.toggleBtn, "SetActive", it.enabled)
+            row.toggleBtn:SetText(it.enabled and "|cff22c55eON|r" or "|cff64748bOFF|r")
+            local qHex = (NS.GetQualityHex and NS.GetQualityHex(it.quality)) or "ffffff"
+            row.titleText:SetText("|cff" .. qHex .. it.name .. "|r")
+            local sub = it.premade > 0
+                and string.format("|cff94a3b8Craft: %d | Premade: %d (%d max)|r", it.craftable, it.premade, it.liveTotal)
+                or (it.liveTotal > 0 and string.format("|cff94a3b8Craftable: %d max|r", it.liveTotal) or "|cff64748bOut of mats (auto-hidden)|r")
+            row.subText:SetText(sub)
+            local capTxt = it.cap > 0 and string.format("%d/%d", math.min(it.cap, it.liveTotal), it.liveTotal) or string.format("Max(%d)", it.liveTotal)
+            call(row.capBtn, "SetActive", it.cap == 0)
+            row.capBtn:SetText(capTxt)
+            if row.priceBox and row.priceBox:GetText() ~= it.price then
+                row.priceBox._syncing = true; row.priceBox:SetText(it.price); row.priceBox._syncing = false
+            end
+            row:Show()
+        elseif row then
+            row._entry = nil; row:Hide()
+        end
+    end
+    return data
+end
+
+function NS.ToggleStockPanel(force)
+    return toggleOverlay("stockOpen", "stockPanel", true, force, function()
+        uiState.stockScrollOffset = 0
+        NS.RefreshStockPanel()
+    end)
+end
+
+function NS.ScrollStock(delta)
+    local total = #((NS.MainFrame and NS.MainFrame.stockData and NS.MainFrame.stockData.items) or {})
+    local maxOff = math.max(0, total - STOCK_VISIBLE_ROWS)
+    uiState.stockScrollOffset = math.max(0, math.min((uiState.stockScrollOffset or 0) + (tonumber(delta) or 0), maxOff))
+    NS.RefreshStockPanel()
+    return uiState.stockScrollOffset
 end
 
 -- Overlay Panel Builders (Settings, Tips, MyProgress, Linker, Admin, SpotPaste Modal)
@@ -990,8 +1134,104 @@ local function buildMyProgressPanel(f)
     end
 end
 
+local function buildStockPanel(f)
+    local sp, titleText, closeBtn = createOverlayShell(f.centerColumn, 468, 482, f.centerColumn, "TOPLEFT", 0,
+        "|cffffd100My Crafter Stock|r", function() NS.ToggleStockPanel(false) end)
+    f.stockPanel, f.stockTitleText, f.stockCloseBtn = sp, titleText, closeBtn
+
+    f.stockMasterBtn = place(makeBtn(sp, 118, 22, "pill", "Share Stock: OFF", function()
+        if type(NS.SetMyStockEnabled) == "function" then NS.SetMyStockEnabled(not NS.IsMyStockEnabled()) end
+        NS.RefreshStockPanel(); NS.RefreshDirectory()
+    end), "TOPRIGHT", sp, "TOPRIGHT", -74, -10)
+
+    place(addText(sp, "GameFontHighlightSmall", "|cff94a3b8Opt-in per recipe. Advertised qty = min(Cap, Craftable + Premade). Auto-hides offline.|r", "LEFT", true),
+        "TOPLEFT", sp, "TOPLEFT", 10, -44, "TOPRIGHT", sp, "TOPRIGHT", -10, -44)
+
+    f.stockTabCraftableBtn = place(makeBtn(sp, 92, 20, "pill", "Craftable (0)", function()
+        uiState.stockTab = "craftable"; uiState.stockScrollOffset = 0; NS.RefreshStockPanel()
+    end), "TOPLEFT", sp, "TOPLEFT", 10, -64)
+    f.stockTabActiveBtn = place(makeBtn(sp, 78, 20, "pill", "Active (0)", function()
+        uiState.stockTab = "active"; uiState.stockScrollOffset = 0; NS.RefreshStockPanel()
+    end), "LEFT", f.stockTabCraftableBtn, "RIGHT", 4, 0)
+    f.stockTabAllBtn = place(makeBtn(sp, 64, 20, "pill", "All (0)", function()
+        uiState.stockTab = "all"; uiState.stockScrollOffset = 0; NS.RefreshStockPanel()
+    end), "LEFT", f.stockTabActiveBtn, "RIGHT", 4, 0)
+    f.stockSearchBox = place(NS.CreateModernInput(sp, 204, 20, "Search my recipes..."), "LEFT", f.stockTabAllBtn, "RIGHT", 6, 0)
+    f.stockSearchBox._onTextChanged = function() uiState.stockScrollOffset = 0; NS.RefreshStockPanel() end
+
+    local sc = place(makeBox(sp, 448, 378, THEME.insetBg, THEME.insetBorder), "TOPLEFT", sp, "TOPLEFT", 10, -92)
+    call(sc, "EnableMouseWheel", true)
+    sc:SetScript("OnMouseWheel", function(_, d) NS.ScrollStock(-(d or 0) * 2) end)
+    f.stockScroll = sc
+    f.stockScrollbar = NS.CreateSleekScrollbar(sc, function(off) uiState.stockScrollOffset = off; NS.RefreshStockPanel() end)
+    f.stockEmptyText = place(addText(sc, "GameFontHighlightSmall", "", "CENTER"), "CENTER", sc, "CENTER", 0, 0)
+    f.stockEmptyText:Hide()
+
+    f.stockRows = {}
+    for s = 1, STOCK_VISIBLE_ROWS do
+        local row = place(makeBox(sc, 434, 42, (s % 2 == 0) and THEME.rowEvenBg or THEME.rowOddBg, THEME.btnGhostBorder), "TOPLEFT", sc, "TOPLEFT", 4, -(4 + (s - 1) * 46))
+        row._rowIndex = s
+        row.toggleBtn = place(makeBtn(row, 34, 20, "pill", "OFF", function()
+            local e = row._entry; if not e then return end
+            NS.SetMyStockItem(e.name, not e.enabled, nil, nil)
+            NS.RefreshStockPanel(); NS.RefreshDirectory()
+        end), "LEFT", row, "LEFT", 6, 0)
+
+        row.ahBtn = place(makeBtn(row, 26, 20, "default", "|cff7dd3fcAH|r", function()
+            local e = row._entry; if not e then return end
+            local prStr = ""
+            if type(NS.CalculateRecipePricing) == "function" then
+                local pr = NS.CalculateRecipePricing(e)
+                local cop = (pr and pr.craftCopper) or (pr and pr.totalMatsCopper) or 0
+                if cop >= 10000 then prStr = tostring(math.floor((cop / 10000) + 0.5)) .. "g"
+                elseif cop >= 100 then prStr = tostring(math.floor((cop / 100) + 0.5)) .. "s" end
+            end
+            if prStr ~= "" then
+                NS.SetMyStockItem(e.name, true, nil, prStr)
+                NS.RefreshStockPanel(); NS.RefreshDirectory()
+            end
+        end), "RIGHT", row, "RIGHT", -6, 0)
+
+        row.priceBox = place(NS.CreateModernInput(row, 48, 20, "Ask"), "RIGHT", row.ahBtn, "LEFT", -4, 0)
+        local function savePrice()
+            if row.priceBox._syncing or not row._entry then return end
+            NS.SetMyStockItem(row._entry.name, nil, nil, row.priceBox:GetText() or "")
+            NS.RefreshStockPanel()
+        end
+        row.priceBox._onFocusLost = savePrice
+        row.priceBox:SetScript("OnEnterPressed", function(self) savePrice(); call(self, "ClearFocus") end)
+
+        row.incBtn = place(makeBtn(row, 18, 20, "default", "+", function()
+            local e = row._entry; if not e then return end
+            local nextCap = (e.cap > 0) and (e.cap + 1) or 1
+            if e.liveTotal > 0 and nextCap > e.liveTotal then nextCap = e.liveTotal end
+            NS.SetMyStockItem(e.name, true, nextCap, nil)
+            NS.RefreshStockPanel(); NS.RefreshDirectory()
+        end), "RIGHT", row.priceBox, "LEFT", -6, 0)
+
+        row.capBtn = place(makeBtn(row, 52, 20, "pill", "Max(0)", function()
+            local e = row._entry; if not e then return end
+            local nextCap = (e.cap == 0) and math.max(1, math.min(3, e.liveTotal > 0 and e.liveTotal or 1)) or 0
+            NS.SetMyStockItem(e.name, nil, nextCap, nil)
+            NS.RefreshStockPanel(); NS.RefreshDirectory()
+        end), "RIGHT", row.incBtn, "LEFT", -3, 0)
+
+        row.decBtn = place(makeBtn(row, 18, 20, "default", "-", function()
+            local e = row._entry; if not e then return end
+            local base = (e.cap > 0) and e.cap or (e.liveTotal > 0 and e.liveTotal or 1)
+            NS.SetMyStockItem(e.name, true, math.max(1, base - 1), nil)
+            NS.RefreshStockPanel(); NS.RefreshDirectory()
+        end), "RIGHT", row.capBtn, "LEFT", -3, 0)
+
+        row.titleText = place(addText(row, "GameFontNormalSmall", "", "LEFT", true), "TOPLEFT", row, "TOPLEFT", 46, -5, "RIGHT", row.decBtn, "LEFT", -6, 0); row.titleText:SetHeight(14)
+        row.subText = place(addText(row, "GameFontHighlightSmall", "", "LEFT", true), "BOTTOMLEFT", row, "BOTTOMLEFT", 46, 5, "RIGHT", row.decBtn, "LEFT", -6, 0); row.subText:SetHeight(13)
+        row:Hide()
+        f.stockRows[s] = row
+    end
+end
+
 function NS.BuildOverlayPanels(f, shardLabel)
-    buildSettingsPanel(f); buildTipsPanel(f, shardLabel); buildMyProgressPanel(f); buildLinkerPanel(f); buildServiceLinkerPanel(f); buildAdminPanel(f, shardLabel); buildSpotPasteModal(f)
+    buildSettingsPanel(f); buildTipsPanel(f, shardLabel); buildStockPanel(f); buildMyProgressPanel(f); buildLinkerPanel(f); buildServiceLinkerPanel(f); buildAdminPanel(f, shardLabel); buildSpotPasteModal(f)
 end
 
 -- Modal Controls, ToggleUI, Slash Commands & UIInitFrame
@@ -1083,6 +1323,8 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
         return ok
     elseif cmd == "tips" or cmd == "tip" then
         local f = NS.BuildUI(false); if not f:IsShown() then f:Show() end; NS.ToggleTipsPanel(true); return true
+    elseif cmd == "stock" or cmd == "shop" or cmd == "inventory" then
+        local f = NS.BuildUI(false); if not f:IsShown() then f:Show() end; NS.ToggleStockPanel(true); return true
     elseif cmd == "progress" or cmd == "missing" or cmd == "myprofs" then
         local f = NS.BuildUI(false); if not f:IsShown() then f:Show() end; NS.ToggleMyProgressPanel(true, trim(rest or "")); return true
     elseif cmd == "spotpaste" then local m = NS.OpenSpotPasteModal(pubKeyHexOverride); return m ~= nil, m

@@ -353,10 +353,12 @@ local function sortCrafterRows(rows, sortMode)
     return rows
 end
 
-local function buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt, profPct, profLearned, profTotal, progProf, progSpec)
+local function buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt, profPct, profLearned, profTotal, progProf, progSpec, stockEntry)
     local isOff = (st == "offline")
     local isTrOff = isOff and (id.crafter.source == "trade")
     local specMeta = progSpec and NS.SPECIALIZATION_META and NS.SPECIALIZATION_META[progSpec] or nil
+    local sQty = (not isOff and type(stockEntry) == "table") and (tonumber(stockEntry.qty) or 0) or 0
+    local sPrice = (sQty > 0 and type(stockEntry.price) == "string") and stockEntry.price or ""
     local row = {
         name = id.name, displayName = id.displayName, crafter = id.crafter, status = st, statusRank = rk,
         isOnline = (st == "online"), isTrade = (st == "trade"), isTradeOffline = isTrOff, isOffline = isOff,
@@ -371,6 +373,8 @@ local function buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt, prof
         progressProfession = progProf or "",
         progressSpec = progSpec,
         progressSpecName = specMeta and specMeta.name or nil,
+        stockQty = sQty,
+        stockPrice = sPrice,
         sameZone = sz, distance = d, canWhisper = not isOff,
         locationText = isOff and (isTrOff and "Offline (Trade)" or "Offline") or loc,
         colorPrefix = isOff and "|cff777777" or "|cffffffff",
@@ -630,6 +634,7 @@ function NS.GetRecipeCrafters(recipeName, opts)
     local progressProf = filterProf or rProf
     local onlineOnly, sortMode = opts.onlineOnly == true, opts.sortMode or "online_first"
     local haveMatsOnly = opts.haveMatsOnly == true
+    local stockOnly = opts.stockOnly == true
     local pMap, pX, pY = 0, 0, 0; if NS.GetPlayerLocation then pMap, pX, pY = NS.GetPlayerLocation() end
     local rows = {}
     for i = 1, #bucket do
@@ -641,7 +646,8 @@ function NS.GetRecipeCrafters(recipeName, opts)
             if NS.GetPreferredEntry then isP, pEnt = NS.GetPreferredEntry(id.name, { meta and meta.name or target, rProf or id.crafter.profession, "*" }, now) end
             local sz, d, loc = NS.GetCrafterLocationInfo(id.crafter, pMap, pX, pY)
             local pPct, pL, pT, pP, pSp = computeCrafterProfProgress(id.name, progressProf or id.crafter.profession, crafterProfCounts, profTotals, profSpecTotals, crafterProfSpecs)
-            rows[#rows + 1] = buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt, pPct, pL, pT, pP, pSp)
+            local stk = (st ~= "offline" and type(NS.GetCrafterStockForRecipe) == "function") and NS.GetCrafterStockForRecipe(id.crafter, meta and meta.name or target, now) or nil
+            rows[#rows + 1] = buildCrafterRow(id, st, rk, sz, d, loc, isS, ent, isP, pEnt, pPct, pL, pT, pP, pSp, stk)
         end
     end
     return sortCrafterRows(rows, sortMode)
@@ -651,7 +657,7 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
     local opts = type(queryOrOpts) == "table" and queryOrOpts or (type(extraOpts) == "table" and extraOpts or {})
     if type(queryOrOpts) ~= "table" and queryOrOpts ~= nil and opts.query == nil then
         opts = { query = queryOrOpts, scope = opts.scope, profession = opts.profession, onlineOnly = opts.onlineOnly,
-            haveMatsOnly = opts.haveMatsOnly,
+            haveMatsOnly = opts.haveMatsOnly, stockOnly = opts.stockOnly,
             sortMode = opts.sortMode, minLevel = opts.minLevel, maxLevel = opts.maxLevel, quality = opts.quality, qualityFilter = opts.qualityFilter, now = opts.now }
     end
     local shard, now = NS.GetActiveShard and NS.GetActiveShard() or { crafters = {}, recipes = {} }, opts.now or nowTime()
@@ -665,6 +671,7 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
     local filterProfLower = filterProf and filterProf:lower() or nil
     local onlineOnly, sortMode = opts.onlineOnly == true, opts.sortMode or "online_first"
     local haveMatsOnly = opts.haveMatsOnly == true
+    local stockOnly = opts.stockOnly == true
     local minLvl = math.max(1, math.min(60, math.floor(tonumber(opts.minLevel) or uiState.minLevel or 1)))
     local maxLvl = math.max(1, math.min(60, math.floor(tonumber(opts.maxLevel) or uiState.maxLevel or 60)))
     if minLvl > maxLvl then minLvl, maxLvl = maxLvl, minLvl end
@@ -722,7 +729,7 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                     end
                 end
                 if mRec or mMat or mPl then
-                    local allCrafters, onCnt, trCnt, hasOnSpot, hasOnPref = {}, 0, 0, false, false
+                    local allCrafters, onCnt, trCnt, hasOnSpot, hasOnPref, onStockTot, onStockCrafters = {}, 0, 0, false, false, 0, 0
                     if bucket then
                         for j = 1, #bucket do
                             local id, lc = bucket[j], getLive(bucket[j])
@@ -732,12 +739,14 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                                 local isP, pEnt = false, nil
                                 if NS.GetPreferredEntry then isP, pEnt = NS.GetPreferredEntry(id.name, { m.name, profForCheck, "*" }, now) end
                                 local pPct, pL, pT, pP, pSp = computeCrafterProfProgress(id.name, profForCheck, crafterProfCounts, profTotals, profSpecTotals, crafterProfSpecs)
-                                local row = buildCrafterRow(id, lc.status, lc.rank, lc.sameZone, lc.dist, lc.loc, isS, ent, isP, pEnt, pPct, pL, pT, pP, pSp)
+                                local stk = (not lc.isOffline and type(NS.GetCrafterStockForRecipe) == "function") and NS.GetCrafterStockForRecipe(id.crafter, m.name, now) or nil
+                                local row = buildCrafterRow(id, lc.status, lc.rank, lc.sameZone, lc.dist, lc.loc, isS, ent, isP, pEnt, pPct, pL, pT, pP, pSp, stk)
                                 allCrafters[#allCrafters + 1] = row
                                 if row.isOnline then
                                     onCnt = onCnt + 1
                                     if isS then hasOnSpot = true end
                                     if isP then hasOnPref = true end
+                                    if (row.stockQty or 0) > 0 then onStockTot = onStockTot + row.stockQty; onStockCrafters = onStockCrafters + 1 end
                                 elseif row.isTrade then trCnt = trCnt + 1 end
                                 if mPl and (id.nameLower:find(q, 1, true) or id.displayLower:find(q, 1, true)) then
                                     local prevMp = matchedPlayersMap[row.name]
@@ -747,15 +756,18 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
                         end
                         if #allCrafters > 1 then sortCrafterRows(allCrafters, sortMode) end
                     end
-                    results[#results + 1] = {
-                        name = m.name, profession = m.profession, spec = m.spec, specName = m.specName, link = m.link, spellID = m.spellID, itemID = m.itemID,
-                        minSkill = m.minSkill, reqLevel = m.reqLevel, effectiveLevel = m.effectiveLevel, quality = m.quality,
-                        isCatalog = m.isCatalog, reagents = m.reagents,
-                        reagentsSummary = NS.FormatReagentsSummary(m.reagents, chkMat and q or ""),
-                        matchedMaterial = matchedMat, matchReasons = { recipe = mRec, material = mMat, player = mPl },
-                        hasOnlineSpotlight = hasOnSpot, hasOnlinePreferred = hasOnPref, onlineCount = onCnt, tradeCount = trCnt,
-                        totalCount = #allCrafters, crafters = allCrafters, addedAt = m.addedAt,
-                    }
+                    if (not stockOnly) or onStockTot > 0 then
+                        results[#results + 1] = {
+                            name = m.name, profession = m.profession, spec = m.spec, specName = m.specName, link = m.link, spellID = m.spellID, itemID = m.itemID,
+                            minSkill = m.minSkill, reqLevel = m.reqLevel, effectiveLevel = m.effectiveLevel, quality = m.quality,
+                            isCatalog = m.isCatalog, reagents = m.reagents,
+                            reagentsSummary = NS.FormatReagentsSummary(m.reagents, chkMat and q or ""),
+                            matchedMaterial = matchedMat, matchReasons = { recipe = mRec, material = mMat, player = mPl },
+                            hasOnlineSpotlight = hasOnSpot, hasOnlinePreferred = hasOnPref, onlineCount = onCnt, tradeCount = trCnt,
+                            onlineStockTotal = onStockTot, onlineStockCrafters = onStockCrafters,
+                            totalCount = #allCrafters, crafters = allCrafters, addedAt = m.addedAt,
+                        }
+                    end
                 end
             end
         end
@@ -984,7 +996,13 @@ local function createCrafterRow(parent, idx)
     row.whisperBtn = place(makeBtn(row, 72, 18, "pill", "Whisper"), "RIGHT", row, "RIGHT", -6, 0)
     row:SetScript("OnClick", function(self, mb)
         local e = self.entryData
-        if e and mb == "RightButton" and e.canWhisper and not e.isOffline then NS.PrefillWhisper(e.name, self.recipeName) end
+        if e and mb == "RightButton" and e.canWhisper and not e.isOffline then
+            if (tonumber(e.stockQty) or 0) > 0 then
+                NS.PrefillWhisper(e.name, self.recipeName, { fromStock = true, stockPrice = e.stockPrice })
+            else
+                NS.PrefillWhisper(e.name, self.recipeName)
+            end
+        end
     end)
     row:SetScript("OnEnter", function(self)
         self._hovered = true; local e = self.entryData
@@ -1002,6 +1020,10 @@ local function createCrafterRow(parent, idx)
                     local pLbl = tostring(e.progressProfession ~= "" and e.progressProfession or "Profession")
                     if e.progressSpecName then pLbl = pLbl .. " (" .. tostring(e.progressSpecName) .. ")" end
                     GameTooltip:AddLine(string.format("%s Progress: %d / %d (%.1f%%)", pLbl, e.profLearnedCount, e.profTotalCount, e.profProgressPct or 0), 0.49, 0.83, 0.99)
+                end
+                if (tonumber(e.stockQty) or 0) > 0 then
+                    local pr = (type(e.stockPrice) == "string" and e.stockPrice ~= "") and (" (" .. e.stockPrice .. " each)") or ""
+                    GameTooltip:AddLine(string.format("Mats On-Hand (Crafter Stock): %d ready%s", tonumber(e.stockQty), pr), 0.13, 0.77, 0.37)
                 end
                 if e.locationText and e.locationText ~= "" then GameTooltip:AddLine(e.locationText, 0.65, 0.75, 0.85) end
                 GameTooltip:AddLine("Right-click to whisper", 0.10, 0.85, 0.42)
@@ -1348,6 +1370,7 @@ local function formatSpotlightCardFields(shard, spot, fallbackCat, isSvcMode)
     end
 
     local locLine
+    local stockSummary = nil
     if st == "offline" then
         local isTrOff = (type(rec) == "table" and rec.source == "trade")
         locLine = isTrOff and "|cff64748bOffline (Trade)|r" or "|cff64748bOffline|r"
@@ -1356,8 +1379,31 @@ local function formatSpotlightCardFields(shard, spot, fallbackCat, isSvcMode)
         if NS.GetPlayerLocation then pMap, pX, pY = NS.GetPlayerLocation() end
         local _, _, locTxt = NS.GetCrafterLocationInfo(rec, pMap, pX, pY)
         locLine = "|cff94a3b8" .. tostring((locTxt and locTxt ~= "") and locTxt or "Online") .. "|r"
+        if not isSvcSpot and type(NS.GetCrafterStockSummary) == "function" then
+            stockSummary = NS.GetCrafterStockSummary(rec or spot.norm, rawLabel)
+            if stockSummary and (stockSummary.itemCount or 0) > 0 then
+                locLine = locLine .. string.format(" |cff22c55e- On-Hand (%d)|r", stockSummary.totalQty)
+            end
+        end
     end
-    return st, dn, isSvcSpot, playerLine, profOrSvcLine, locLine
+    return st, dn, isSvcSpot, playerLine, profOrSvcLine, locLine, stockSummary
+end
+
+local function showSpotlightStockTooltip(owner, dn, sum)
+    if not sum or (sum.itemCount or 0) <= 0 then return end
+    if type(GameTooltip) ~= "table" or type(GameTooltip.SetOwner) ~= "function" then return end
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:AddLine("|cffffd100" .. tostring(dn or "Crafter") .. "|r |cff22c55e- Mats On-Hand|r")
+    GameTooltip:AddLine(string.format("%d recipe(s) ready (%d total crafts)", sum.itemCount, sum.totalQty), 0.49, 0.83, 0.99)
+    for i = 1, math.min(#(sum.items or {}), 5) do
+        local it = sum.items[i]
+        local pr = (type(it.price) == "string" and it.price ~= "") and (" - " .. it.price) or ""
+        GameTooltip:AddLine(string.format("  - %s x%d%s", tostring(it.name), tonumber(it.qty) or 1, pr), 0.85, 0.92, 0.96)
+    end
+    if #(sum.items or {}) > 5 then
+        GameTooltip:AddLine("  + " .. tostring(#sum.items - 5) .. " more stocked recipe(s)", 0.65, 0.75, 0.85)
+    end
+    GameTooltip:Show()
 end
 
 function NS.RefreshLeftColumn()
@@ -1393,10 +1439,11 @@ function NS.RefreshLeftColumn()
     card.titleText:SetText("|cffffd100" .. hdr .. "|r"); card.spotlightData = spot
     if spot then
         local shard = NS.GetActiveShard and NS.GetActiveShard()
-        local st, dn, isSvcSpot, playerLine, profOrSvcLine, locLine = formatSpotlightCardFields(shard, spot, activeCat, isSvc)
+        local st, dn, isSvcSpot, playerLine, profOrSvcLine, locLine, stockSummary = formatSpotlightCardFields(shard, spot, activeCat, isSvc)
         card.playerText:SetText(playerLine)
         card.profText:SetText(profOrSvcLine)
         card.noteText:SetText(locLine)
+        card._stockSummary, card._spotDisplay = stockSummary, dn
         call(card.actionBtn, "SetActiveStyle", st ~= "offline"); setButtonEnabled(card.actionBtn, true)
         card.actionBtn:SetText(st ~= "offline" and "Whisper" or "Inspect")
         card.actionBtn:SetScript("OnClick", function()
@@ -1412,6 +1459,7 @@ function NS.RefreshLeftColumn()
         card.profText:SetText("|cff94a3b8" .. tostring(activeCat or (isSvc and "Select a service category" or "Select a profession")) .. "|r")
         card.noteText:SetText(""); call(card.actionBtn, "SetActiveStyle", false); card.actionBtn:SetText("|cff64748bWhisper|r")
         setButtonEnabled(card.actionBtn, false); card.actionBtn:SetScript("OnClick", nil)
+        card._stockSummary, card._spotDisplay = nil, nil
         if card.profLinkBtn then card.profLinkBtn._targetNorm = nil; card.profLinkBtn:Hide() end
     end
 end
@@ -1455,8 +1503,9 @@ function NS.RefreshRightColumn()
         if card then
             card.spotlightData = spot
             if spot then
-                local st, dn, isSvcSpot, playerLine, profOrSvcLine, locLine = formatSpotlightCardFields(shard, spot, nil, false)
-                card._isPopulated = true; updateBackdropColors(card, THEME.cardBg, THEME.cardBorder); call(card.accentBar, "Show")
+                local st, dn, isSvcSpot, playerLine, profOrSvcLine, locLine, stockSummary = formatSpotlightCardFields(shard, spot, nil, false)
+                card._isPopulated = true; card._stockSummary, card._spotDisplay = stockSummary, dn
+                updateBackdropColors(card, THEME.cardBg, THEME.cardBorder); call(card.accentBar, "Show")
                 card.titleText:SetText("|cffffd100MAIN SPOTLIGHT #" .. slot .. "|r")
                 card.playerText:SetText(playerLine)
                 card.profText:SetText(profOrSvcLine)
@@ -1482,7 +1531,8 @@ function NS.RefreshRightColumn()
                 end
                 syncSpotlightProfLinkBtn(card.profLinkBtn, spot.norm, dn, spot.profession, isSvcSpot)
             else
-                card._isPopulated = false; updateBackdropColors(card, THEME.cardMutedBg, THEME.cardMutedBorder); call(card.accentBar, "Hide")
+                card._isPopulated = false; card._stockSummary, card._spotDisplay = nil, nil
+                updateBackdropColors(card, THEME.cardMutedBg, THEME.cardMutedBorder); call(card.accentBar, "Hide")
                 card.titleText:SetText("|cff64748bMAIN SPOTLIGHT #" .. slot .. "|r"); card.playerText:SetText("|cff64748bOpen Slot|r")
                 card.profText:SetText(""); card.topRecipesText:SetText(""); card:SetScript("OnClick", nil)
                 if card.whisperBtn then card.whisperBtn:SetScript("OnClick", nil); card.whisperBtn:Hide() end
@@ -1517,7 +1567,8 @@ function NS.RenderRecipeList()
             row:SetWidth(rowW); row._isSelected = (uiState.selectedRecipe ~= nil and uiState.selectedRecipe == it.name); updateRecipeRowVisual(row)
             local qHex = (type(NS.GetQualityHex) == "function" and NS.GetQualityHex(it.quality)) or (type(NS.QUALITY_COLORS) == "table" and NS.QUALITY_COLORS[tonumber(it.quality) or 1]) or "ffffff"
             local profTag = (it.profession and it.profession ~= "") and (" " .. ((NS.FormatProfessionIconBadge and NS.FormatProfessionIconBadge(it.profession, it.spec, 13)) or ("|cff7dd3fc[" .. it.profession .. "]|r"))) or ""
-            row.titleText:SetText("|cff" .. qHex .. it.name .. "|r" .. profTag .. " |cff64748bLv " .. (tonumber(it.effectiveLevel) or 1) .. "|r")
+            local stockTag = ((tonumber(it.onlineStockTotal) or 0) > 0) and string.format(" |cff22c55e[Stock: %d]|r", tonumber(it.onlineStockTotal)) or ""
+            row.titleText:SetText("|cff" .. qHex .. it.name .. "|r" .. profTag .. stockTag .. " |cff64748bLv " .. (tonumber(it.effectiveLevel) or 1) .. "|r")
             row.countText:SetText(string.format("%s%d|r |cff64748b/ %d|r", it.onlineCount > 0 and "|cff22c55e" or "|cff64748b", it.onlineCount, it.totalCount))
             row.subText:SetText("|cff94a3b8" .. (it.reagentsSummary ~= "" and it.reagentsSummary or "No materials recorded") .. "|r")
             row.recipeData, row._recipeEntry = it, it; row:Show()
@@ -1827,7 +1878,13 @@ function NS.RenderCrafterList()
             setTextureColor(row.statusDot, e.status == "online" and THEME.statusOnline or (e.status == "trade" and THEME.statusTrade or THEME.statusOffline))
             row.infoText:SetText(e.formattedText); row.entryData, row.recipeName = e, sel
             call(row.whisperBtn, "SetActiveStyle", e.canWhisper == true); setButtonEnabled(row.whisperBtn, e.canWhisper)
-            if e.canWhisper then local tgt = e.name; row.whisperBtn:SetText("Whisper"); row.whisperBtn:SetScript("OnClick", function() NS.PrefillWhisper(tgt, sel) end)
+            if e.canWhisper then
+                local tgt, sQty, sPrice = e.name, tonumber(e.stockQty) or 0, e.stockPrice
+                row.whisperBtn:SetText(sQty > 0 and "Buy" or "Whisper")
+                row.whisperBtn:SetScript("OnClick", function()
+                    if sQty > 0 then NS.PrefillWhisper(tgt, sel, { fromStock = true, stockPrice = sPrice })
+                    else NS.PrefillWhisper(tgt, sel) end
+                end)
             else row.whisperBtn:SetText("|cff777777Offline|r"); row.whisperBtn:SetScript("OnClick", nil) end
             row:Show()
         elseif row then row.entryData, row.recipeName = nil, nil; row:Hide() end
@@ -1969,7 +2026,7 @@ end
 function NS.RefreshVersionText() call(mainFrame and mainFrame.versionText, "SetText", formatHeaderVersionText()) end
 local function updateLevelQualityResetButton()
     if mainFrame and mainFrame.levelResetBtn then
-        call(mainFrame.levelResetBtn, ((uiState.minLevel or 1) > 1 or (uiState.maxLevel or 60) < 60 or uiState.qualityFilter ~= nil or uiState.haveMatsOnly == true) and "Show" or "Hide")
+        call(mainFrame.levelResetBtn, ((uiState.minLevel or 1) > 1 or (uiState.maxLevel or 60) < 60 or uiState.qualityFilter ~= nil or uiState.haveMatsOnly == true or uiState.stockOnly == true) and "Show" or "Hide")
     end
 end
 
@@ -1989,7 +2046,7 @@ function NS.ApplyActiveModeLayout()
     call(mainFrame.sidebarCard, isSvc and "Hide" or "Show")
     call(mainFrame.servicesSidebarCard, isSvc and "Show" or "Hide")
 
-    local anyOverlay = uiState.settingsOpen or uiState.tipsOpen or uiState.myProgressOpen or uiState.linkerOpen or uiState.adminOpen or uiState.serviceLinkerOpen
+    local anyOverlay = uiState.settingsOpen or uiState.tipsOpen or uiState.stockOpen or uiState.myProgressOpen or uiState.linkerOpen or uiState.adminOpen or uiState.serviceLinkerOpen
     if not anyOverlay then
         call(mainFrame.searchBarContainer, isSvc and "Hide" or "Show")
         call(mainFrame.filterBar, isSvc and "Hide" or "Show")
@@ -2003,8 +2060,8 @@ function NS.SetActiveMode(mode)
     local nextMode = (tostring(mode or ""):lower() == "services") and "services" or "professions"
     uiState.activeMode = nextMode
     if mainFrame then
-        uiState.settingsOpen, uiState.tipsOpen, uiState.myProgressOpen, uiState.linkerOpen, uiState.adminOpen, uiState.serviceLinkerOpen = false, false, false, false, false, false
-        call(mainFrame.settingsPanel, "Hide"); call(mainFrame.tipsPanel, "Hide"); call(mainFrame.myProgressPanel, "Hide"); call(mainFrame.linkerPanel, "Hide")
+        uiState.settingsOpen, uiState.tipsOpen, uiState.stockOpen, uiState.myProgressOpen, uiState.linkerOpen, uiState.adminOpen, uiState.serviceLinkerOpen = false, false, false, false, false, false, false
+        call(mainFrame.settingsPanel, "Hide"); call(mainFrame.tipsPanel, "Hide"); call(mainFrame.stockPanel, "Hide"); call(mainFrame.myProgressPanel, "Hide"); call(mainFrame.linkerPanel, "Hide")
         call(mainFrame.adminPanel, "Hide"); call(mainFrame.serviceLinkerPanel, "Hide")
         call(mainFrame.searchScopeMenu, "Hide"); call(mainFrame.qualityFilterMenu, "Hide")
         NS.ApplyActiveModeLayout()
@@ -2055,6 +2112,7 @@ function NS.SelectServiceCategory(cat)
     uiState.activeMode = "services"
     if uiState.settingsOpen and NS.ToggleSettingsPanel then NS.ToggleSettingsPanel(false) end
     if uiState.tipsOpen and NS.ToggleTipsPanel then NS.ToggleTipsPanel(false) end
+    if uiState.stockOpen and NS.ToggleStockPanel then NS.ToggleStockPanel(false) end
     if uiState.myProgressOpen and NS.ToggleMyProgressPanel then NS.ToggleMyProgressPanel(false) end
     if uiState.serviceLinkerOpen and NS.ToggleServiceLinkerPanel then NS.ToggleServiceLinkerPanel(false) end
     NS.ApplyActiveModeLayout()
@@ -2095,11 +2153,20 @@ function NS.RefreshDirectory()
         for i = 1, #NS.SEARCH_SCOPES do call(mainFrame.searchScopeOptionButtons[NS.SEARCH_SCOPES[i]], "SetActive", NS.SEARCH_SCOPES[i] == (uiState.searchScope or "all")) end
     end
     if mainFrame.onlineOnlyBtn then call(mainFrame.onlineOnlyBtn, "SetActiveStyle", uiState.onlineOnly == true); mainFrame.onlineOnlyBtn:SetText(uiState.onlineOnly and "Online Only: ON" or "Online Only: OFF") end
-    if mainFrame.haveMatsBtn then call(mainFrame.haveMatsBtn, "SetActiveStyle", uiState.haveMatsOnly == true); mainFrame.haveMatsBtn:SetText(uiState.haveMatsOnly and "Have Mats: ON" or "Have Mats: OFF") end
+    if mainFrame.haveMatsBtn then
+        local active = (uiState.haveMatsOnly == true or uiState.stockOnly == true)
+        call(mainFrame.haveMatsBtn, "SetActiveStyle", active)
+        mainFrame.haveMatsBtn:SetText(uiState.stockOnly and "In Stock: ON" or (uiState.haveMatsOnly and "Have Mats: ON" or "Have Mats: OFF"))
+    end
     call(mainFrame.sortBtn, "SetText", SORT_LABELS[uiState.sortMode] or "Sort: Online First")
     call(mainFrame.linkerToggleBtn, "SetActive", uiState.linkerOpen == true); call(mainFrame.adminToggleBtn, "SetActive", uiState.adminOpen == true)
     call(mainFrame.settingsBtn, "SetActive", uiState.settingsOpen == true); call(mainFrame.tipsBtn, "SetActive", uiState.tipsOpen == true)
+    if mainFrame.stockBtn then
+        local stkAct = (uiState.stockOpen == true) or (type(NS.IsMyStockEnabled) == "function" and NS.IsMyStockEnabled())
+        call(mainFrame.stockBtn, "SetActive", stkAct)
+    end
     if uiState.tipsOpen and type(NS.RefreshTipsPanel) == "function" then NS.RefreshTipsPanel() end
+    if uiState.stockOpen and type(NS.RefreshStockPanel) == "function" then NS.RefreshStockPanel() end
     if uiState.myProgressOpen and type(NS.RefreshMyProgressPanel) == "function" then NS.RefreshMyProgressPanel() end
     if uiState.serviceLinkerOpen and type(NS.RefreshServiceLinkerPanel) == "function" then NS.RefreshServiceLinkerPanel() end
     updateLevelQualityResetButton()
@@ -2115,12 +2182,12 @@ function NS.RefreshDirectory()
     call(mainFrame.searchClearBtn, query ~= "" and "Show" or "Hide")
 
     local sig = table.concat({ query, tostring(uiState.searchScope or "all"), tostring(uiState.selectedProfession or ""),
-        tostring(uiState.onlineOnly == true), tostring(uiState.haveMatsOnly == true), tostring(uiState.sortMode or "online_first"),
+        tostring(uiState.onlineOnly == true), tostring(uiState.haveMatsOnly == true), tostring(uiState.stockOnly == true), tostring(uiState.sortMode or "online_first"),
         tostring(uiState.minLevel or 1), tostring(uiState.maxLevel or 60), tostring(uiState.qualityFilter or "all") }, "|")
     if uiState.lastFilterSig ~= sig then uiState.recipeScrollOffset, uiState.lastFilterSig = 0, sig end
 
     local res = NS.QueryDirectory({ query = query, scope = uiState.searchScope, profession = uiState.selectedProfession,
-        onlineOnly = uiState.onlineOnly, haveMatsOnly = uiState.haveMatsOnly, sortMode = uiState.sortMode, minLevel = uiState.minLevel or 1, maxLevel = uiState.maxLevel or 60, quality = uiState.qualityFilter })
+        onlineOnly = uiState.onlineOnly, haveMatsOnly = uiState.haveMatsOnly, stockOnly = uiState.stockOnly, sortMode = uiState.sortMode, minLevel = uiState.minLevel or 1, maxLevel = uiState.maxLevel or 60, quality = uiState.qualityFilter })
     uiState.lastQueryResult, mainFrame.lastQueryResult = res, res
 
     local prevSel, selEntry = uiState.selectedRecipe, nil
@@ -2169,6 +2236,7 @@ function NS.SelectProfession(prof)
     uiState.selectedRecipe = nil
     if uiState.settingsOpen and NS.ToggleSettingsPanel then NS.ToggleSettingsPanel(false) end
     if uiState.tipsOpen and NS.ToggleTipsPanel then NS.ToggleTipsPanel(false) end
+    if uiState.stockOpen and NS.ToggleStockPanel then NS.ToggleStockPanel(false) end
     if uiState.myProgressOpen and NS.ToggleMyProgressPanel then NS.ToggleMyProgressPanel(false) end
     return NS.RefreshDirectory()
 end
@@ -2177,12 +2245,34 @@ function NS.SetOnlineOnly(flag) uiState.onlineOnly = (flag == true); return NS.R
 function NS.GetHaveMatsOnly() return uiState.haveMatsOnly == true end
 function NS.SetHaveMatsOnly(flag)
     uiState.haveMatsOnly = (flag == true)
+    if uiState.haveMatsOnly then uiState.stockOnly = false end
+    updateLevelQualityResetButton()
+    return NS.RefreshDirectory()
+end
+function NS.GetStockOnly() return uiState.stockOnly == true end
+function NS.SetStockOnly(flag)
+    uiState.stockOnly = (flag == true)
+    if uiState.stockOnly then uiState.haveMatsOnly = false end
+    updateLevelQualityResetButton()
+    return NS.RefreshDirectory()
+end
+function NS.CycleMatsFilter()
+    if uiState.haveMatsOnly then
+        uiState.haveMatsOnly, uiState.stockOnly = false, true
+    elseif uiState.stockOnly then
+        uiState.haveMatsOnly, uiState.stockOnly = false, false
+    else
+        uiState.haveMatsOnly, uiState.stockOnly = true, false
+    end
     updateLevelQualityResetButton()
     return NS.RefreshDirectory()
 end
 function NS.OnInventoryOrMailboxUpdated(event)
     if event == "MAIL_SHOW" or event == "MAIL_INBOX_UPDATE" or event == "MAIL_CLOSED" then
         if type(NS.ScanMailboxMaterials) == "function" then NS.ScanMailboxMaterials() end
+    end
+    if type(NS.IsMyStockEnabled) == "function" and NS.IsMyStockEnabled() and type(NS.BroadcastMyStock) == "function" then
+        NS.BroadcastMyStock(false)
     end
     if mainFrame and mainFrame:IsShown() then
         NS.RefreshDirectory()
@@ -2216,9 +2306,10 @@ local function buildHeader(f, shardLabel)
     f.closeBtn = place(makeBtn(f.headerBar, 24, 22, "close", "X", function() f:Hide() end), "RIGHT", f.headerBar, "RIGHT", -8, 0)
     f.settingsBtn = place(makeBtn(f.headerBar, 64, 22, "pill", "Settings", function() if NS.ToggleSettingsPanel then NS.ToggleSettingsPanel() end end), "RIGHT", f.closeBtn, "LEFT", -6, 0)
     f.tipsBtn = place(makeBtn(f.headerBar, 46, 22, "pill", "Tips", function() if NS.ToggleTipsPanel then NS.ToggleTipsPanel() end end), "RIGHT", f.settingsBtn, "LEFT", -6, 0)
+    f.stockBtn = place(makeBtn(f.headerBar, 48, 22, "pill", "Stock", function() if NS.ToggleStockPanel then NS.ToggleStockPanel() end end), "RIGHT", f.tipsBtn, "LEFT", -6, 0)
     f.myProfsLabel = place(addText(f.headerBar, "GameFontHighlightSmall", "|cff94a3b8My Profs:|r"), "LEFT", f.versionText, "RIGHT", 14, 0)
-    -- Anchor strictly to Frames (headerBar & tipsBtn), NEVER to a FontString Region, so protected frames never fail SetPoint
-    f.myProfsContainer = place(makeBox(f.headerBar, 474, 24), "LEFT", f.headerBar, "LEFT", 264, 0, "RIGHT", f.tipsBtn, "LEFT", -8, 0)
+    -- Anchor strictly to Frames (headerBar & stockBtn), NEVER to a FontString Region, so protected frames never fail SetPoint
+    f.myProfsContainer = place(makeBox(f.headerBar, 420, 24), "LEFT", f.headerBar, "LEFT", 264, 0, "RIGHT", f.stockBtn, "LEFT", -8, 0)
     f.myProfEmptyText = place(addText(f.myProfsContainer, "GameFontHighlightSmall", "|cff64748bNo crafting profs|r"), "LEFT", f.myProfsContainer, "LEFT", 0, 0)
     f.myProfEmptyText:Hide(); f.myProfButtons = {}
 end
@@ -2258,6 +2349,9 @@ local function buildLeftColumn(f)
     psc.actionBtn = place(makeBtn(psc, 74, 22, "pill", "Whisper"), "BOTTOMLEFT", psc, "BOTTOMLEFT", 10, 8)
     psc.whisperBtn = psc.actionBtn
     psc.profLinkBtn = place(createSpotlightProfLinkBtn(psc, 82, 22, "Prof", "Listings"), "BOTTOMRIGHT", psc, "BOTTOMRIGHT", -10, 8)
+    psc:EnableMouse(true)
+    psc:SetScript("OnEnter", function(self) showSpotlightStockTooltip(self, self._spotDisplay, self._stockSummary) end)
+    psc:SetScript("OnLeave", hideTooltip)
 end
 
 local function buildCenterColumn(f)
@@ -2301,14 +2395,14 @@ local function buildCenterColumn(f)
     f.qualityFilterBtn = place(makeBtn(f.levelFilterBar, 90, 18, "pill", formatQualityButtonLabel(uiState.qualityFilter)), "LEFT", f.qualityFilterLabel, "RIGHT", 5, 0)
     f.haveMatsDivider = createColorBar(f.levelFilterBar, "OVERLAY", THEME.btnDefaultBorder)
     if f.haveMatsDivider then f.haveMatsDivider:SetSize(1, 14); f.haveMatsDivider:SetPoint("LEFT", f.qualityFilterBtn, "RIGHT", 8, 0) end
-    f.haveMatsBtn = place(makeBtn(f.levelFilterBar, 100, 18, "pill", "Have Mats: OFF", function() NS.SetHaveMatsOnly(not uiState.haveMatsOnly) end), "LEFT", f.qualityFilterBtn, "RIGHT", 16, 0)
+    f.haveMatsBtn = place(makeBtn(f.levelFilterBar, 100, 18, "pill", "Have Mats: OFF", function() NS.CycleMatsFilter() end), "LEFT", f.qualityFilterBtn, "RIGHT", 16, 0)
 
     local qItems = {}
     for i = 1, #NS.QUALITY_FILTERS do local qf = NS.QUALITY_FILTERS[i]; qItems[i] = { key = qf.key, label = "|cff" .. qf.color .. qf.label .. "|r", value = qf.value, meta = { qualityKey = qf.key, qualityValue = qf.value } } end
     f.qualityFilterMenu, f.qualityOptionButtons = makeDropdown(f.centerColumn, f.qualityFilterBtn, 124, 152, 0, -3, 52, qItems, 21, 23, function(it) NS.SetQualityFilter(it.value) end)
     f.qualityFilterBtn:SetScript("OnClick", function() call(f.searchScopeMenu, "Hide"); call(f.qualityFilterMenu, f.qualityFilterMenu:IsShown() and "Hide" or "Show") end)
     f.levelResetBtn = place(makeBtn(f.levelFilterBar, 44, 16, "ghost", "|cffffd100Reset|r", function()
-        uiState.qualityFilter = nil; uiState.haveMatsOnly = false
+        uiState.qualityFilter = nil; uiState.haveMatsOnly = false; uiState.stockOnly = false
         call(f.qualityFilterBtn, "SetText", formatQualityButtonLabel(nil)); call(f.qualityFilterMenu, "Hide"); NS.SetLevelRange(1, 60)
     end), "RIGHT", f.levelFilterBar, "RIGHT", -6, 0); f.levelResetBtn:Hide()
 
@@ -2554,8 +2648,14 @@ local function buildRightColumn(f)
         card.topRecipesText = place(addText(card, "GameFontHighlightSmall", "", "LEFT", true), "TOPLEFT", card.profText, "BOTTOMLEFT", 0, -2, "RIGHT", card, "RIGHT", -8, 0)
         card.whisperBtn = place(makeBtn(card, 92, 20, "pill", "Whisper"), "BOTTOMLEFT", card, "BOTTOMLEFT", 12, 6); card.whisperBtn:Hide()
         card.profLinkBtn = place(createSpotlightProfLinkBtn(card, 94, 20, "Prof Link"), "BOTTOMRIGHT", card, "BOTTOMRIGHT", -8, 6)
-        card:SetScript("OnEnter", function(self) if self._isPopulated then updateBackdropColors(self, THEME.cardHoverBg, THEME.goldBorder) end end)
-        card:SetScript("OnLeave", function(self) updateBackdropColors(self, self._isPopulated and THEME.cardBg or THEME.cardMutedBg, self._isPopulated and THEME.cardBorder or THEME.cardMutedBorder) end)
+        card:SetScript("OnEnter", function(self)
+            if self._isPopulated then updateBackdropColors(self, THEME.cardHoverBg, THEME.goldBorder) end
+            showSpotlightStockTooltip(self, self._spotDisplay, self._stockSummary)
+        end)
+        card:SetScript("OnLeave", function(self)
+            updateBackdropColors(self, self._isPopulated and THEME.cardBg or THEME.cardMutedBg, self._isPopulated and THEME.cardBorder or THEME.cardMutedBorder)
+            hideTooltip()
+        end)
         f.mainSpotlightCards[slot] = card
     end
 end
@@ -2563,8 +2663,8 @@ end
 function NS.BuildUI(forceRebuild)
     if mainFrame and not forceRebuild then return mainFrame end
     recipeRows, crafterRows, serviceRows, serviceCatRows = {}, {}, {}, {}
-    uiState.linkerOpen, uiState.adminOpen, uiState.settingsOpen, uiState.tipsOpen, uiState.myProgressOpen, uiState.serviceLinkerOpen = false, false, false, false, false, false
-    uiState.tipsSubTab, uiState.tipsScrollOffset, uiState.tipsAdminScrollOffset = "mine", 0, 0
+    uiState.linkerOpen, uiState.adminOpen, uiState.settingsOpen, uiState.tipsOpen, uiState.myProgressOpen, uiState.serviceLinkerOpen, uiState.stockOpen = false, false, false, false, false, false, false
+    uiState.tipsSubTab, uiState.tipsScrollOffset, uiState.tipsAdminScrollOffset, uiState.stockScrollOffset = "mine", 0, 0, 0
     uiState.minLevel, uiState.maxLevel, uiState.linkerRecipeFocused = 1, 60, false
     uiState.recipeScrollOffset, uiState.crafterScrollOffset, uiState.lastFilterSig, uiState.lastStatusRecipe = 0, 0, nil, nil
     uiState.recipeVisibleRows, uiState.charProgressNorm, uiState.selectedCharProgressProf = RECIPE_VISIBLE_ROWS, nil, nil

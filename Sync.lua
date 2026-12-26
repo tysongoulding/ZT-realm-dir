@@ -59,8 +59,8 @@ function NS.CompareSemVer(a, b)
     return 0
 end
 
-function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.3.5" end
-function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.3.5") > 0 end
+function NS.GetLatestSeenVersion() return latestSeenVersion or NS.VERSION or "1.4.0" end
+function NS.HasUpdateAvailable() return latestSeenVersion ~= nil and NS.CompareSemVer(latestSeenVersion, NS.VERSION or "1.4.0") > 0 end
 
 local function sanitizeRecipeName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~;]", "-") end
 local function sanitizeReagentName(n) return trim(tostring(n or "")):gsub("[|%^\r\n~*;]", "-") end
@@ -247,6 +247,7 @@ function NS.SendPacket(payload, dedupeKey) return NS.EnqueuePacket(payload, "BRO
 function NS.ResetSyncRuntime()
     sendQueue, sendQueueKeys, lastReqSentAt, lastDreqSentAt = {}, {}, 0, 0
     requestedHashByPeer, spotChunkBuffers, signedSpotChunkBuffers = {}, {}, {}
+    stockChunkBuffers, lastBroadcastedStockSig = {}, nil
     lastSpotRelayByPeer, lastSpotRelayVerByPeer, activePeersSeen = {}, {}, {}
     lastIncomingDreqBySender, lastIncomingReqBySender, lastIncomingNeedBySender = {}, {}, {}
     for k, e in pairs(pendingDirectoryReplies) do cancelTimerHandle(e.timer); pendingDirectoryReplies[k] = nil end
@@ -907,7 +908,7 @@ end
 
 local function formatHB(hash, rev)
     local mapID, x, y = NS.GetPlayerLocation()
-    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.3.5"))
+    return string.format("HB:%d:%.4f:%.4f:%s:%d:%s", mapID, x, y, hash or "", rev or 0, tostring(NS.VERSION or "1.4.0"))
 end
 
 function NS.SendHeartbeat(immediate)
@@ -2022,6 +2023,178 @@ function NS.DecodeCatalogIds(str)
     return out
 end
 
+local stockChunkBuffers, lastBroadcastedStockSig = {}, nil
+
+local function sanitizeStockPrice(p)
+    if type(p) ~= "string" then return "" end
+    local c = trim(p):gsub("[,|=@\r\n]", "")
+    if #c > 16 then c = c:sub(1, 16) end
+    return c
+end
+
+function NS.EnsureStockConfig()
+    local charDB = NS.EnsureCharDB()
+    if type(charDB.stock) ~= "table" then charDB.stock = { enabled = false, items = {} } end
+    if type(charDB.stock.items) ~= "table" then charDB.stock.items = {} end
+    return charDB.stock
+end
+
+function NS.IsMyStockEnabled() return NS.EnsureStockConfig().enabled == true end
+
+function NS.GetMyStockItemConfig(recipeName)
+    if type(recipeName) ~= "string" or recipeName == "" then return nil end
+    local cfg = NS.EnsureStockConfig()
+    return cfg.items[recipeName]
+end
+
+function NS.ComputeMyAdvertisedStock()
+    local cfg = NS.EnsureStockConfig()
+    local out = {}
+    if cfg.enabled ~= true then return out end
+    local now = nowTime()
+    for rName, ic in pairs(cfg.items) do
+        if type(ic) == "table" and ic.enabled == true then
+            local cat = NS.GetCatalogRecipe and NS.GetCatalogRecipe(rName) or { name = rName }
+            local liveTotal, craftable, premade = 0, 0, 0
+            if type(NS.GetRecipeCraftableAndPremadeCount) == "function" then
+                liveTotal, craftable, premade = NS.GetRecipeCraftableAndPremadeCount(cat)
+            end
+            if liveTotal > 0 then
+                local cap = math.max(0, math.floor(tonumber(ic.cap) or 0))
+                local qty = (cap > 0) and math.min(cap, liveTotal) or liveTotal
+                if qty > 0 then
+                    out[rName] = {
+                        name = rName, qty = qty, maxQty = liveTotal,
+                        craftable = craftable, premade = premade,
+                        price = sanitizeStockPrice(ic.price or ""),
+                        updatedAt = now,
+                    }
+                end
+            end
+        end
+    end
+    return out
+end
+
+function NS.BuildStockPackets(stockMap)
+    if type(stockMap) ~= "table" then return { "STK:OFF" } end
+    local tokens = {}
+    for rName, st in pairs(stockMap) do
+        local qty = type(st) == "table" and math.floor(tonumber(st.qty) or 0) or 0
+        if qty > 0 then
+            local catId = NS.GetCatalogIdByName and NS.GetCatalogIdByName(rName) or nil
+            local keyPart
+            if catId and catId >= 1 and catId <= 3843 then
+                keyPart = "#" .. NS.EncodeCatalogIds({ catId })
+            else
+                keyPart = sanitizeRecipeName(rName):gsub("[,=@]", "")
+            end
+            if keyPart ~= "" then
+                local pr = sanitizeStockPrice(st.price or "")
+                tokens[#tokens + 1] = keyPart .. "=" .. tostring(qty) .. (pr ~= "" and ("@" .. pr) or "")
+            end
+        end
+    end
+    if #tokens == 0 then return { "STK:OFF" } end
+    table.sort(tokens)
+    local joined = table.concat(tokens, ",")
+    local chunkCap = MAX_PACKET_LEN - 12
+    local chunks = {}
+    for pos = 1, #joined, chunkCap do chunks[#chunks + 1] = joined:sub(pos, pos + chunkCap - 1) end
+    local pkts = {}
+    for i = 1, #chunks do pkts[i] = string.format("STK:%d/%d|%s", i, #chunks, chunks[i]) end
+    return pkts
+end
+
+function NS.HydrateMyStockToShard()
+    local me = NS.GetLocalPlayerKey()
+    if not me then return {} end
+    local rec, shard = ensureCrafterRecord(me)
+    local adv = NS.ComputeMyAdvertisedStock()
+    local hasAny = false; for _ in pairs(adv) do hasAny = true; break end
+    rec.stock = hasAny and adv or nil
+    return adv, shard
+end
+
+function NS.BroadcastMyStock(force, chatType, target)
+    local adv = NS.HydrateMyStockToShard()
+    local pkts = NS.BuildStockPackets(adv)
+    local sig = table.concat(pkts, "\n")
+    if not force and sig == lastBroadcastedStockSig then return 0, adv end
+    lastBroadcastedStockSig = sig
+    local queued = 0
+    for i = 1, #pkts do
+        if NS.EnqueuePacket(pkts[i], chatType or "BROADCAST", target, "stk:" .. tostring(i)) then queued = queued + 1 end
+    end
+    notifyUpdated()
+    return queued, adv
+end
+
+function NS.SetMyStockEnabled(flag)
+    local cfg = NS.EnsureStockConfig()
+    cfg.enabled = (flag == true)
+    NS.BroadcastMyStock(true)
+    return cfg.enabled
+end
+
+function NS.SetMyStockItem(recipeName, enabled, cap, price)
+    if type(recipeName) ~= "string" or trim(recipeName) == "" then return nil end
+    local cfg = NS.EnsureStockConfig()
+    local cur = cfg.items[recipeName]
+    if type(cur) ~= "table" then cur = { enabled = false, cap = 0, price = "" }; cfg.items[recipeName] = cur end
+    if enabled ~= nil then cur.enabled = (enabled == true) end
+    if cap ~= nil then cur.cap = math.max(0, math.floor(tonumber(cap) or 0)) end
+    if price ~= nil then cur.price = sanitizeStockPrice(tostring(price)) end
+    NS.BroadcastMyStock(false)
+    return cur
+end
+
+function NS.GetCrafterStockForRecipe(crafterOrNorm, recipeName, now)
+    if type(recipeName) ~= "string" or recipeName == "" then return nil end
+    local cr = type(crafterOrNorm) == "table" and crafterOrNorm or nil
+    if not cr and type(crafterOrNorm) == "string" then
+        local shard = NS.GetActiveShard and NS.GetActiveShard() or nil
+        local norm = NS.NormalizeName(crafterOrNorm) or crafterOrNorm:lower()
+        cr = shard and shard.crafters and shard.crafters[norm] or nil
+    end
+    if type(cr) ~= "table" or type(cr.stock) ~= "table" then return nil end
+    if NS.GetCrafterStatus and NS.GetCrafterStatus(cr, now) == "offline" then return nil end
+    local st = cr.stock[recipeName]
+    if not st then
+        local rk = recipeName:lower()
+        for k, v in pairs(cr.stock) do if tostring(k):lower() == rk then st = v; break end end
+    end
+    if type(st) == "table" and (tonumber(st.qty) or 0) > 0 then return st end
+    return nil
+end
+
+function NS.GetCrafterStockSummary(crafterOrNorm, targetProf, now)
+    local cr = type(crafterOrNorm) == "table" and crafterOrNorm or nil
+    if not cr and type(crafterOrNorm) == "string" then
+        local shard = NS.GetActiveShard and NS.GetActiveShard() or nil
+        local norm = NS.NormalizeName(crafterOrNorm) or crafterOrNorm:lower()
+        cr = shard and shard.crafters and shard.crafters[norm] or nil
+    end
+    local res = { itemCount = 0, totalQty = 0, items = {} }
+    if type(cr) ~= "table" or type(cr.stock) ~= "table" then return res end
+    if NS.GetCrafterStatus and NS.GetCrafterStatus(cr, now) == "offline" then return res end
+    local normP = (type(targetProf) == "string" and targetProf ~= "" and NS.IsKnownProfession and NS.IsKnownProfession(targetProf))
+        and ((NS.NormalizeProfession and NS.NormalizeProfession(targetProf)) or targetProf) or nil
+    for rName, st in pairs(cr.stock) do
+        local qty = type(st) == "table" and math.floor(tonumber(st.qty) or 0) or 0
+        if qty > 0 then
+            local cat = NS.GetCatalogRecipe and NS.GetCatalogRecipe(rName) or nil
+            if not normP or (cat and cat.profession == normP) or (not cat and cr.profession == normP) then
+                res.itemCount = res.itemCount + 1
+                res.totalQty = res.totalQty + qty
+                res.items[#res.items + 1] = { name = rName, qty = qty, price = (type(st.price) == "string") and st.price or "" }
+            end
+        end
+    end
+    table.sort(res.items, function(a, b) if a.qty ~= b.qty then return a.qty > b.qty end; return a.name < b.name end)
+    return res
+end
+
 function NS.BuildCompactCrafterPackets(crafterNorm, crafterData)
     local packets = {}
     if type(crafterNorm) ~= "string" or type(crafterData) ~= "table" or type(crafterData.recipes) ~= "table" then return packets end
@@ -2449,6 +2622,46 @@ local HANDLERS = {
     end,
     SVC = function(body, ctx) return NS.HandleServicePacket and NS.HandleServicePacket(body, ctx.sender, ctx.channel) == true or false end,
     SVCD = function(body, ctx) return NS.HandleServiceDeletePacket and NS.HandleServiceDeletePacket(body, ctx.sender, ctx.channel) == true or false end,
+    STK = function(body, ctx)
+        if type(body) ~= "string" or body == "" then return false end
+        recordActivePeer(ctx.normSender, ctx.now)
+        if body == "OFF" then
+            local rec = ctx.shard.crafters[ctx.normSender]
+            if type(rec) == "table" then rec.stock = nil; notifyUpdated(ctx.shard) end
+            return true
+        end
+        local iStr, tStr, chunk = body:match("^(%d+)/(%d+)|(.*)$")
+        local idx, total = tonumber(iStr), tonumber(tStr)
+        if not idx or not total or idx < 1 or idx > total or total > 20 then return false end
+        local assembled = reassembleChunk(stockChunkBuffers, ctx.normSender, idx, total, chunk, ctx.now)
+        if not assembled then return true end
+        local parsed, cnt = {}, 0
+        for tok in (assembled .. ","):gmatch("([^,]+),") do
+            local keyPart, qtyStr, pricePart = tok:match("^([^=]+)=(%d+)@?(.*)$")
+            local qty = tonumber(qtyStr)
+            if keyPart and qty and qty > 0 then
+                local rName = nil
+                if keyPart:sub(1, 1) == "#" and #keyPart >= 3 then
+                    local ids = NS.DecodeCatalogIds(keyPart:sub(2, 3))
+                    if ids[1] and NS.GetCatalogRecipeById then
+                        local c = NS.GetCatalogRecipeById(ids[1])
+                        if c and c.name then rName = c.name end
+                    end
+                else
+                    rName = sanitizeRecipeName(keyPart)
+                end
+                if rName and rName ~= "" then
+                    parsed[rName] = { name = rName, qty = math.floor(qty), price = sanitizeStockPrice(pricePart or ""), updatedAt = ctx.now }
+                    cnt = cnt + 1
+                end
+            end
+        end
+        local rec = ensureCrafterRecord(ctx.normSender)
+        rec.source, rec.online, rec.lastSeen = "addon", true, ctx.now
+        rec.stock = cnt > 0 and parsed or nil
+        notifyUpdated(ctx.shard)
+        return true
+    end,
     TIP = function(body, ctx) return NS.HandleIncomingTipPacket and NS.HandleIncomingTipPacket(body, ctx.sender, ctx.channel) == true or false end,
 }
 
@@ -2474,6 +2687,7 @@ function NS.TriggerManualSync()
     local cachedCount = 0; for _ in pairs(catalog or {}) do cachedCount = cachedCount + 1 end
     NS.PruneExpiredTradeCrafters(); NS.PruneExpiredSpotlights(); NS.ReconcileGuildRoster()
     NS.SendHeartbeat(); if NS.BroadcastMyServices then NS.BroadcastMyServices("BROADCAST") end
+    if NS.IsMyStockEnabled and NS.IsMyStockEnabled() and NS.BroadcastMyStock then NS.BroadcastMyStock(true, "BROADCAST") end
     NS.SendSpotlightRequest(true); NS.SendDirectorySyncRequest(false)
     if NS.RefreshMyProfessionButtons then NS.RefreshMyProfessionButtons() end
     notifyUpdated()
@@ -2514,6 +2728,7 @@ local SYNC_EVENTS = {
         if NS.HydrateLocalServicesToShard then NS.HydrateLocalServicesToShard() end
         NS.PruneExpiredTradeCrafters(); NS.PruneExpiredSpotlights(); NS.ReconcileGuildRoster()
         NS.SendHeartbeat(); if NS.BroadcastMyServices then NS.BroadcastMyServices("BROADCAST") end
+    if NS.IsMyStockEnabled and NS.IsMyStockEnabled() and NS.BroadcastMyStock then NS.BroadcastMyStock(true, "BROADCAST") end
         NS.SendSpotlightRequest(false)
         if loginDreqTimerHandle then cancelTimerHandle(loginDreqTimerHandle); loginDreqTimerHandle = nil end
         if type(C_Timer) == "table" and (C_Timer.NewTimer or C_Timer.After) then

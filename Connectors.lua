@@ -152,6 +152,33 @@ function NS.GetPlayerItemCount(itemID, itemName)
     return bagAndBank + mailCount, bagAndBank, mailCount
 end
 
+function NS.GetRecipeCraftableAndPremadeCount(recipe)
+    if type(recipe) ~= "table" then return 0, 0, 0 end
+    local cat = (NS.GetCatalogRecipe and type(recipe.name) == "string" and recipe.name ~= "") and NS.GetCatalogRecipe(recipe.name) or nil
+    local itemID = tonumber(recipe.itemID) or (cat and tonumber(cat.itemID)) or 0
+    local premade = (itemID > 0) and (NS.GetPlayerItemCount(itemID) or 0) or 0
+
+    local mats = recipe.reagents
+    if type(mats) ~= "table" or #mats == 0 then mats = cat and cat.reagents or nil end
+    local craftable = 0
+    if type(mats) == "table" and #mats > 0 then
+        local minCrafts, checked = math.huge, 0
+        for i = 1, #mats do
+            local r = mats[i]
+            if type(r) == "table" and type(r.name) == "string" and r.name ~= "" then
+                checked = checked + 1
+                local need = math.max(1, math.floor(tonumber(r.count) or 1))
+                local id = tonumber(r.itemID) or (NS.GetCatalogReagentItemID and tonumber(NS.GetCatalogReagentItemID(r.name))) or 0
+                local have = NS.GetPlayerItemCount(id, r.name) or 0
+                local c = math.floor(have / need)
+                if c < minCrafts then minCrafts = c end
+            end
+        end
+        if checked > 0 and minCrafts < math.huge then craftable = math.max(0, minCrafts) end
+    end
+    return premade + craftable, craftable, premade
+end
+
 function NS.PlayerHasMaterialsForRecipe(recipe)
     if type(recipe) ~= "table" then return false end
     local mats = recipe.reagents

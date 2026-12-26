@@ -778,11 +778,16 @@ local function resetAddonState()
         NS.UIState.selectedRecipe = nil
         NS.UIState.onlineOnly = false
         NS.UIState.haveMatsOnly = false
+        NS.UIState.stockOnly = false
         NS.UIState.sortMode = "online_first"
         NS.UIState.minLevel = 1
         NS.UIState.maxLevel = 60
         NS.UIState.settingsOpen = false
         NS.UIState.tipsOpen = false
+        NS.UIState.stockOpen = false
+        NS.UIState.stockTab = "craftable"
+        NS.UIState.stockQuery = ""
+        NS.UIState.stockScrollOffset = 0
         NS.UIState.myProgressOpen = false
         NS.UIState.myProgressProf = nil
         NS.UIState.myProgressMode = "missing"
@@ -5726,6 +5731,234 @@ runTest("32. v1.3.5: Context-Aware [via zt-yp] Whispers (Recipe, Have Mats, Gene
     -- 6. Tips.lua attributes incoming [via zt-yp] whispers cleanly for both recipes & services!
     assertEqual(NS.OnIncomingWhisper("[via zt-yp] Looking for Enchant Weapon - Crusader (have mats) in Orgrimmar, can you make this?", "ClientA-ForeverNormal"), true, "Tips.lua attributes [via zt-yp] recipe whisper")
     assertEqual(NS.OnIncomingWhisper("[via zt-yp] Looking for Summon: DM North in Orgrimmar, are you available?", "ClientB-ForeverNormal"), true, "Tips.lua attributes [via zt-yp] service whisper")
+end)
+
+runTest("33. v1.4.0: Crafter Stock ('My Stock' Modal), Base62 STK P2P Sync, In Stock Filter, Stock Whispers & Spotlight On-Hand", function()
+    resetAddonState()
+    local shard = NS.GetActiveShard()
+
+    -- Pick two real catalog recipes (Enchanting + Blacksmithing) with known reagents
+    local crusaderRec = NS.GetCatalogRecipe("Enchant Weapon - Crusader")
+    local lionheartRec = NS.GetCatalogRecipe("Lionheart Helm")
+    assertTrue(crusaderRec ~= nil and lionheartRec ~= nil, "catalog recipes exist")
+    assertTrue(type(crusaderRec.reagents) == "table" and #crusaderRec.reagents >= 2, "Crusader has reagents")
+    assertTrue(type(lionheartRec.reagents) == "table" and #lionheartRec.reagents >= 2, "Lionheart has reagents")
+
+    -- Give local player (Crafter) both recipes in ZTYellowPagesCharDB & shard
+    local meNorm = NS.GetLocalPlayerKey()
+    local cdb = NS.EnsureCharDB()
+    cdb.myRecipes = {
+        ["Enchant Weapon - Crusader"] = true,
+        ["Lionheart Helm"] = true,
+    }
+    shard.crafters[meNorm] = {
+        source = "addon",
+        profession = "Enchanting",
+        professions = { Enchanting = true, Blacksmithing = true },
+        zoneID = 1454, x = 0.50, y = 0.50,
+        lastSeen = mockState.now, online = true,
+        recipes = {
+            ["Enchant Weapon - Crusader"] = true,
+            ["Lionheart Helm"] = true,
+        },
+    }
+
+    -- Give local player enough reagents for 4x Crusader (3x in bags + 1x in mailbox) AND 2 premade Lionheart Helms + mats for 1 more = 3 total
+    local mailItems = {}
+    for i = 1, #crusaderRec.reagents do
+        local r = crusaderRec.reagents[i]
+        local id = tonumber(r.itemID) or NS.GetCatalogReagentItemID(r.name)
+        local need = tonumber(r.count) or 1
+        mockState.itemCounts[id] = need * 3
+        mailItems[#mailItems + 1] = { name = r.name, itemID = id, count = need * 1 }
+    end
+    mockState.inbox = { { sender = "Auction House", subject = "Enchant mats", items = mailItems } }
+    NS.ScanMailboxMaterials()
+    for i = 1, #lionheartRec.reagents do
+        local r = lionheartRec.reagents[i]
+        local id = tonumber(r.itemID) or NS.GetCatalogReagentItemID(r.name)
+        mockState.itemCounts[id] = (tonumber(r.count) or 1) * 1
+    end
+    local lhItemID = tonumber(lionheartRec.itemID)
+    assertTrue(lhItemID and lhItemID > 0, "Lionheart Helm has crafted itemID")
+    mockState.itemCounts[lhItemID] = 2
+
+    -- 1. Verify GetRecipeCraftableAndPremadeCount computes bags + mailbox craftable + premade accurately
+    local cTot, cCraft, cPre = NS.GetRecipeCraftableAndPremadeCount(crusaderRec)
+    assertEqual(cCraft, 4, "Crusader craftable count = 4 (3 bags + 1 mailbox)")
+    assertEqual(cPre, 0, "Crusader premade count = 0")
+    assertEqual(cTot, 4, "Crusader total = 4")
+
+    local lTot, lCraft, lPre = NS.GetRecipeCraftableAndPremadeCount(lionheartRec)
+    assertEqual(lCraft, 1, "Lionheart craftable = 1")
+    assertEqual(lPre, 2, "Lionheart premade = 2")
+    assertEqual(lTot, 3, "Lionheart total = 3")
+
+    -- 2. Default OFF safety: zero stock broadcast when Share Stock is OFF
+    assertEqual(NS.IsMyStockEnabled(), false, "Share Stock defaults OFF")
+    assertEqual(next(NS.ComputeMyAdvertisedStock()), nil, "no advertised stock while master OFF")
+
+    -- 3. UI Header has 'Stock' button left of 'Tips' and clicking opens 'My Crafter Stock' modal
+    local f = NS.BuildUI(true)
+    f:Show()
+    assertTrue(f.stockBtn ~= nil, "header stockBtn exists")
+    assertEqual(f.stockBtn:GetText(), "Stock", "header stockBtn label is Stock")
+    assertEqual(f.stockBtn._points[1][2], f.tipsBtn, "stockBtn anchored left of tipsBtn")
+    assertEqual(f.stockPanel:IsShown(), false, "stockPanel hidden initially")
+
+    f.stockBtn:Click("LeftButton")
+    assertEqual(f.stockPanel:IsShown(), true, "clicking Stock button opens stockPanel")
+    assertTrue(f.stockMasterBtn:GetText():find("Share Stock: OFF", 1, true) ~= nil, "master button shows Share Stock: OFF")
+
+    -- Toggle closed & reopen via /yp stock slash command
+    NS.ToggleStockPanel(false)
+    assertEqual(f.stockPanel:IsShown(), false, "stockPanel closes")
+    NS.HandleSlashCommand("stock")
+    assertEqual(f.stockPanel:IsShown(), true, "/yp stock opens stockPanel")
+
+    -- 4. Enable Master Share Stock + enable Crusader (cap=2, price="95g") & Lionheart (cap=0 -> Max=3, price="900g")
+    resetMockEvents()
+    NS.SetMyStockItem("Enchant Weapon - Crusader", true, 2, "95g")
+    NS.SetMyStockItem("Lionheart Helm", true, 0, "900g")
+    f.stockMasterBtn:Click("LeftButton")
+    assertEqual(NS.IsMyStockEnabled(), true, "clicking master button enables Share Stock")
+    assertTrue(f.stockMasterBtn:GetText():find("Share Stock: ON", 1, true) ~= nil, "master button updates to Share Stock: ON")
+
+    local adv = NS.ComputeMyAdvertisedStock()
+    assertTrue(adv["Enchant Weapon - Crusader"] ~= nil, "Crusader in advertised stock")
+    assertEqual(adv["Enchant Weapon - Crusader"].qty, 2, "Crusader clamped by cap=2 (live=4)")
+    assertEqual(adv["Enchant Weapon - Crusader"].price, "95g", "Crusader price saved")
+    assertTrue(adv["Lionheart Helm"] ~= nil, "Lionheart in advertised stock")
+    assertEqual(adv["Lionheart Helm"].qty, 3, "Lionheart cap=0 advertises full liveTotal=3")
+    assertEqual(adv["Lionheart Helm"].price, "900g", "Lionheart price saved")
+
+    -- Verify Base62 STK packets are <= MAX_PACKET_LEN and broadcasted over CHANNEL
+    local stkPkts = NS.BuildStockPackets(adv)
+    assertTrue(#stkPkts >= 1, "at least 1 STK packet built")
+    for i = 1, #stkPkts do
+        assertTrue(#stkPkts[i] <= NS.MAX_PACKET_LEN, "STK packet within 200B budget")
+        assertTrue(stkPkts[i]:find("^STK:1/") ~= nil, "STK packet uses chunked header")
+        assertTrue(stkPkts[i]:find("#", 1, true) ~= nil, "STK packet uses compact Base62 #<id> encoding")
+    end
+    NS.FlushSendQueue()
+    local sentStk = false
+    for i = 1, #mockState.sentMessages do
+        if mockState.sentMessages[i].payload and mockState.sentMessages[i].payload:find("^STK:") then sentStk = true end
+    end
+    assertEqual(sentStk, true, "enabling Share Stock queued STK: P2P broadcast")
+
+    -- 5. Live decrement on bag update: remove Crusader mats down to 1 craft -> advertised qty drops from 2 to 1 & re-broadcasts
+    mockState.inbox = {}
+    NS.ScanMailboxMaterials()
+    for i = 1, #crusaderRec.reagents do
+        local r = crusaderRec.reagents[i]
+        local id = tonumber(r.itemID) or NS.GetCatalogReagentItemID(r.name)
+        mockState.itemCounts[id] = tonumber(r.count) or 1
+    end
+    resetMockEvents()
+    NS.OnInventoryOrMailboxUpdated()
+    NS.FlushSendQueue()
+    local advAfter = NS.ComputeMyAdvertisedStock()
+    assertEqual(advAfter["Enchant Weapon - Crusader"].qty, 1, "live bag drop clamps advertised qty down to 1")
+    local sentDelta = false
+    for i = 1, #mockState.sentMessages do
+        if mockState.sentMessages[i].payload and mockState.sentMessages[i].payload:find("^STK:") then sentDelta = true end
+    end
+    assertEqual(sentDelta, true, "bag update auto-broadcasted updated STK: delta")
+
+    -- Close Stock modal to test buyer & spotlight views
+    NS.ToggleStockPanel(false)
+
+    -- 6. Remote P2P STK reception: Kaelen sends STK packets for Crusader (qty=4 @ 95g) + Fiery Weapon (qty=2 @ 35g)
+    local kaelenNorm = NS.NormalizeName("Kaelen-ForeverNormal")
+    shard.crafters[kaelenNorm] = {
+        source = "addon",
+        profession = "Enchanting",
+        professions = { Enchanting = true },
+        zoneID = 1454, x = 0.51, y = 0.51,
+        lastSeen = mockState.now, online = true,
+        recipes = {
+            ["Enchant Weapon - Crusader"] = true,
+            ["Enchant Weapon - Fiery Weapon"] = true,
+        },
+    }
+    local kaelenPkts = NS.BuildStockPackets({
+        ["Enchant Weapon - Crusader"] = { qty = 4, price = "95g" },
+        ["Enchant Weapon - Fiery Weapon"] = { qty = 2, price = "35g" },
+    })
+    for i = 1, #kaelenPkts do
+        NS.HandleAddonMessage(NS.PREFIX, kaelenPkts[i], "CHANNEL", "Kaelen-ForeverNormal")
+    end
+    local kStock = NS.GetCrafterStockForRecipe(kaelenNorm, "Enchant Weapon - Crusader")
+    assertTrue(kStock ~= nil, "Kaelen Crusader stock hydrated via STK:")
+    assertEqual(kStock.qty, 4, "Kaelen Crusader stock qty = 4")
+    assertEqual(kStock.price, "95g", "Kaelen Crusader stock price = 95g")
+
+    -- 7. Buyer view: 3-state filter (Have Mats: OFF -> Have Mats: ON -> In Stock: ON) + emerald [Stock: N] badge + Buy button + stock whisper
+    NS.SelectProfession("Enchanting")
+    assertEqual(f.haveMatsBtn:GetText(), "Have Mats: OFF", "filter starts Have Mats: OFF")
+    f.haveMatsBtn:Click("LeftButton")
+    assertEqual(f.haveMatsBtn:GetText(), "Have Mats: ON", "1st click -> Have Mats: ON")
+    assertEqual(NS.GetHaveMatsOnly(), true, "haveMatsOnly true")
+    assertEqual(NS.GetStockOnly(), false, "stockOnly false")
+
+    f.haveMatsBtn:Click("LeftButton")
+    assertEqual(f.haveMatsBtn:GetText(), "In Stock: ON", "2nd click -> In Stock: ON")
+    assertEqual(NS.GetHaveMatsOnly(), false, "haveMatsOnly false in In Stock mode")
+    assertEqual(NS.GetStockOnly(), true, "stockOnly true")
+
+    local stockedList = f.lastQueryResult and f.lastQueryResult.recipes or {}
+    assertEqual(#stockedList, 2, "In Stock filter narrows Enchanting strictly to 2 stocked recipes (Crusader + Fiery Weapon)")
+
+    -- Select Crusader and verify recipe badge + Kaelen's crafter row shows [Stock: 4 - 95g] + Buy button + stock whisper
+    NS.SelectRecipe("Enchant Weapon - Crusader")
+    local kaelenRow = nil
+    for i = 1, #(f.crafterRows or {}) do
+        local rw = f.crafterRows[i]
+        if rw and rw.entryData and rw.entryData.name == kaelenNorm then kaelenRow = rw; break end
+    end
+    assertTrue(kaelenRow ~= nil, "Kaelen crafter row rendered")
+    assertTrue(kaelenRow.entryData.formattedText:find("[Stock: 4 - 95g]", 1, true) ~= nil, "crafter row shows emerald [Stock: 4 - 95g]")
+    assertEqual(kaelenRow.whisperBtn:GetText(), "Buy", "stocked crafter button labeled Buy")
+
+    resetMockEvents()
+    kaelenRow.whisperBtn:Click("LeftButton")
+    assertEqual(#mockState.openedChats, 1, "clicking Buy opens whisper")
+    assertTrue(mockState.openedChats[1]:find("[via zt-yp] Looking to buy ", 1, true) ~= nil, "Buy whisper uses [via zt-yp] Looking to buy prefix")
+    assertTrue(mockState.openedChats[1]:find("from your stock (95g)", 1, true) ~= nil, "Buy whisper includes from your stock (95g)")
+
+    -- Verify Tips.lua attributes incoming stock purchase whispers
+    assertEqual(NS.OnIncomingWhisper("[via zt-yp] Looking to buy Enchant Weapon - Crusader from your stock (95g) in Orgrimmar, available?", "BuyerX-ForeverNormal"), true, "Tips.lua attributes stock purchase whisper")
+
+    -- 8. Spotlight On-Hand Stock indicator: spotlight Kaelen in Enchanting & Main Spotlight #1
+    NS.SetProfessionSpotlight("Enchanting", { player = "Kaelen-ForeverNormal", note = "Crusader ready" })
+    NS.SetMainSpotlight(1, { player = "Kaelen-ForeverNormal", profession = "Enchanting", topRecipes = "Crusader", note = "Mats on hand" })
+    NS.TouchShardData(shard)
+    NS.RefreshDirectory()
+
+    local psc = f.profSpotlightCard
+    local m1 = f.mainSpotlightCards[1]
+    assertTrue(psc.noteText:GetText():find("On-Hand (6)", 1, true) ~= nil, "Left Profession Spotlight Location line shows On-Hand (6)")
+    assertTrue(m1.topRecipesText:GetText():find("On-Hand (6)", 1, true) ~= nil, "Right Main Spotlight #1 Location line shows On-Hand (6)")
+
+    -- Hovering Spotlight card shows Mats On-Hand tooltip with stocked recipes & prices
+    _G.GameTooltip.lines = {}
+    m1:GetScript("OnEnter")(m1)
+    local spotTip = table.concat(_G.GameTooltip.lines, "\n")
+    assertTrue(spotTip:find("Mats On-Hand", 1, true) ~= nil, "Spotlight hover tooltip shows Mats On-Hand header")
+    assertTrue(spotTip:find("Enchant Weapon - Crusader x4 - 95g", 1, true) ~= nil, "Spotlight hover tooltip lists Crusader x4 - 95g")
+    assertTrue(spotTip:find("Enchant Weapon - Fiery Weapon x2 - 35g", 1, true) ~= nil, "Spotlight hover tooltip lists Fiery Weapon x2 - 35g")
+
+    -- 9. Offline & STK:OFF safety: STK:OFF clears Kaelen's stock and removes On-Hand from spotlights
+    NS.HandleAddonMessage(NS.PREFIX, "STK:OFF", "CHANNEL", "Kaelen-ForeverNormal")
+    assertEqual(NS.GetCrafterStockForRecipe(kaelenNorm, "Enchant Weapon - Crusader"), nil, "STK:OFF clears remote peer stock")
+    NS.RefreshDirectory()
+    assertEqual(psc.noteText:GetText():find("On-Hand", 1, true), nil, "Left spotlight hides On-Hand after STK:OFF")
+    assertEqual(m1.topRecipesText:GetText():find("On-Hand", 1, true), nil, "Main spotlight #1 hides On-Hand after STK:OFF")
+
+    -- 3rd click on filter cycles back to Have Mats: OFF
+    f.haveMatsBtn:Click("LeftButton")
+    assertEqual(f.haveMatsBtn:GetText(), "Have Mats: OFF", "3rd click returns to Have Mats: OFF")
 end)
 
 -- ============================================================================

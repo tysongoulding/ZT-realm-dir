@@ -466,8 +466,9 @@ local function findRecipeMentionInText(text)
     local linked = extractNameFromLink(text)
     if linked then local ok, canon = isKnownCraftOrService(linked); if ok then return canon end end
 
-    -- New [via zt-yp] templates (recipe & service)
-    local ypBody = text:match("%[[Vv]ia%s+[Zz][Tt]%-[Yy][Pp]%]%s*[Ll]ooking%s+for%s+(.-)%s*,")
+    -- New [via zt-yp] templates (recipe, stock purchase & service)
+    local ypBody = text:match("%[[Vv]ia%s+[Zz][Tt]%-[Yy][Pp]%]%s*[Ll]ooking%s+to%s+buy%s+(.-)%s+from%s+your%s+stock")
+        or text:match("%[[Vv]ia%s+[Zz][Tt]%-[Yy][Pp]%]%s*[Ll]ooking%s+for%s+(.-)%s*,")
     if ypBody and trim(ypBody) ~= "" then
         local clean = trim(ypBody)
         clean = trim(clean:gsub("%s+in%s+[^,]+$", ""))
