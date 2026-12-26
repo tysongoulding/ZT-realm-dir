@@ -5571,6 +5571,79 @@ runTest("30. v1.3.0: Live Mailbox Crafting Material Tracking (Enchanting Mats) &
     assertEqual(f.levelResetBtn:IsShown(), false, "Reset button hidden after reset")
 end)
 
+runTest("31. v1.3.2: All Spotlights (Left Profession + Right Main #1-#3) Have Whisper & Profession Link Buttons", function()
+    resetAddonState()
+    mockState.setItemRefCalls = {}
+    local shard = NS.GetActiveShard()
+    local kaelenNorm = NS.NormalizeName("Kaelen-ForeverNormal")
+    local vexNorm = NS.NormalizeName("Vexia-ForeverNormal")
+    shard.crafters[kaelenNorm] = {
+        name = kaelenNorm, profession = "Enchanting", zoneID = 1454, x = 0.50, y = 0.50,
+        lastSeen = mockState.now, online = true,
+        recipes = { ["Enchant Weapon - Crusader"] = true },
+        profLinks = {
+            Enchanting = "|cffffd000|Htrade:Player-4372-0001EE01:7411:300:300:ENCBIT01|h[Enchanting]|h|r",
+        },
+    }
+    shard.crafters[vexNorm] = {
+        name = vexNorm, profession = "Alchemy", zoneID = 1454, x = 0.50, y = 0.50,
+        lastSeen = mockState.now, online = true,
+        recipes = { ["Major Mana Potion"] = true },
+        profLinks = {
+            Alchemy = "|cffffd000|Htrade:Player-4372-0002AA02:2259:300:300:ALCBIT02|h[Alchemy]|h|r",
+        },
+    }
+    NS.SetProfessionSpotlight("Enchanting", { player = "Kaelen-ForeverNormal", note = "Crusader + 30 SP" })
+    NS.SetMainSpotlight(1, { player = "Kaelen-ForeverNormal", profession = "Enchanting", topRecipes = "Crusader, +15 Agi" })
+    NS.SetMainSpotlight(2, { player = "Vexia-ForeverNormal", profession = "Alchemy", topRecipes = "Flask of the Titans" })
+    NS.TouchShardData(shard)
+
+    local f = NS.BuildUI(true)
+    f:Show()
+    NS.SelectProfession("Enchanting")
+
+    -- 1. Left Profession Spotlight card has both Whisper and Profession Link buttons
+    local psc = f.profSpotlightCard
+    assertTrue(psc.whisperBtn ~= nil and psc.whisperBtn:IsShown(), "left spotlight has Whisper button")
+    assertTrue(psc.profLinkBtn ~= nil and psc.profLinkBtn:IsShown(), "left spotlight has Profession Link button")
+    assertEqual(psc.whisperBtn:GetText(), "Whisper", "left spotlight Whisper label")
+    assertEqual(psc.profLinkBtn._hasLink, true, "left spotlight detects Kaelen's synced Enchanting trade link")
+
+    -- Clicking left spotlight Whisper prefills /w Kaelen
+    resetMockEvents()
+    psc.whisperBtn:Click("LeftButton")
+    assertEqual(#mockState.openedChats, 1, "left spotlight Whisper opens chat")
+    assertTrue(mockState.openedChats[1]:lower():find("/w kaelen", 1, true) ~= nil, "left spotlight whispers Kaelen")
+
+    -- Clicking left spotlight Prof Link opens Kaelen's Enchanting trade window
+    psc.profLinkBtn:Click("LeftButton")
+    assertEqual(#mockState.setItemRefCalls, 1, "left spotlight Prof Link calls SetItemRef")
+    assertTrue(mockState.setItemRefCalls[1].link:find("trade:Player%-4372%-0001EE01:7411:", 1) ~= nil, "opens Kaelen Enchanting trade link")
+
+    -- 2. Right Main Spotlight #1 and #2 have Whisper + Prof Link buttons; Open Slot #3 hides both
+    local m1, m2, m3 = f.mainSpotlightCards[1], f.mainSpotlightCards[2], f.mainSpotlightCards[3]
+    assertEqual(m1.whisperBtn:IsShown(), true, "Main Spotlight #1 Whisper visible")
+    assertEqual(m1.profLinkBtn:IsShown(), true, "Main Spotlight #1 Prof Link visible")
+    assertEqual(m2.whisperBtn:IsShown(), true, "Main Spotlight #2 Whisper visible")
+    assertEqual(m2.profLinkBtn:IsShown(), true, "Main Spotlight #2 Prof Link visible")
+    assertEqual(m3.whisperBtn:IsShown(), false, "Main Spotlight #3 (Open Slot) hides Whisper")
+    assertEqual(m3.profLinkBtn:IsShown(), false, "Main Spotlight #3 (Open Slot) hides Prof Link")
+
+    -- Clicking Main Spotlight #2 Whisper prefills /w Vexia
+    resetMockEvents()
+    m2.whisperBtn:Click("LeftButton")
+    assertEqual(#mockState.openedChats, 1, "Main Spotlight #2 Whisper opens chat")
+    assertTrue(mockState.openedChats[1]:lower():find("/w vexia", 1, true) ~= nil, "Main Spotlight #2 whispers Vexia")
+
+    -- Shift-clicking Main Spotlight #2 Prof Link inserts Vexia's Alchemy trade link into chat
+    resetMockEvents()
+    mockState.shiftDown = true
+    m2.profLinkBtn:Click("LeftButton")
+    mockState.shiftDown = false
+    assertEqual(#mockState.insertedLinks, 1, "Shift-clicking Main Spotlight #2 Prof Link inserts chat link")
+    assertTrue(mockState.insertedLinks[1]:find("|Htrade:Player%-4372%-0002AA02:2259:", 1) ~= nil, "inserted link is Vexia's Alchemy link")
+end)
+
 -- ============================================================================
 -- Summary
 -- ============================================================================

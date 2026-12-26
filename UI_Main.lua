@@ -1199,6 +1199,69 @@ function NS.ScrollServices(delta)
     return uiState.serviceScrollOffset
 end
 
+local function syncSpotlightProfLinkBtn(btn, targetNorm, displayName, rawProf, isSvc)
+    if not btn then return end
+    local normProf = (type(rawProf) == "string" and rawProf ~= "" and NS.IsKnownProfession and NS.IsKnownProfession(rawProf))
+        and ((NS.NormalizeProfession and NS.NormalizeProfession(rawProf)) or rawProf) or nil
+    if not normProf and not isSvc and type(NS.GetCharacterRecipeProgress) == "function" and targetNorm then
+        local prog = NS.GetCharacterRecipeProgress(targetNorm)
+        if prog and type(prog.professions) == "table" and prog.professions[1] then normProf = prog.professions[1].profession end
+    end
+    local pIconPath = (normProf and NS.GetProfessionLucideIcon and NS.GetProfessionLucideIcon(normProf)) or (NS.ICON_TEXTURE)
+    local hasLink = (normProf ~= nil and type(NS.GetCharacterProfessionLink) == "function" and NS.GetCharacterProfessionLink(targetNorm, normProf) ~= nil)
+    local isSelf = (type(NS.GetLocalPlayerKey) == "function" and targetNorm == NS.GetLocalPlayerKey())
+    btn._targetNorm, btn._targetDisplay, btn._profName, btn._hasLink, btn._isSelf, btn._isSvc = targetNorm, displayName, normProf, hasLink, isSelf, isSvc == true
+    btn._profIconPath = pIconPath
+    if btn.profIcon then call(btn.profIcon, "SetTexture", pIconPath) end
+    if btn.urlIcon then call(btn.urlIcon, "SetTexture", NS.EXTERNAL_LINK_ICON) end
+    call(btn, "SetAlpha", (hasLink or isSelf or normProf ~= nil) and 1.0 or 0.70)
+    updateBackdropColors(btn, (hasLink or isSelf) and THEME.btnPillBg or THEME.insetBg, (hasLink or isSelf) and THEME.goldBorder or THEME.btnDefaultBorder)
+    if btn.label then btn.label:SetText(btn._compactText or "Prof Link") end
+    btn:Show()
+end
+
+local function createSpotlightProfLinkBtn(parent, w, h, compactText)
+    local btn = makeBox(parent, w, h, THEME.btnPillBg, THEME.goldBorder, "Button")
+    btn._compactText = compactText or "Prof Link"
+    call(btn, "RegisterForClicks", "LeftButtonUp")
+    btn.profIcon = makeIcon(btn, 12, nil, false, "LEFT", btn, "LEFT", 5, 0)
+    btn.urlIcon = makeIcon(btn, 10, NS.EXTERNAL_LINK_ICON, false, "RIGHT", btn, "RIGHT", -5, 0)
+    btn.label = place(addText(btn, "GameFontHighlightSmall", btn._compactText, "CENTER", true), "LEFT", btn.profIcon, "RIGHT", 2, 0, "RIGHT", btn.urlIcon, "LEFT", -2, 0)
+    btn:SetScript("OnClick", function(self)
+        if not self._targetNorm then return end
+        if self._profName and type(NS.OpenCharacterProfessionLink) == "function" then
+            local ok = NS.OpenCharacterProfessionLink(self._targetNorm, self._profName)
+            if ok then return end
+        end
+        if self._isSvc then searchServiceProvider(self._targetDisplay or self._targetNorm, false)
+        else searchCrafter(self._targetDisplay or self._targetNorm, true) end
+    end)
+    btn:SetScript("OnEnter", function(self)
+        updateBackdropColors(self, THEME.btnPillHoverBg, THEME.goldFocusBorder)
+        if self._targetNorm and type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
+            local pTag = (NS.FormatLucideInlineIcon and self._profIconPath and (NS.FormatLucideInlineIcon(self._profIconPath, 13) .. " ")) or ""
+            local uTag = (NS.FormatExternalLinkIcon and (" " .. NS.FormatExternalLinkIcon(12))) or ""
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine(pTag .. "|cffffd100" .. tostring(self._targetDisplay or self._targetNorm) .. (self._profName and (" - " .. self._profName) or "") .. "|r" .. uTag)
+            if self._hasLink then
+                GameTooltip:AddLine("Click to open in-game profession window", 0.45, 0.85, 0.60)
+                GameTooltip:AddLine("Shift-click to link profession in chat", 0.65, 0.75, 0.85)
+            elseif self._isSelf and self._profName then
+                GameTooltip:AddLine("Click to open your profession window", 0.45, 0.85, 0.60)
+            else
+                GameTooltip:AddLine("Profession link not synced yet - click to inspect in Yellow Pages", 0.75, 0.82, 0.90)
+            end
+            GameTooltip:Show()
+        end
+    end)
+    btn:SetScript("OnLeave", function(self)
+        updateBackdropColors(self, (self._hasLink or self._isSelf) and THEME.btnPillBg or THEME.insetBg, (self._hasLink or self._isSelf) and THEME.goldBorder or THEME.btnDefaultBorder)
+        hideTooltip()
+    end)
+    btn:Hide()
+    return btn
+end
+
 function NS.RefreshLeftColumn()
     if not mainFrame then return end
     local isSvc = (uiState.activeMode == "services")
@@ -1240,7 +1303,7 @@ function NS.RefreshLeftColumn()
         card.profText:SetText("|cff7dd3fc" .. tostring(spot.profession or activeCat or "") .. "|r")
         card.noteText:SetText("|cff94a3b8" .. tostring(spot.note or "") .. "|r")
         call(card.actionBtn, "SetActiveStyle", st ~= "offline"); setButtonEnabled(card.actionBtn, true)
-        card.actionBtn:SetText(st ~= "offline" and "Whisper / Inspect" or (isSvc and "Inspect Provider" or "Inspect Crafter"))
+        card.actionBtn:SetText(st ~= "offline" and "Whisper" or "Inspect")
         card.actionBtn:SetScript("OnClick", function()
             if st ~= "offline" then
                 if isSvc and type(NS.PrefillServiceWhisper) == "function" then NS.PrefillServiceWhisper(spot.norm, spot.profession)
@@ -1248,11 +1311,13 @@ function NS.RefreshLeftColumn()
             elseif isSvc then searchServiceProvider(dn, false)
             else searchCrafter(dn, false) end
         end)
+        syncSpotlightProfLinkBtn(card.profLinkBtn, spot.norm, dn, spot.profession or activeCat, isSvc)
     else
         card.playerText:SetText("|cff64748bNo spotlight set|r")
         card.profText:SetText("|cff94a3b8" .. tostring(activeCat or (isSvc and "Select a service category" or "Select a profession")) .. "|r")
-        card.noteText:SetText(""); call(card.actionBtn, "SetActiveStyle", false); card.actionBtn:SetText("|cff64748bWhisper / Inspect|r")
+        card.noteText:SetText(""); call(card.actionBtn, "SetActiveStyle", false); card.actionBtn:SetText("|cff64748bWhisper|r")
         setButtonEnabled(card.actionBtn, false); card.actionBtn:SetScript("OnClick", nil)
+        if card.profLinkBtn then card.profLinkBtn._targetNorm = nil; card.profLinkBtn:Hide() end
     end
 end
 
@@ -1303,10 +1368,20 @@ function NS.RefreshRightColumn()
                 card:SetScript("OnClick", function(_, mb)
                     if mb == "RightButton" and st ~= "offline" then NS.PrefillWhisper(spot.norm, spot.profession) else searchCrafter(dn, true) end
                 end)
+                if card.whisperBtn then
+                    call(card.whisperBtn, "SetActiveStyle", st ~= "offline")
+                    setButtonEnabled(card.whisperBtn, st ~= "offline")
+                    card.whisperBtn:SetText(st ~= "offline" and "Whisper" or "|cff777777Offline|r")
+                    card.whisperBtn:SetScript("OnClick", st ~= "offline" and function() NS.PrefillWhisper(spot.norm, spot.profession) end or nil)
+                    card.whisperBtn:Show()
+                end
+                syncSpotlightProfLinkBtn(card.profLinkBtn, spot.norm, dn, spot.profession, false)
             else
                 card._isPopulated = false; updateBackdropColors(card, THEME.cardMutedBg, THEME.cardMutedBorder); call(card.accentBar, "Hide")
                 card.titleText:SetText("|cff64748bMAIN SPOTLIGHT #" .. slot .. "|r"); card.playerText:SetText("|cff64748bOpen Slot|r")
                 card.profText:SetText(""); card.topRecipesText:SetText(""); card:SetScript("OnClick", nil)
+                if card.whisperBtn then card.whisperBtn:SetScript("OnClick", nil); card.whisperBtn:Hide() end
+                if card.profLinkBtn then card.profLinkBtn._targetNorm = nil; card.profLinkBtn:Hide() end
             end
         end
     end
@@ -2075,7 +2150,9 @@ local function buildLeftColumn(f)
     psc.profText = place(addText(psc, "GameFontNormalSmall", "", "LEFT"), "TOPLEFT", psc.playerText, "BOTTOMLEFT", 0, -5, "RIGHT", psc, "RIGHT", -10, 0)
     psc.noteText = place(addText(psc, "GameFontHighlightSmall", "", "LEFT"), "TOPLEFT", psc.profText, "BOTTOMLEFT", 0, -6, "RIGHT", psc, "RIGHT", -10, 0)
     call(psc.noteText, "SetWordWrap", true)
-    psc.actionBtn = place(makeBtn(psc, 160, 24, "pill", "Whisper / Inspect"), "BOTTOM", psc, "BOTTOM", 0, 10)
+    psc.actionBtn = place(makeBtn(psc, 78, 22, "pill", "Whisper"), "BOTTOMLEFT", psc, "BOTTOMLEFT", 10, 8)
+    psc.whisperBtn = psc.actionBtn
+    psc.profLinkBtn = place(createSpotlightProfLinkBtn(psc, 76, 22, "Prof"), "BOTTOMRIGHT", psc, "BOTTOMRIGHT", -10, 8)
 end
 
 local function buildCenterColumn(f)
@@ -2366,10 +2443,12 @@ local function buildRightColumn(f)
     for slot = 1, 3 do
         local card = place(NS.CreateElevatedCard(f.rightColumn, 212, 98, "left", "Button"), "TOPLEFT", f.rightColumn, "TOPLEFT", 0, -(172 + (slot - 1) * 106))
         call(card, "RegisterForClicks", "LeftButtonUp", "RightButtonUp")
-        card.titleText = place(addText(card, "GameFontNormalSmall", "|cffffd100MAIN SPOTLIGHT #" .. slot .. "|r", "LEFT"), "TOPLEFT", card, "TOPLEFT", 12, -9, "RIGHT", card, "RIGHT", -8, 0)
-        card.playerText = place(addText(card, "GameFontHighlightSmall", "", "LEFT"), "TOPLEFT", card.titleText, "BOTTOMLEFT", 0, -6, "RIGHT", card, "RIGHT", -8, 0)
-        card.profText = place(addText(card, "GameFontNormalSmall", "", "LEFT"), "TOPLEFT", card.playerText, "BOTTOMLEFT", 0, -4, "RIGHT", card, "RIGHT", -8, 0)
-        card.topRecipesText = place(addText(card, "GameFontHighlightSmall", "", "LEFT"), "TOPLEFT", card.profText, "BOTTOMLEFT", 0, -4, "RIGHT", card, "RIGHT", -8, 0)
+        card.titleText = place(addText(card, "GameFontNormalSmall", "|cffffd100MAIN SPOTLIGHT #" .. slot .. "|r", "LEFT", true), "TOPLEFT", card, "TOPLEFT", 12, -7, "RIGHT", card, "RIGHT", -8, 0)
+        card.playerText = place(addText(card, "GameFontHighlightSmall", "", "LEFT", true), "TOPLEFT", card.titleText, "BOTTOMLEFT", 0, -4, "RIGHT", card, "RIGHT", -8, 0)
+        card.profText = place(addText(card, "GameFontNormalSmall", "", "LEFT", true), "TOPLEFT", card.playerText, "BOTTOMLEFT", 0, -2, "RIGHT", card, "RIGHT", -8, 0)
+        card.topRecipesText = place(addText(card, "GameFontHighlightSmall", "", "LEFT", true), "TOPLEFT", card.profText, "BOTTOMLEFT", 0, -2, "RIGHT", card, "RIGHT", -8, 0)
+        card.whisperBtn = place(makeBtn(card, 92, 20, "pill", "Whisper"), "BOTTOMLEFT", card, "BOTTOMLEFT", 12, 6); card.whisperBtn:Hide()
+        card.profLinkBtn = place(createSpotlightProfLinkBtn(card, 94, 20, "Prof Link"), "BOTTOMRIGHT", card, "BOTTOMRIGHT", -8, 6)
         card:SetScript("OnEnter", function(self) if self._isPopulated then updateBackdropColors(self, THEME.cardHoverBg, THEME.goldBorder) end end)
         card:SetScript("OnLeave", function(self) updateBackdropColors(self, self._isPopulated and THEME.cardBg or THEME.cardMutedBg, self._isPopulated and THEME.cardBorder or THEME.cardMutedBorder) end)
         f.mainSpotlightCards[slot] = card
