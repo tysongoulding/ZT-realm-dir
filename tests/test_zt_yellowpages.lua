@@ -1897,7 +1897,11 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
     assertTrue(mmBtn ~= nil, "ZTYellowPagesMinimapButton created when Minimap exists")
     assertEqual(mmBtn._name, "ZTYellowPagesMinimapButton", "Minimap button name")
     assertEqual(mmBtn.icon._texture[1], "Interface\\AddOns\\ZT-yellowpages\\Media\\Icon", "Minimap button uses custom minimal ZT-yellowpages icon")
+    assertEqual(mmBtn.icon._points[1][4], 0, "Minimap icon X offset centered (0)")
+    assertEqual(mmBtn.icon._points[1][5], 0, "Minimap icon Y offset centered (0)")
     assertEqual(mmBtn.border._texture[1], "Interface\\Minimap\\MiniMap-TrackingBorder", "Minimap button uses MiniMap-TrackingBorder")
+    assertEqual(mmBtn.border._points[1][4], -2, "Minimap tracking ring X offset aligned (-2)")
+    assertEqual(mmBtn.border._points[1][5], 2, "Minimap tracking ring Y offset aligned (2)")
 
     -- Left-click toggles UI
     NS.MainFrame:Hide()

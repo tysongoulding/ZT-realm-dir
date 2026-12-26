@@ -417,14 +417,23 @@ function NS.BuildMinimapButton(forceRebuild)
     if type(Minimap) ~= "table" then return nil end
     if minimapButton and not forceRebuild then NS.UpdateMinimapButtonPosition(getSavedMinimapAngle()); return minimapButton end
     local btn = CreateFrame("Button", "ZTYellowPagesMinimapButton", Minimap)
-    btn:SetSize(31, 31); call(btn, "SetFrameStrata", "MEDIUM"); call(btn, "SetFrameLevel", 8)
+    btn:SetSize(32, 32); call(btn, "SetFrameStrata", "MEDIUM"); call(btn, "SetFrameLevel", 8)
     btn:SetMovable(true); btn:EnableMouse(true); btn:RegisterForDrag("LeftButton")
     call(btn, "RegisterForClicks", "LeftButtonUp", "RightButtonUp")
     call(btn, "SetHighlightTexture", "Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
 
-    btn.bg = makeIcon(btn, 22, nil, nil, "CENTER", btn, "CENTER", 0, 0, "BACKGROUND"); setTextureColor(btn.bg, THEME.windowBg)
-    btn.icon = makeIcon(btn, 20, NS.ICON_TEXTURE or "Interface\\AddOns\\ZT-yellowpages\\Media\\Icon", false, "CENTER", btn, "CENTER", 0, 1, "ARTWORK")
-    btn.border = makeIcon(btn, 53, "Interface\\Minimap\\MiniMap-TrackingBorder", nil, "TOPLEFT", btn, "TOPLEFT", 0, 0, "OVERLAY")
+    btn.bg = makeIcon(btn, 22, "Interface\\Minimap\\UI-Minimap-Background", nil, "CENTER", btn, "CENTER", 0, 0, "BACKGROUND")
+    btn.icon = makeIcon(btn, 20, NS.ICON_TEXTURE or "Interface\\AddOns\\ZT-yellowpages\\Media\\Icon", true, "CENTER", btn, "CENTER", 0, 0, "ARTWORK")
+    if btn.icon and type(btn.CreateMaskTexture) == "function" and type(btn.icon.AddMaskTexture) == "function" then
+        pcall(function()
+            local mask = btn:CreateMaskTexture()
+            mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+            mask:SetAllPoints(btn.icon)
+            btn.icon:AddMaskTexture(mask)
+            btn.iconMask = mask
+        end)
+    end
+    btn.border = makeIcon(btn, 54, "Interface\\Minimap\\MiniMap-TrackingBorder", nil, "TOPLEFT", btn, "TOPLEFT", -2, 2, "OVERLAY")
 
     btn:SetScript("OnClick", function(_, mb)
         if mb == "RightButton" then
