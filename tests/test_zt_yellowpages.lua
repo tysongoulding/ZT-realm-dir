@@ -5642,6 +5642,45 @@ runTest("31. v1.3.2: All Spotlights (Left Profession + Right Main #1-#3) Have Wh
     mockState.shiftDown = false
     assertEqual(#mockState.insertedLinks, 1, "Shift-clicking Main Spotlight #2 Prof Link inserts chat link")
     assertTrue(mockState.insertedLinks[1]:find("|Htrade:Player%-4372%-0002AA02:2259:", 1) ~= nil, "inserted link is Vexia's Alchemy link")
+
+    -- 3. Bottom-left spotlight adapts to Services mode: shows Service Category Spotlight + Listings link to that provider's service listings!
+    local warlockNorm = NS.NormalizeName("Warlocksum-ForeverNormal")
+    shard.services[warlockNorm] = {
+        name = warlockNorm, zoneID = 1454, x = 0.50, y = 0.50, lastSeen = mockState.now, online = true,
+        items = {
+            ["s1"] = { id = "s1", category = "Travel & Water", role = "All", title = "Summon: DM North", fee = "15g", note = "3/3 clickers" },
+            ["s2"] = { id = "s2", category = "Travel & Water", role = "All", title = "Summon: Winterspring", fee = "10g", note = "Fast summon" },
+        },
+    }
+    NS.SetProfessionSpotlight("Travel & Water", { player = "Warlocksum-ForeverNormal", note = "24/7 Dire Maul & Winterspring summons" })
+    NS.TouchShardData(shard)
+
+    NS.SetActiveMode("services")
+    NS.SelectServiceCategory("Travel & Water")
+    assertEqual(psc.titleText:GetText(), "|cffffd100TRAVEL & WATER SPOTLIGHT|r", "bottom-left switches to TRAVEL & WATER SPOTLIGHT in Services mode")
+    assertTrue(psc.profLinkBtn:IsShown(), "service spotlight shows Listings link button")
+    assertEqual(psc.profLinkBtn._isSvc, true, "service spotlight link button is in service mode")
+    assertEqual(psc.profLinkBtn.label:GetText(), "Listings", "service spotlight link button labeled Listings")
+    assertEqual(#psc.profLinkBtn._serviceListings, 2, "service spotlight link button tracks provider's 2 active service listings")
+
+    -- Hovering Listings button lists provider's active services in tooltip
+    _G.GameTooltip.lines = {}
+    psc.profLinkBtn:GetScript("OnEnter")(psc.profLinkBtn)
+    local sTip = table.concat(_G.GameTooltip.lines, "\n")
+    assertTrue(sTip:find("Service Listings (2)", 1, true) ~= nil, "tooltip shows Service Listings (2)")
+    assertTrue(sTip:find("Summon: DM North", 1, true) ~= nil, "tooltip lists Summon: DM North")
+    assertTrue(sTip:find("Click to view their service listings", 1, true) ~= nil, "tooltip shows click hint")
+
+    -- Clicking Listings link button filters Services view directly to Warlocksum's listings!
+    psc.profLinkBtn:Click("LeftButton")
+    assertEqual(NS.GetActiveMode(), "services", "clicking Listings keeps Services mode active")
+    assertEqual(NS.UIState.serviceQuery, "Warlocksum", "clicking Listings filters service query to Warlocksum")
+    assertEqual(#f.lastServiceQueryResult.services, 2, "shows all 2 of Warlocksum's service listings")
+
+    -- Switching to a service category with NO spotlight does NOT leak a Profession crafter spotlight
+    NS.SelectServiceCategory("Cooldowns")
+    assertTrue(psc.playerText:GetText():find("No spotlight set", 1, true) ~= nil, "unspotlighted service category shows No spotlight set")
+    assertEqual(psc.profLinkBtn:IsShown(), false, "unspotlighted service category hides Listings link button")
 end)
 
 -- ============================================================================

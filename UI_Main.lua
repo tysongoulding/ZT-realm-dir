@@ -1199,18 +1199,55 @@ function NS.ScrollServices(delta)
     return uiState.serviceScrollOffset
 end
 
+local function getProviderServiceListings(targetNorm)
+    local out = {}
+    if not targetNorm or targetNorm == "" then return out end
+    local shard = NS.GetActiveShard and NS.GetActiveShard() or nil
+    local rec = shard and shard.services and shard.services[targetNorm] or nil
+    local tbl = type(rec) == "table" and (type(rec.items) == "table" and rec.items or rec.entries) or nil
+    if type(tbl) == "table" then
+        for _, e in pairs(tbl) do
+            if type(e) == "table" and type(e.title) == "string" and e.title ~= "" then
+                out[#out + 1] = e
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        if (a.category or "") ~= (b.category or "") then return (a.category or "") < (b.category or "") end
+        return (a.title or "") < (b.title or "")
+    end)
+    return out
+end
+
 local function syncSpotlightProfLinkBtn(btn, targetNorm, displayName, rawProf, isSvc)
     if not btn then return end
+    local isServiceSpot = (isSvc == true) or (type(rawProf) == "string" and NS.IsKnownServiceCategory and NS.IsKnownServiceCategory(rawProf))
+    if isServiceSpot then
+        local normCat = (type(rawProf) == "string" and rawProf ~= "" and NS.NormalizeServiceCategory and NS.NormalizeServiceCategory(rawProf)) or nil
+        local sIconPath = (normCat and NS.SERVICE_ICONS and NS.SERVICE_ICONS[normCat]) or (NS.SERVICE_ICONS and NS.SERVICE_ICONS.All) or NS.ICON_TEXTURE
+        local listings = getProviderServiceListings(targetNorm)
+        btn._targetNorm, btn._targetDisplay, btn._profName, btn._serviceCat = targetNorm, displayName, nil, normCat
+        btn._serviceListings, btn._hasLink, btn._isSelf, btn._isSvc = listings, (#listings > 0), false, true
+        btn._profIconPath = sIconPath
+        if btn.profIcon then call(btn.profIcon, "SetTexture", sIconPath) end
+        if btn.urlIcon then call(btn.urlIcon, "SetTexture", NS.EXTERNAL_LINK_ICON) end
+        call(btn, "SetAlpha", (#listings > 0) and 1.0 or 0.78)
+        updateBackdropColors(btn, THEME.btnPillBg, (#listings > 0) and THEME.goldBorder or THEME.btnDefaultBorder)
+        if btn.label then btn.label:SetText(btn._serviceText or "Listings") end
+        btn:Show()
+        return
+    end
     local normProf = (type(rawProf) == "string" and rawProf ~= "" and NS.IsKnownProfession and NS.IsKnownProfession(rawProf))
         and ((NS.NormalizeProfession and NS.NormalizeProfession(rawProf)) or rawProf) or nil
-    if not normProf and not isSvc and type(NS.GetCharacterRecipeProgress) == "function" and targetNorm then
+    if not normProf and type(NS.GetCharacterRecipeProgress) == "function" and targetNorm then
         local prog = NS.GetCharacterRecipeProgress(targetNorm)
         if prog and type(prog.professions) == "table" and prog.professions[1] then normProf = prog.professions[1].profession end
     end
     local pIconPath = (normProf and NS.GetProfessionLucideIcon and NS.GetProfessionLucideIcon(normProf)) or (NS.ICON_TEXTURE)
     local hasLink = (normProf ~= nil and type(NS.GetCharacterProfessionLink) == "function" and NS.GetCharacterProfessionLink(targetNorm, normProf) ~= nil)
     local isSelf = (type(NS.GetLocalPlayerKey) == "function" and targetNorm == NS.GetLocalPlayerKey())
-    btn._targetNorm, btn._targetDisplay, btn._profName, btn._hasLink, btn._isSelf, btn._isSvc = targetNorm, displayName, normProf, hasLink, isSelf, isSvc == true
+    btn._targetNorm, btn._targetDisplay, btn._profName, btn._serviceCat = targetNorm, displayName, normProf, nil
+    btn._serviceListings, btn._hasLink, btn._isSelf, btn._isSvc = nil, hasLink, isSelf, false
     btn._profIconPath = pIconPath
     if btn.profIcon then call(btn.profIcon, "SetTexture", pIconPath) end
     if btn.urlIcon then call(btn.urlIcon, "SetTexture", NS.EXTERNAL_LINK_ICON) end
@@ -1220,21 +1257,26 @@ local function syncSpotlightProfLinkBtn(btn, targetNorm, displayName, rawProf, i
     btn:Show()
 end
 
-local function createSpotlightProfLinkBtn(parent, w, h, compactText)
+local function createSpotlightProfLinkBtn(parent, w, h, compactText, serviceText)
     local btn = makeBox(parent, w, h, THEME.btnPillBg, THEME.goldBorder, "Button")
     btn._compactText = compactText or "Prof Link"
+    btn._serviceText = serviceText or "Listings"
     call(btn, "RegisterForClicks", "LeftButtonUp")
     btn.profIcon = makeIcon(btn, 12, nil, false, "LEFT", btn, "LEFT", 5, 0)
     btn.urlIcon = makeIcon(btn, 10, NS.EXTERNAL_LINK_ICON, false, "RIGHT", btn, "RIGHT", -5, 0)
     btn.label = place(addText(btn, "GameFontHighlightSmall", btn._compactText, "CENTER", true), "LEFT", btn.profIcon, "RIGHT", 2, 0, "RIGHT", btn.urlIcon, "LEFT", -2, 0)
     btn:SetScript("OnClick", function(self)
         if not self._targetNorm then return end
+        if self._isSvc then
+            if uiState.activeMode ~= "services" and type(NS.SetActiveMode) == "function" then NS.SetActiveMode("services") end
+            searchServiceProvider(self._targetDisplay or self._targetNorm, true)
+            return
+        end
         if self._profName and type(NS.OpenCharacterProfessionLink) == "function" then
             local ok = NS.OpenCharacterProfessionLink(self._targetNorm, self._profName)
             if ok then return end
         end
-        if self._isSvc then searchServiceProvider(self._targetDisplay or self._targetNorm, false)
-        else searchCrafter(self._targetDisplay or self._targetNorm, true) end
+        searchCrafter(self._targetDisplay or self._targetNorm, true)
     end)
     btn:SetScript("OnEnter", function(self)
         updateBackdropColors(self, THEME.btnPillHoverBg, THEME.goldFocusBorder)
@@ -1242,20 +1284,33 @@ local function createSpotlightProfLinkBtn(parent, w, h, compactText)
             local pTag = (NS.FormatLucideInlineIcon and self._profIconPath and (NS.FormatLucideInlineIcon(self._profIconPath, 13) .. " ")) or ""
             local uTag = (NS.FormatExternalLinkIcon and (" " .. NS.FormatExternalLinkIcon(12))) or ""
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:AddLine(pTag .. "|cffffd100" .. tostring(self._targetDisplay or self._targetNorm) .. (self._profName and (" - " .. self._profName) or "") .. "|r" .. uTag)
-            if self._hasLink then
-                GameTooltip:AddLine("Click to open in-game profession window", 0.45, 0.85, 0.60)
-                GameTooltip:AddLine("Shift-click to link profession in chat", 0.65, 0.75, 0.85)
-            elseif self._isSelf and self._profName then
-                GameTooltip:AddLine("Click to open your profession window", 0.45, 0.85, 0.60)
+            if self._isSvc then
+                local list = type(self._serviceListings) == "table" and self._serviceListings or {}
+                GameTooltip:AddLine(pTag .. "|cffffd100" .. tostring(self._targetDisplay or self._targetNorm) .. " - Service Listings (" .. tostring(#list) .. ")|r" .. uTag)
+                for i = 1, math.min(#list, 4) do
+                    local it = list[i]
+                    local feeStr = (type(it.fee) == "string" and it.fee ~= "") and (" (" .. it.fee .. ")") or ""
+                    GameTooltip:AddLine("  - " .. tostring(it.title or "") .. feeStr, 0.85, 0.90, 0.96)
+                end
+                if #list > 4 then GameTooltip:AddLine("  + " .. tostring(#list - 4) .. " more listing(s)", 0.65, 0.75, 0.85) end
+                GameTooltip:AddLine("Click to view their service listings", 0.45, 0.85, 0.60)
             else
-                GameTooltip:AddLine("Profession link not synced yet - click to inspect in Yellow Pages", 0.75, 0.82, 0.90)
+                GameTooltip:AddLine(pTag .. "|cffffd100" .. tostring(self._targetDisplay or self._targetNorm) .. (self._profName and (" - " .. self._profName) or "") .. "|r" .. uTag)
+                if self._hasLink then
+                    GameTooltip:AddLine("Click to open in-game profession window", 0.45, 0.85, 0.60)
+                    GameTooltip:AddLine("Shift-click to link profession in chat", 0.65, 0.75, 0.85)
+                elseif self._isSelf and self._profName then
+                    GameTooltip:AddLine("Click to open your profession window", 0.45, 0.85, 0.60)
+                else
+                    GameTooltip:AddLine("Profession link not synced yet - click to inspect in Yellow Pages", 0.75, 0.82, 0.90)
+                end
             end
             GameTooltip:Show()
         end
     end)
     btn:SetScript("OnLeave", function(self)
-        updateBackdropColors(self, (self._hasLink or self._isSelf) and THEME.btnPillBg or THEME.insetBg, (self._hasLink or self._isSelf) and THEME.goldBorder or THEME.btnDefaultBorder)
+        local hi = self._isSvc and (#(self._serviceListings or {}) > 0) or (self._hasLink or self._isSelf)
+        updateBackdropColors(self, hi and THEME.btnPillBg or THEME.insetBg, hi and THEME.goldBorder or THEME.btnDefaultBorder)
         hideTooltip()
     end)
     btn:Hide()
@@ -1286,9 +1341,9 @@ function NS.RefreshLeftColumn()
                 local s = NS.GetActiveProfessionSpotlight and NS.GetActiveProfessionSpotlight(catList[i])
                 if s then spot, hdr = s, string.upper(catList[i]) .. " SPOTLIGHT"; break end
             end
-            if not spot and NS.GetActiveMainSpotlights then
+            if not spot and not isSvc and NS.GetActiveMainSpotlights then
                 local mains = NS.GetActiveMainSpotlights(); spot = mains[3] or mains[1]
-                if spot then hdr = isSvc and "FEATURED PROVIDER" or "FEATURED CRAFTER" end
+                if spot then hdr = "FEATURED CRAFTER" end
             end
         end
     end
@@ -2150,9 +2205,9 @@ local function buildLeftColumn(f)
     psc.profText = place(addText(psc, "GameFontNormalSmall", "", "LEFT"), "TOPLEFT", psc.playerText, "BOTTOMLEFT", 0, -5, "RIGHT", psc, "RIGHT", -10, 0)
     psc.noteText = place(addText(psc, "GameFontHighlightSmall", "", "LEFT"), "TOPLEFT", psc.profText, "BOTTOMLEFT", 0, -6, "RIGHT", psc, "RIGHT", -10, 0)
     call(psc.noteText, "SetWordWrap", true)
-    psc.actionBtn = place(makeBtn(psc, 78, 22, "pill", "Whisper"), "BOTTOMLEFT", psc, "BOTTOMLEFT", 10, 8)
+    psc.actionBtn = place(makeBtn(psc, 74, 22, "pill", "Whisper"), "BOTTOMLEFT", psc, "BOTTOMLEFT", 10, 8)
     psc.whisperBtn = psc.actionBtn
-    psc.profLinkBtn = place(createSpotlightProfLinkBtn(psc, 76, 22, "Prof"), "BOTTOMRIGHT", psc, "BOTTOMRIGHT", -10, 8)
+    psc.profLinkBtn = place(createSpotlightProfLinkBtn(psc, 82, 22, "Prof", "Listings"), "BOTTOMRIGHT", psc, "BOTTOMRIGHT", -10, 8)
 end
 
 local function buildCenterColumn(f)
