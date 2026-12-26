@@ -2,7 +2,7 @@ local ADDON_NAME, NS = ...
 if type(NS) ~= "table" then NS = {} end
 
 NS.ADDON_NAME = ADDON_NAME or "ZT-yellowpages"
-NS.VERSION = "1.3.0"
+NS.VERSION = "1.3.1"
 NS.ICON_TEXTURE = "Interface\\AddOns\\ZT-yellowpages\\Media\\Icon"
 NS.LUCIDE_ICON_BASE = "Interface\\AddOns\\ZT-yellowpages\\Media\\Icons\\"
 NS.RECOMMENDED_STAR_ICON = NS.LUCIDE_ICON_BASE .. "star"

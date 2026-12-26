@@ -297,7 +297,9 @@ function NS.CreateSleekScrollbar(parent, onValueChanged)
         end
         local trackH = tonumber(call(self, "GetHeight")) or 0
         if trackH <= 0 then trackH = math.max(24, (tonumber(call(parent, "GetHeight")) or 160) - 8) end
-        local thumbH = math.max(22, math.min(trackH, math.floor((trackH * (vis / total)) + 0.5)))
+        local minThumb = math.min(22, math.max(12, trackH - 4))
+        local maxThumb = math.max(minThumb, trackH - 4)
+        local thumbH = math.max(minThumb, math.min(maxThumb, math.floor((trackH * (vis / total)) + 0.5)))
         if self.thumb then if type(self.thumb.SetSize) == "function" then self.thumb:SetSize(6, thumbH) else call(self.thumb, "SetHeight", thumbH) end end
         applyThumbColor(self._hovered and THEME.scrollThumbHover or THEME.scrollThumb)
         self._updating = true; call(self, "SetMinMaxValues", 0, maxOff)

@@ -976,6 +976,8 @@ end
 local function createCrafterRow(parent, idx)
     local row = place(makeBox(parent, 452, 22, (idx % 2 == 0) and THEME.rowEvenBg or THEME.rowOddBg, THEME.btnGhostBorder, "Button"), "TOPLEFT", parent, "TOPLEFT", 0, -((idx - 1) * 23))
     row._rowIndex, row._hovered = idx, false; call(row, "RegisterForClicks", "LeftButtonUp", "RightButtonUp")
+    call(row, "EnableMouseWheel", true)
+    row:SetScript("OnMouseWheel", function(_, d) NS.ScrollCrafters(-(d or 0)) end)
     row.statusDot = createColorBar(row, "OVERLAY", THEME.statusOffline)
     if row.statusDot then row.statusDot:SetSize(8, 8); row.statusDot:SetPoint("LEFT", row, "LEFT", 8, 0) end
     row.infoText = place(addText(row, "GameFontHighlightSmall", "", "LEFT", true), "LEFT", row, "LEFT", 22, 0, "RIGHT", row, "RIGHT", -82, 0); row.infoText:SetHeight(14)
@@ -1684,6 +1686,13 @@ local function layoutCrafterSectionByReagentRows(nRows)
     if mainFrame.crafterDivider then call(mainFrame.crafterDivider, "ClearAllPoints"); place(mainFrame.crafterDivider, "TOPLEFT", mainFrame.crafterSection, "TOPLEFT", 8, -(45 + gridH), "TOPRIGHT", mainFrame.crafterSection, "TOPRIGHT", -8, -(45 + gridH)) end
     if mainFrame.crafterScroll then call(mainFrame.crafterScroll, "ClearAllPoints"); mainFrame.crafterScroll:SetPoint("TOPLEFT", mainFrame.crafterSection, "TOPLEFT", 7, -(48 + gridH)); mainFrame.crafterScroll:SetSize(454, scrollH) end
     call(mainFrame.crafterContent, "SetSize", 454, scrollH)
+    if mainFrame.crafterScrollbar and mainFrame.crafterScroll then
+        call(mainFrame.crafterScrollbar, "ClearAllPoints")
+        place(mainFrame.crafterScrollbar, "TOPRIGHT", mainFrame.crafterScroll, "TOPRIGHT", -4, -2, "BOTTOMRIGHT", mainFrame.crafterScroll, "BOTTOMRIGHT", -4, 2)
+        if type(mainFrame.crafterScroll.GetFrameLevel) == "function" then
+            call(mainFrame.crafterScrollbar, "SetFrameLevel", (tonumber(mainFrame.crafterScroll:GetFrameLevel()) or 1) + 6)
+        end
+    end
     uiState.crafterVisibleRows = math.max(1, math.min(CRAFTER_VISIBLE_ROWS, math.floor((scrollH + 1) / 23)))
 end
 
