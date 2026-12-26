@@ -2092,7 +2092,7 @@ runTest("12. Full WoW: Forever 2,376 Recipe Catalog, Material Search, Auto-Backf
     resetMockEvents()
     onlineRowWidget:Click("RightButton")
     assertEqual(#mockState.openedChats, 1, "right-clicking online crafter opens whisper")
-    assertTrue(mockState.openedChats[1]:find("^/w onlinebs%-forevernormal Hey, saw you can craft Lionheart Helm") ~= nil, "whisper prefilled correctly for online crafter")
+    assertTrue(mockState.openedChats[1]:find("^/w onlinebs%-forevernormal %[via zt%-yp%] Looking for .*Lionheart Helm") ~= nil, "whisper prefilled correctly for online crafter")
 
     -- Offline crafter dot must be muted grey (r, g, b muted grey)
     local offCol = offlineRowWidget.statusDot._colorTexture or offlineRowWidget.statusDot._color
@@ -2958,10 +2958,10 @@ runTest("16. v0.6.0: Tip Tracker (Enchants, Spikes/Kits, 1 & 2-Trade Crafts, Mai
     assertEqual(NS.ClassifyTipKind("Lionheart Helm"), "craft", "Lionheart Helm classified as craft")
 
     -- 2. Slot 7 Enchant tip (15g) with Whisper (via ZT-yellowpages) + legacy (via ProfDir) attribution & Cancelled trade guard
-    assertEqual(NS.BuildWhisperText("Smithy-ForeverNormal", "Enchant Weapon - Crusader"),
-        "/w Smithy-ForeverNormal Hey, saw you can craft Enchant Weapon - Crusader (via ZT-yellowpages)",
-        "BuildWhisperText uses (via ZT-yellowpages)")
-    NS.TipEventFrame:FireEvent("CHAT_MSG_WHISPER", "Hey, saw you can craft Enchant Weapon - Crusader (via ZT-yellowpages)", "BuyerOne-ForeverNormal")
+    local wEnch = NS.BuildWhisperText("Smithy-ForeverNormal", "Enchant Weapon - Crusader")
+    assertTrue(wEnch:find("^/w Smithy%-ForeverNormal %[via zt%-yp%] Looking for .*Enchant Weapon %- Crusader.*in Orgrimmar, can you make this%?$", 1) ~= nil,
+        "BuildWhisperText uses [via zt-yp] prefix, recipe & zone")
+    NS.TipEventFrame:FireEvent("CHAT_MSG_WHISPER", "[via zt-yp] Looking for Enchant Weapon - Crusader in Orgrimmar, can you make this?", "BuyerOne-ForeverNormal")
     -- Also verify legacy (via ProfDir) whisper is recognized cleanly!
     assertEqual(NS.OnIncomingWhisper("Hey, saw you can craft Lionheart Helm (via ProfDir)", "LegacyBuyer-ForeverNormal"), true,
         "Tips.lua recognizes legacy (via ProfDir) whisper")
@@ -4183,7 +4183,7 @@ runTest("19. v1.0.0: Professions & Services Hub (12 Categories, Presets, SVC/SVC
     onlineRow:Click("RightButton")
     assertEqual(#mockState.openedChats, 1, "Right-click on online service row opened whisper")
     assertEqual(mockState.openedChats[1],
-        "/w protbro-forevernormal Hey, interested in your Tank for Hire service (via ZT-yellowpages)",
+        "/w protbro-forevernormal [via zt-yp] Looking for Tank for Hire in Orgrimmar, are you available?",
         "service whisper uses (via ZT-yellowpages) attribution format")
 
     resetMockEvents()
@@ -4402,11 +4402,10 @@ runTest("21. v1.0.2: WoW Forever First-Name/Surname Canonicalization, SavedVaria
     assertEqual(NS.FormatWhisperTarget("xerotier templar-unknownrealm"), "xerotier", "FormatWhisperTarget strips surname & unknownrealm")
     assertEqual(NS.FormatWhisperTarget("Xerotier Templar-ForeverNormal"), "Xerotier-ForeverNormal", "FormatWhisperTarget keeps real realm without surname")
     assertEqual(NS.FormatWhisperTarget("Smithy-ForeverNormal"), "Smithy-ForeverNormal", "Preserves standard Name-Realm target")
-    assertEqual(NS.BuildWhisperText("xerotier templar-unknownrealm", "Acolyte's Chain Shirt"),
-        "/w xerotier Hey, saw you can craft Acolyte's Chain Shirt (via ZT-yellowpages)",
+    assertTrue(NS.BuildWhisperText("xerotier templar-unknownrealm", "Acolyte's Chain Shirt"):find("^/w xerotier %[via zt%-yp%] Looking for .*Acolyte's Chain Shirt") ~= nil,
         "BuildWhisperText produces clean clickable whisper without surname or unknownrealm")
     assertEqual(NS.BuildServiceWhisperText("xerotier templar-unknownrealm", "Summon: DM North"),
-        "/w xerotier Hey, interested in your Summon: DM North service (via ZT-yellowpages)",
+        "/w xerotier [via zt-yp] Looking for Summon: DM North in Orgrimmar, are you available?",
         "BuildServiceWhisperText produces clean service whisper")
 
     -- 3. Stale duplicate SavedVariables entry ("xerotier templar-unknownrealm") merges cleanly into canonical key
@@ -5684,6 +5683,49 @@ runTest("31. v1.3.2: All Spotlights (Left Profession + Right Main #1-#3) Have Wh
     NS.SelectServiceCategory("Cooldowns")
     assertTrue(psc.playerText:GetText():find("No spotlight set", 1, true) ~= nil, "unspotlighted service category shows No spotlight set")
     assertEqual(psc.profLinkBtn:IsShown(), false, "unspotlighted service category hides Listings link button")
+end)
+
+runTest("32. v1.3.5: Context-Aware [via zt-yp] Whispers (Recipe, Have Mats, General, Profession, Service) & Tip Attribution", function()
+    resetAddonState()
+
+    -- 1. General whisper (no recipe / no profession)
+    local wGen = NS.BuildWhisperText("Kaelen-ForeverNormal", nil)
+    assertEqual(wGen, "/w Kaelen-ForeverNormal [via zt-yp] Looking for a crafter in Orgrimmar, are you available?", "general crafter whisper")
+
+    -- 2. General profession whisper (e.g., Profession Spotlight card)
+    local wProf = NS.BuildWhisperText("Kaelen-ForeverNormal", "Enchanting")
+    assertEqual(wProf, "/w Kaelen-ForeverNormal [via zt-yp] Looking for Enchanting in Orgrimmar, are you available?", "general profession whisper")
+
+    -- 3. Recipe selected (missing mats vs have mats -> auto appends "(have mats)")
+    local targetRec = NS.GetCatalogRecipe("Enchant Weapon - Crusader")
+    assertTrue(targetRec ~= nil, "Enchant Weapon - Crusader exists in catalog")
+    local wRecNoMats = NS.BuildWhisperText("Kaelen-ForeverNormal", "Enchant Weapon - Crusader", { useLink = false })
+    assertEqual(wRecNoMats, "/w Kaelen-ForeverNormal [via zt-yp] Looking for Enchant Weapon - Crusader in Orgrimmar, can you make this?", "recipe whisper without mats")
+
+    -- Give all required mats for Crusader -> auto includes "(have mats)"!
+    for i = 1, #targetRec.reagents do
+        local r = targetRec.reagents[i]
+        local id = tonumber(r.itemID) or NS.GetCatalogReagentItemID(r.name)
+        mockState.itemCounts[id] = tonumber(r.count) or 1
+    end
+    local wRecHaveMats = NS.BuildWhisperText("Kaelen-ForeverNormal", "Enchant Weapon - Crusader", { useLink = false })
+    assertEqual(wRecHaveMats, "/w Kaelen-ForeverNormal [via zt-yp] Looking for Enchant Weapon - Crusader (have mats) in Orgrimmar, can you make this?", "recipe whisper auto-adds (have mats)")
+
+    -- 4. Service listing & general service whispers
+    local wSvc = NS.BuildServiceWhisperText("Warlocksum-ForeverNormal", "Summon: DM North")
+    assertEqual(wSvc, "/w Warlocksum-ForeverNormal [via zt-yp] Looking for Summon: DM North in Orgrimmar, are you available?", "specific service whisper")
+    local wSvcCat = NS.BuildServiceWhisperText("Warlocksum-ForeverNormal", "Travel & Water")
+    assertEqual(wSvcCat, "/w Warlocksum-ForeverNormal [via zt-yp] Looking for Travel & Water in Orgrimmar, are you available?", "service spotlight category whisper")
+    local wSvcGen = NS.BuildServiceWhisperText("Warlocksum-ForeverNormal", nil)
+    assertEqual(wSvcGen, "/w Warlocksum-ForeverNormal [via zt-yp] Looking for a service in Orgrimmar, are you available?", "general service whisper")
+
+    -- 5. Location omitted cleanly when zone unavailable
+    local wNoLoc = NS.BuildWhisperText("Kaelen-ForeverNormal", "Enchanting", { location = false })
+    assertEqual(wNoLoc, "/w Kaelen-ForeverNormal [via zt-yp] Looking for Enchanting, are you available?", "omits 'in <zone>' when location unavailable")
+
+    -- 6. Tips.lua attributes incoming [via zt-yp] whispers cleanly for both recipes & services!
+    assertEqual(NS.OnIncomingWhisper("[via zt-yp] Looking for Enchant Weapon - Crusader (have mats) in Orgrimmar, can you make this?", "ClientA-ForeverNormal"), true, "Tips.lua attributes [via zt-yp] recipe whisper")
+    assertEqual(NS.OnIncomingWhisper("[via zt-yp] Looking for Summon: DM North in Orgrimmar, are you available?", "ClientB-ForeverNormal"), true, "Tips.lua attributes [via zt-yp] service whisper")
 end)
 
 -- ============================================================================

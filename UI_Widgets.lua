@@ -323,12 +323,55 @@ local function makeDropdown(parent, anchorBtn, w, h, ox, oy, level, items, itemH
 end
 
 -- Whisper, Status, Location & Formatting Helpers
-function NS.BuildWhisperText(name, recipe)
-    local target = (type(NS.FormatWhisperTarget) == "function" and NS.FormatWhisperTarget(name)) or tostring(name or "")
-    return string.format("/w %s Hey, saw you can craft %s (via ZT-yellowpages)", target, (type(recipe) == "string" and recipe ~= "") and recipe or "an item")
+function NS.GetPlayerZoneName()
+    local z = nil
+    if type(GetRealZoneText) == "function" then
+        local ok, v = pcall(GetRealZoneText); if ok and type(v) == "string" and trim(v) ~= "" then z = trim(v) end
+    end
+    if not z and type(GetZoneText) == "function" then
+        local ok, v = pcall(GetZoneText); if ok and type(v) == "string" and trim(v) ~= "" then z = trim(v) end
+    end
+    if not z and type(NS.GetPlayerLocation) == "function" and type(C_Map) == "table" and type(C_Map.GetMapInfo) == "function" then
+        local mapID = NS.GetPlayerLocation()
+        if tonumber(mapID) and tonumber(mapID) > 0 then
+            local ok, info = pcall(C_Map.GetMapInfo, mapID)
+            if ok and type(info) == "table" and type(info.name) == "string" and trim(info.name) ~= "" then z = trim(info.name) end
+        end
+    end
+    return z
 end
-function NS.PrefillWhisper(name, recipe)
-    local text = NS.BuildWhisperText(name, recipe)
+
+function NS.BuildWhisperText(name, recipeOrProf, opts)
+    opts = type(opts) == "table" and opts or {}
+    local target = (type(NS.FormatWhisperTarget) == "function" and NS.FormatWhisperTarget(name)) or tostring(name or "")
+    local zone = (type(opts.location) == "string" and trim(opts.location) ~= "" and trim(opts.location)) or (opts.location ~= false and NS.GetPlayerZoneName()) or nil
+    local locPart = zone and (" in " .. zone) or ""
+
+    local recObj = type(recipeOrProf) == "table" and recipeOrProf or nil
+    local raw = recObj and trim(tostring(recObj.name or "")) or trim(tostring(recipeOrProf or ""))
+
+    -- 1. General whisper (nothing selected)
+    if raw == "" then
+        return string.format("/w %s [via zt-yp] Looking for a crafter%s, are you available?", target, locPart)
+    end
+    -- 2. General profession whisper (e.g. from Spotlight card where only Profession is known)
+    if not recObj and NS.IsKnownProfession and NS.IsKnownProfession(raw) then
+        local normProf = (NS.NormalizeProfession and NS.NormalizeProfession(raw)) or raw
+        return string.format("/w %s [via zt-yp] Looking for %s%s, are you available?", target, normProf, locPart)
+    end
+    -- 3. Specific recipe selected (with clickable in-game link when available + auto "(have mats)")
+    local cat = recObj or (NS.GetCatalogRecipe and NS.GetCatalogRecipe(raw)) or nil
+    local display = raw
+    if opts.useLink ~= false and cat and type(NS.GetRecipeHyperlink) == "function" then
+        local lnk = NS.GetRecipeHyperlink(cat)
+        if type(lnk) == "string" and lnk:find("|H", 1, true) then display = lnk end
+    end
+    local hasMats = (opts.hasMats == true) or (opts.hasMats ~= false and cat and type(NS.PlayerHasMaterialsForRecipe) == "function" and NS.PlayerHasMaterialsForRecipe(cat))
+    local matsPart = hasMats and " (have mats)" or ""
+    return string.format("/w %s [via zt-yp] Looking for %s%s%s, can you make this?", target, display, matsPart, locPart)
+end
+function NS.PrefillWhisper(name, recipeOrProf, opts)
+    local text = NS.BuildWhisperText(name, recipeOrProf, opts)
     if type(ChatFrame_OpenChat) == "function" then ChatFrame_OpenChat(text)
     elseif type(DEFAULT_CHAT_FRAME) == "table" and type(DEFAULT_CHAT_FRAME.editBox) == "table" then
         local eb = DEFAULT_CHAT_FRAME.editBox; call(eb, "Show"); call(eb, "SetText", text); call(eb, "SetFocus")

@@ -618,14 +618,20 @@ function NS.QueryServices(opts)
     return { services = rows, totalServices = #rows, onlineCount = onlineCount, category = catFilter, role = roleFilter }
 end
 
-function NS.BuildServiceWhisperText(providerName, serviceTitle)
+function NS.BuildServiceWhisperText(providerName, serviceTitle, opts)
+    opts = type(opts) == "table" and opts or {}
     local target = (type(NS.FormatWhisperTarget) == "function" and NS.FormatWhisperTarget(providerName)) or tostring(providerName or "")
-    local title = (type(serviceTitle) == "string" and trim(serviceTitle) ~= "") and trim(serviceTitle) or "listed"
-    return string.format("/w %s Hey, interested in your %s service (via ZT-yellowpages)", target, title)
+    local zone = (type(opts.location) == "string" and trim(opts.location) ~= "" and trim(opts.location)) or (opts.location ~= false and NS.GetPlayerZoneName and NS.GetPlayerZoneName()) or nil
+    local locPart = zone and (" in " .. zone) or ""
+    local title = (type(serviceTitle) == "string" and trim(serviceTitle) ~= "") and trim(serviceTitle) or nil
+    if not title then
+        return string.format("/w %s [via zt-yp] Looking for a service%s, are you available?", target, locPart)
+    end
+    return string.format("/w %s [via zt-yp] Looking for %s%s, are you available?", target, title, locPart)
 end
 
-function NS.PrefillServiceWhisper(providerName, serviceTitle)
-    local text = NS.BuildServiceWhisperText(providerName, serviceTitle)
+function NS.PrefillServiceWhisper(providerName, serviceTitle, opts)
+    local text = NS.BuildServiceWhisperText(providerName, serviceTitle, opts)
     if type(ChatFrame_OpenChat) == "function" then ChatFrame_OpenChat(text)
     elseif type(DEFAULT_CHAT_FRAME) == "table" and type(DEFAULT_CHAT_FRAME.editBox) == "table" then
         local eb = DEFAULT_CHAT_FRAME.editBox

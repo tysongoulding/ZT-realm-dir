@@ -452,11 +452,32 @@ function NS.GetAdminTipSummary(now)
     return aggregateTipRecords(type(shard.adminTips) == "table" and shard.adminTips or {}, now, true)
 end
 
+local function hasYellowPagesTag(lowerText)
+    return lowerText:find("[via zt-yp]", 1, true) ~= nil
+        or lowerText:find("(via zt-yellowpages)", 1, true) ~= nil
+        or lowerText:find("(via yellow pages)", 1, true) ~= nil
+        or lowerText:find("(via zt-realm-dir)", 1, true) ~= nil
+        or lowerText:find("(via profdir)", 1, true) ~= nil
+end
+
 -- Whisper Attribution, Trade & Spellcast Tracking
 local function findRecipeMentionInText(text)
     if type(text) ~= "string" or trim(text) == "" then return nil end
     local linked = extractNameFromLink(text)
     if linked then local ok, canon = isKnownCraftOrService(linked); if ok then return canon end end
+
+    -- New [via zt-yp] templates (recipe & service)
+    local ypBody = text:match("%[[Vv]ia%s+[Zz][Tt]%-[Yy][Pp]%]%s*[Ll]ooking%s+for%s+(.-)%s*,")
+    if ypBody and trim(ypBody) ~= "" then
+        local clean = trim(ypBody)
+        clean = trim(clean:gsub("%s+in%s+[^,]+$", ""))
+        clean = trim(clean:gsub("%s*%(have%s+mats%)%s*$", ""))
+        local ok, canon = isKnownCraftOrService(clean)
+        if ok then return canon end
+        local cl = clean:lower()
+        if cl ~= "" and cl ~= "a crafter" and cl ~= "a service" then return clean end
+    end
+
     local tmpl = text:match("[Cc]raft%s+(.-)%s*%([Vv]ia%s+[Zz][Tt]%-[Yy]ellow[Pp]ages%)")
         or text:match("[Cc]raft%s+(.-)%s*%([Vv]ia%s+[Yy]ellow%s+[Pp]ages%)")
         or text:match("[Cc]raft%s+(.-)%s*%([Vv]ia%s+[Zz][Tt]%-[Rr]ealm%-[Dd]ir%)")
@@ -484,7 +505,7 @@ local function findRecipeMentionInText(text)
     end
     if best then return best end
 
-    if lowerText:find("(via zt-yellowpages)", 1, true) or lowerText:find("(via yellow pages)", 1, true) or lowerText:find("(via zt-realm-dir)", 1, true) or lowerText:find("(via profdir)", 1, true)
+    if hasYellowPagesTag(lowerText)
         or lowerText:find("craft", 1, true) or lowerText:find("enchant", 1, true) or lowerText:find("spike", 1, true)
     then
         if NS.BuildCatalogIndex then NS.BuildCatalogIndex() end
@@ -506,7 +527,7 @@ function NS.OnIncomingWhisper(msg, sender)
     pruneRuntimeCaches(now)
 
     local lowerMsg = msg:lower()
-    local hasVia = lowerMsg:find("(via zt-yellowpages)", 1, true) ~= nil or lowerMsg:find("(via yellow pages)", 1, true) ~= nil or lowerMsg:find("(via zt-realm-dir)", 1, true) ~= nil or lowerMsg:find("(via profdir)", 1, true) ~= nil
+    local hasVia = hasYellowPagesTag(lowerMsg)
     local recipe = findRecipeMentionInText(msg)
     if not (hasVia or recipe) then return false end
 
