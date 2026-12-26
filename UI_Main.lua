@@ -914,7 +914,7 @@ function NS.RefreshMyProfessionButtons()
             if type(mainFrame.headerBar.GetFrameLevel) == "function" then pcall(call, btn, "SetFrameLevel", (tonumber(mainFrame.headerBar:GetFrameLevel()) or 1) + 4) end
             call(btn, "ClearAllPoints")
             if s == 1 then
-                btn:SetPoint("LEFT", mainFrame.myProfsContainer or mainFrame.headerBar, "LEFT", mainFrame.myProfsContainer and 0 or 402, 0)
+                btn:SetPoint("LEFT", mainFrame.myProfsContainer or mainFrame.headerBar, "LEFT", mainFrame.myProfsContainer and 0 or 264, 0)
             else
                 btn:SetPoint("LEFT", mainFrame.myProfButtons[s - 1], "RIGHT", gap, 0)
             end
@@ -1997,13 +1997,14 @@ local function buildHeader(f, shardLabel)
     f.TitleText = place(addText(f.headerBar, "GameFontNormalLarge", "|cffffd100Yellow Pages|r"), "LEFT", f.headerIcon or f.headerBar, f.headerIcon and "RIGHT" or "LEFT", f.headerIcon and 6 or 14, 0)
     f.shardBadge = place(makeBox(f.headerBar, 134, 20, THEME.insetBg, THEME.btnDefaultBorder), "LEFT", f.TitleText, "RIGHT", 10, 0)
     f.shardBadgeText = place(addText(f.shardBadge, "GameFontHighlightSmall", "|cffcbd5e1" .. shardLabel .. "|r"), "CENTER", f.shardBadge, "CENTER", 0, 0)
-    f.versionText = place(addText(f.headerBar, "GameFontHighlightSmall", formatHeaderVersionText()), "LEFT", f.shardBadge, "RIGHT", 8, 0)
+    f.shardBadge:Hide()
+    f.versionText = place(addText(f.headerBar, "GameFontHighlightSmall", formatHeaderVersionText()), "LEFT", f.TitleText, "RIGHT", 10, 0)
     f.closeBtn = place(makeBtn(f.headerBar, 24, 22, "close", "X", function() f:Hide() end), "RIGHT", f.headerBar, "RIGHT", -8, 0)
     f.settingsBtn = place(makeBtn(f.headerBar, 64, 22, "pill", "Settings", function() if NS.ToggleSettingsPanel then NS.ToggleSettingsPanel() end end), "RIGHT", f.closeBtn, "LEFT", -6, 0)
     f.tipsBtn = place(makeBtn(f.headerBar, 46, 22, "pill", "Tips", function() if NS.ToggleTipsPanel then NS.ToggleTipsPanel() end end), "RIGHT", f.settingsBtn, "LEFT", -6, 0)
-    f.myProfsLabel = place(addText(f.headerBar, "GameFontHighlightSmall", "|cff94a3b8My Profs:|r"), "LEFT", f.versionText, "RIGHT", 12, 0)
-    -- Anchor strictly to Frames (headerBar & tipsBtn), NEVER to a FontString Region, so protected SecureActionButtonTemplate pills never fail SetPoint
-    f.myProfsContainer = place(makeBox(f.headerBar, 336, 24), "LEFT", f.headerBar, "LEFT", 402, 0, "RIGHT", f.tipsBtn, "LEFT", -8, 0)
+    f.myProfsLabel = place(addText(f.headerBar, "GameFontHighlightSmall", "|cff94a3b8My Profs:|r"), "LEFT", f.versionText, "RIGHT", 14, 0)
+    -- Anchor strictly to Frames (headerBar & tipsBtn), NEVER to a FontString Region, so protected frames never fail SetPoint
+    f.myProfsContainer = place(makeBox(f.headerBar, 474, 24), "LEFT", f.headerBar, "LEFT", 264, 0, "RIGHT", f.tipsBtn, "LEFT", -8, 0)
     f.myProfEmptyText = place(addText(f.myProfsContainer, "GameFontHighlightSmall", "|cff64748bNo crafting profs|r"), "LEFT", f.myProfsContainer, "LEFT", 0, 0)
     f.myProfEmptyText:Hide(); f.myProfButtons = {}
 end
