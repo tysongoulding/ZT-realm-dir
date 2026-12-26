@@ -2017,7 +2017,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.2.0")
+    local cur = tostring(NS.VERSION or "1.4.1")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end

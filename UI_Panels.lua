@@ -646,7 +646,7 @@ end
 
 local function buildSettingsPanel(f)
     local sp, _, closeBtn = createOverlayShell(f.centerColumn, 468, 482, f.centerColumn, "TOPLEFT", 0,
-        "|cffffd100Settings|r |cff94a3b8(ZT-yellowpages v" .. tostring(NS.VERSION or "1.0.0") .. ")|r", function() NS.ToggleSettingsPanel(false) end)
+        "|cffffd100Settings|r |cff94a3b8(ZT-yellowpages v" .. tostring(NS.VERSION or "1.4.1") .. ")|r", function() NS.ToggleSettingsPanel(false) end)
     f.settingsPanel, f.settingsCloseBtn = sp, closeBtn
 
     local ac = place(NS.CreateElevatedCard(sp, 444, 192, "left"), "TOPLEFT", sp, "TOPLEFT", 12, -48); f.settingsAuctionatorCard = ac
