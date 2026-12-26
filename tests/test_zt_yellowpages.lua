@@ -347,10 +347,31 @@ _G.GetTradeTargetItemLink = function(slot)
     local item = mockState.trade.targetItems[slot]
     return item and item.link or nil
 end
+_G.GetInboxNumItems = function()
+    return #mockState.inbox, #mockState.inbox
+end
 _G.GetInboxHeaderInfo = function(index)
     local m = mockState.inbox[index]
     if not m then return nil end
-    return "", "", m.sender, m.subject, m.money or 0, m.cod or 0, 30, m.hasItem or 0, false, false, false, true, false
+    local itemCnt = m.hasItem
+    if itemCnt == nil and type(m.items) == "table" then itemCnt = #m.items end
+    return "", "", m.sender, m.subject, m.money or 0, m.cod or 0, 30, itemCnt or 0, false, false, false, true, false
+end
+_G.GetInboxItem = function(mailIndex, attachIndex)
+    local m = mockState.inbox[mailIndex]
+    if not m or type(m.items) ~= "table" then return nil end
+    local it = m.items[attachIndex or 1]
+    if not it then return nil end
+    if it.legacy then
+        return it.name, it.texture or "", it.count or 1, it.quality or 1, true
+    end
+    return it.name, it.itemID or 0, it.texture or "", it.count or 1, it.quality or 1, true
+end
+_G.GetInboxItemLink = function(mailIndex, attachIndex)
+    local m = mockState.inbox[mailIndex]
+    if not m or type(m.items) ~= "table" then return nil end
+    local it = m.items[attachIndex or 1]
+    return it and it.link or nil
 end
 _G.TakeInboxMoney = function(index)
     mockState.takeInboxMoneyCalls[#mockState.takeInboxMoneyCalls + 1] = index
@@ -756,6 +777,7 @@ local function resetAddonState()
         NS.UIState.selectedProfession = nil
         NS.UIState.selectedRecipe = nil
         NS.UIState.onlineOnly = false
+        NS.UIState.haveMatsOnly = false
         NS.UIState.sortMode = "online_first"
         NS.UIState.minLevel = 1
         NS.UIState.maxLevel = 60
@@ -5441,6 +5463,112 @@ runTest("29. v1.2.0: Specialization-Aware Completion % (100% Achievable per Spec
     assertTrue(table.concat(_G.GameTooltip.lines, "\n"):find("Armorsmith", 1, true) ~= nil, "My Profs tooltip shows Armorsmith")
     b1:GetScript("OnClick")(b1, "LeftButton")
     assertTrue(f.myProgressTitle:GetText():find("Armorsmith", 1, true) ~= nil, "My Progress modal title displays Armorsmith")
+end)
+
+runTest("30. v1.3.0: Live Mailbox Crafting Material Tracking (Enchanting Mats) & Have Mats Filter", function()
+    resetAddonState()
+    local f = NS.BuildUI(true)
+    f:Show()
+
+    -- Find a real Enchanting recipe with >= 2 reagents from the catalog
+    local targetRec = nil
+    local _, catList = NS.BuildCatalogIndex()
+    for i = 1, #catList do
+        local c = catList[i]
+        if c.profession == "Enchanting" and type(c.reagents) == "table" and #c.reagents == 2 then
+            local allHaveID = true
+            for j = 1, #c.reagents do
+                local id = tonumber(c.reagents[j].itemID) or (NS.GetCatalogReagentItemID and NS.GetCatalogReagentItemID(c.reagents[j].name)) or 0
+                if id <= 0 then allHaveID = false; break end
+            end
+            if allHaveID then targetRec = c; break end
+        end
+    end
+    assertTrue(targetRec ~= nil, "found real Enchanting catalog recipe with >=2 reagents")
+    local r1, r2 = targetRec.reagents[1], targetRec.reagents[2]
+    local id1 = tonumber(r1.itemID) or NS.GetCatalogReagentItemID(r1.name)
+    local id2 = tonumber(r2.itemID) or NS.GetCatalogReagentItemID(r2.name)
+    local need1, need2 = math.max(1, tonumber(r1.count) or 1), math.max(1, tonumber(r2.count) or 1)
+
+    -- 1. Initially 0 mats in bags/mailbox -> Have Mats: ON excludes targetRec
+    NS.SelectProfession("Enchanting")
+    assertTrue(f.haveMatsBtn ~= nil, "f.haveMatsBtn exists on levelFilterBar")
+    assertEqual(f.haveMatsBtn:GetText(), "Have Mats: OFF", "initial label is Have Mats: OFF")
+    f.haveMatsBtn:Click()
+    assertEqual(NS.GetHaveMatsOnly(), true, "clicking haveMatsBtn enables Have Mats filter")
+    assertEqual(f.haveMatsBtn:GetText(), "Have Mats: ON", "label updates to Have Mats: ON")
+    assertEqual(f.levelResetBtn:IsShown(), true, "Reset button shown when Have Mats is ON")
+    assertEqual(NS.PlayerHasMaterialsForRecipe(targetRec), false, "player does not have mats yet")
+    local hasTargetBefore = false
+    for i = 1, #f.lastQueryResult.recipes do
+        if f.lastQueryResult.recipes[i].name == targetRec.name then hasTargetBefore = true; break end
+    end
+    assertEqual(hasTargetBefore, false, "target Enchanting recipe excluded before receiving mats")
+
+    -- 2. Put reagent 1 in bags, buy reagent 2 on AH -> arrives in mailbox (MAIL_SHOW + MAIL_INBOX_UPDATE)!
+    mockState.itemCounts[id1] = need1
+    mockState.inbox = {
+        {
+            sender = "Auction House",
+            subject = "Auction won: " .. r2.name,
+            items = {
+                { name = r2.name, itemID = id2, count = need2 },
+            },
+        },
+    }
+    -- Fire MAIL_INBOX_UPDATE -> scans mailbox mats & live-refreshes open directory!
+    NS.UIInitFrame:FireEvent("MAIL_INBOX_UPDATE")
+
+    local tot2, bag2, mail2 = NS.GetPlayerItemCount(id2, r2.name)
+    assertEqual(bag2, 0, "reagent 2 bag count is 0 while in mailbox")
+    assertEqual(mail2, need2, "reagent 2 mailbox count == " .. tostring(need2))
+    assertEqual(tot2, need2, "GetPlayerItemCount sums bag + mailbox == " .. tostring(need2))
+    assertEqual(NS.PlayerHasMaterialsForRecipe(targetRec), true, "PlayerHasMaterialsForRecipe true with bag + mailbox mats")
+
+    local foundAfterMail = false
+    for i = 1, #f.lastQueryResult.recipes do
+        if f.lastQueryResult.recipes[i].name == targetRec.name then foundAfterMail = true; break end
+    end
+    assertEqual(foundAfterMail, true, "MAIL_INBOX_UPDATE immediately brings target Enchanting recipe into Have Mats list")
+
+    -- Select target recipe -> verify reagent tile #2 displays green count + "(N mail)" tag!
+    NS.SelectRecipe(targetRec.name)
+    assertEqual(f.reagentTiles[2]._mailCount, need2, "reagent tile 2 tracks mailCount")
+    assertTrue(f.reagentTiles[2]._labelText:find("mail", 1, true) ~= nil, "reagent tile 2 displays (N mail) tag")
+    assertTrue(f.reagentTiles[2]._labelText:find("|cff22c55e", 1, true) ~= nil, "reagent tile 2 highlighted green when satisfied")
+
+    -- 3. Player loots reagent 2 from mailbox into bags -> zero double-counting & (N mail) clears!
+    mockState.inbox = {}
+    mockState.itemCounts[id2] = need2
+    NS.UIInitFrame:FireEvent("MAIL_INBOX_UPDATE")
+    NS.UIInitFrame:FireEvent("BAG_UPDATE_DELAYED")
+
+    local tot2b, bag2b, mail2b = NS.GetPlayerItemCount(id2, r2.name)
+    assertEqual(bag2b, need2, "bag count updated to " .. tostring(need2))
+    assertEqual(mail2b, 0, "mailbox count cleared to 0 after looting")
+    assertEqual(tot2b, need2, "no double-counting after looting from mailbox")
+    assertEqual(f.reagentTiles[2]._mailCount, 0, "reagent tile 2 mailCount cleared to 0")
+    assertEqual(f.reagentTiles[2]._labelText:find("mail", 1, true), nil, "(N mail) tag removed once looted")
+    assertTrue(f.reagentTiles[2]._labelText:find("|cff22c55e", 1, true) ~= nil, "reagent tile 2 remains green after looting")
+
+    -- 4. Verify legacy 5-return GetInboxItem signature + GetInboxItemLink fallback
+    mockState.inbox = {
+        {
+            sender = "Auction House",
+            subject = "Auction won: " .. r1.name,
+            items = {
+                { name = r1.name, count = 3, legacy = true, link = "|cffffffff|Hitem:" .. tostring(id1) .. ":0:0:0|h[" .. r1.name .. "]|h|r" },
+            },
+        },
+    }
+    NS.UIInitFrame:FireEvent("MAIL_SHOW")
+    assertEqual(NS.GetMailboxItemCount(id1, r1.name), 3, "legacy 5-return GetInboxItem extracts itemID via GetInboxItemLink")
+
+    -- 5. Clicking Reset clears Have Mats: OFF cleanly
+    f.levelResetBtn:Click()
+    assertEqual(NS.GetHaveMatsOnly(), false, "Reset button clears Have Mats filter")
+    assertEqual(f.haveMatsBtn:GetText(), "Have Mats: OFF", "button label restored to Have Mats: OFF")
+    assertEqual(f.levelResetBtn:IsShown(), false, "Reset button hidden after reset")
 end)
 
 -- ============================================================================

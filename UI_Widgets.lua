@@ -85,7 +85,7 @@ NS.SERVICE_VISIBLE_ROWS, NS.SERVICE_CAT_VISIBLE_ROWS = 9, 8
 NS.UIState = {
     activeMode = "professions",
     query = "", searchScope = "all", selectedProfession = nil, selectedRecipe = nil,
-    minLevel = 1, maxLevel = 60, qualityFilter = nil, onlineOnly = false,
+    minLevel = 1, maxLevel = 60, qualityFilter = nil, onlineOnly = false, haveMatsOnly = false,
     sortMode = "online_first", linkerOpen = false, adminOpen = false,
     settingsOpen = false, tipsOpen = false, tipsSubTab = "mine",
     myProgressOpen = false, myProgressProf = nil, myProgressMode = "missing",

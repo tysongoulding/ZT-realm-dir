@@ -57,16 +57,121 @@ function NS.GetItemQualityByID(itemID, fallbackQuality)
     return fallbackQuality ~= nil and (tonumber(fallbackQuality) or 1) or 1
 end
 
-function NS.GetPlayerItemCount(itemID)
+local function ensureCharMailboxMats()
+    if type(ZTYellowPagesCharDB) ~= "table" then ZTYellowPagesCharDB = {} end
+    if type(ZTYellowPagesCharDB.mailboxMats) ~= "table" then
+        ZTYellowPagesCharDB.mailboxMats = { byID = {}, byName = {}, scannedAt = 0 }
+    end
+    if type(ZTYellowPagesCharDB.mailboxMats.byID) ~= "table" then ZTYellowPagesCharDB.mailboxMats.byID = {} end
+    if type(ZTYellowPagesCharDB.mailboxMats.byName) ~= "table" then ZTYellowPagesCharDB.mailboxMats.byName = {} end
+    return ZTYellowPagesCharDB.mailboxMats
+end
+
+function NS.ScanMailboxMaterials()
+    if type(GetInboxNumItems) ~= "function" or type(GetInboxItem) ~= "function" then
+        return nil, nil, 0
+    end
+    local okN, numItems = pcall(GetInboxNumItems)
+    if not okN then return nil, nil, 0 end
+    numItems = math.max(0, math.floor(tonumber(numItems) or 0))
+    local byID, byName, totalStacks = {}, {}, 0
+    local maxAttach = tonumber(ATTACHMENTS_MAX_RECEIVE) or 12
+
+    for i = 1, numItems do
+        local hasItem = true
+        if type(GetInboxHeaderInfo) == "function" then
+            local okH, _, _, _, _, _, _, _, itemCount = pcall(GetInboxHeaderInfo, i)
+            if okH and itemCount ~= nil and (tonumber(itemCount) or 0) <= 0 then hasItem = false end
+        end
+        if hasItem then
+            for a = 1, maxAttach do
+                local okI, r1, r2, r3, r4 = pcall(GetInboxItem, i, a)
+                if okI and type(r1) == "string" and r1 ~= "" then
+                    local itemName, itemID, count = r1, 0, 1
+                    -- Modern WoW: (name, itemID, texture, count, ...) vs Legacy: (name, texture, count, ...)
+                    if type(r2) == "number" and r2 > 0 then
+                        itemID = math.floor(r2)
+                        count = math.max(1, math.floor(tonumber(r4) or 1))
+                    else
+                        count = math.max(1, math.floor(tonumber(r3) or 1))
+                        if type(GetInboxItemLink) == "function" then
+                            local okL, lnk = pcall(GetInboxItemLink, i, a)
+                            if okL and type(lnk) == "string" then
+                                itemID = tonumber(lnk:match("|Hitem:(%d+)")) or 0
+                            end
+                        end
+                    end
+                    if itemID <= 0 and type(NS.GetCatalogReagentItemID) == "function" then
+                        itemID = tonumber(NS.GetCatalogReagentItemID(itemName)) or 0
+                    end
+                    totalStacks = totalStacks + 1
+                    if itemID > 0 then byID[itemID] = (byID[itemID] or 0) + count end
+                    local lk = itemName:lower()
+                    byName[lk] = (byName[lk] or 0) + count
+                end
+            end
+        end
+    end
+
+    local store = ensureCharMailboxMats()
+    store.byID, store.byName = byID, byName
+    store.scannedAt = (NS.Now and NS.Now()) or (type(time) == "function" and time() or 0)
+    return byID, byName, totalStacks
+end
+
+function NS.GetMailboxItemCount(itemID, itemName)
+    local store = type(ZTYellowPagesCharDB) == "table" and type(ZTYellowPagesCharDB.mailboxMats) == "table" and ZTYellowPagesCharDB.mailboxMats or nil
+    if not store then return 0 end
     local id = tonumber(itemID)
-    if not id or id <= 0 then return 0 end
+    if id and id > 0 and type(store.byID) == "table" and store.byID[id] then
+        return math.max(0, math.floor(tonumber(store.byID[id]) or 0))
+    end
+    if type(itemName) == "string" and itemName ~= "" and type(store.byName) == "table" then
+        local c = store.byName[itemName:lower()]
+        if c then return math.max(0, math.floor(tonumber(c) or 0)) end
+    end
+    return 0
+end
+
+function NS.GetPlayerItemCount(itemID, itemName)
+    local id = tonumber(itemID) or 0
+    if id <= 0 and type(itemName) == "string" and itemName ~= "" and type(NS.GetCatalogReagentItemID) == "function" then
+        id = tonumber(NS.GetCatalogReagentItemID(itemName)) or 0
+    end
+    local bagAndBank = 0
     local fn = (type(C_Item) == "table" and type(C_Item.GetItemCount) == "function" and C_Item.GetItemCount)
         or (type(GetItemCount) == "function" and GetItemCount)
     if fn then
-        local ok, count = pcall(fn, id, true)
-        if ok and type(count) == "number" then return math.max(0, math.floor(count)) end
+        local query = (id > 0) and id or ((type(itemName) == "string" and itemName ~= "") and itemName or nil)
+        if query then
+            local ok, count = pcall(fn, query, true)
+            if ok and type(count) == "number" then bagAndBank = math.max(0, math.floor(count)) end
+        end
     end
-    return 0
+    local mailCount = NS.GetMailboxItemCount(id, itemName)
+    return bagAndBank + mailCount, bagAndBank, mailCount
+end
+
+function NS.PlayerHasMaterialsForRecipe(recipe)
+    if type(recipe) ~= "table" then return false end
+    local mats = recipe.reagents
+    if type(mats) ~= "table" or #mats == 0 then
+        local cat = (NS.GetCatalogRecipe and type(recipe.name) == "string" and recipe.name ~= "") and NS.GetCatalogRecipe(recipe.name) or nil
+        mats = cat and cat.reagents or nil
+    end
+    if type(mats) ~= "table" or #mats == 0 then return false end
+    local checked = 0
+    for i = 1, #mats do
+        local r = mats[i]
+        if type(r) == "table" and type(r.name) == "string" and r.name ~= "" then
+            checked = checked + 1
+            local need = math.max(1, math.floor(tonumber(r.count) or 1))
+            local id = tonumber(r.itemID) or (NS.GetCatalogReagentItemID and tonumber(NS.GetCatalogReagentItemID(r.name))) or 0
+            local have = NS.GetPlayerItemCount(id, r.name)
+            if have < need then return false end
+        end
+    end
+    return checked > 0
 end
 
 function NS.FormatCopper(copper)

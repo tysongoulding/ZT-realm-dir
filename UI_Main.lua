@@ -629,6 +629,7 @@ function NS.GetRecipeCrafters(recipeName, opts)
     local filterProf = (type(opts.profession) == "string" and trim(opts.profession) ~= "" and opts.profession:lower() ~= "all") and ((NS.NormalizeProfession and NS.NormalizeProfession(opts.profession)) or opts.profession) or nil
     local progressProf = filterProf or rProf
     local onlineOnly, sortMode = opts.onlineOnly == true, opts.sortMode or "online_first"
+    local haveMatsOnly = opts.haveMatsOnly == true
     local pMap, pX, pY = 0, 0, 0; if NS.GetPlayerLocation then pMap, pX, pY = NS.GetPlayerLocation() end
     local rows = {}
     for i = 1, #bucket do
@@ -650,6 +651,7 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
     local opts = type(queryOrOpts) == "table" and queryOrOpts or (type(extraOpts) == "table" and extraOpts or {})
     if type(queryOrOpts) ~= "table" and queryOrOpts ~= nil and opts.query == nil then
         opts = { query = queryOrOpts, scope = opts.scope, profession = opts.profession, onlineOnly = opts.onlineOnly,
+            haveMatsOnly = opts.haveMatsOnly,
             sortMode = opts.sortMode, minLevel = opts.minLevel, maxLevel = opts.maxLevel, quality = opts.quality, qualityFilter = opts.qualityFilter, now = opts.now }
     end
     local shard, now = NS.GetActiveShard and NS.GetActiveShard() or { crafters = {}, recipes = {} }, opts.now or nowTime()
@@ -662,6 +664,7 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
     local filterProf = (fp ~= "" and fp:lower() ~= "all") and ((NS.NormalizeProfession and NS.NormalizeProfession(fp)) or fp) or nil
     local filterProfLower = filterProf and filterProf:lower() or nil
     local onlineOnly, sortMode = opts.onlineOnly == true, opts.sortMode or "online_first"
+    local haveMatsOnly = opts.haveMatsOnly == true
     local minLvl = math.max(1, math.min(60, math.floor(tonumber(opts.minLevel) or uiState.minLevel or 1)))
     local maxLvl = math.max(1, math.min(60, math.floor(tonumber(opts.maxLevel) or uiState.maxLevel or 60)))
     if minLvl > maxLvl then minLvl, maxLvl = maxLvl, minLvl end
@@ -692,6 +695,7 @@ function NS.QueryDirectory(queryOrOpts, extraOpts)
         if (not filterProfLower or m.profLower == filterProfLower)
             and (not applyLvl or (m.effectiveLevel >= minLvl and m.effectiveLevel <= maxLvl))
             and (qFilter == nil or m.quality == qFilter)
+            and (not haveMatsOnly or (type(NS.PlayerHasMaterialsForRecipe) == "function" and NS.PlayerHasMaterialsForRecipe(m)))
         then
             local bucket, hasEligible = byRecipe[m.key], false
             if bucket then
@@ -1702,9 +1706,11 @@ local function refreshReagentTiles(reagents, hq)
             call(tile.icon, "SetTexture", icon); call(tile.icon, "SetTexCoord", 0.08, 0.92, 0.08, 0.92); tile._iconTexture = icon
             local bc = (type(NS.GetQualityColorRGB) == "function" and NS.GetQualityColorRGB((type(NS.GetItemQualityByID) == "function" and NS.GetItemQualityByID(id, 1)) or 1)) or THEME.cardBorder
             updateBackdropColors(tile.iconBorder, THEME.insetBg, bc); tile._qualityBorder = bc
-            local have = (type(NS.GetPlayerItemCount) == "function" and NS.GetPlayerItemCount(id)) or 0
-            local lbl = string.format("%s%d/%d|r %s%s|r", have >= need and "|cff22c55e" or "|cff94a3b8", have, need, (q ~= "" and mat.name:lower():find(q, 1, true)) and "|cffffd700" or "|cffe2e8f0", mat.name)
-            tile._haveCount, tile._needCount, tile._labelText = have, need, lbl; call(tile.text, "SetText", lbl); tile:Show()
+            local have, bagCnt, mailCnt = 0, 0, 0
+            if type(NS.GetPlayerItemCount) == "function" then have, bagCnt, mailCnt = NS.GetPlayerItemCount(id, mat.name) end
+            local mailTag = (tonumber(mailCnt) or 0) > 0 and string.format(" |cff7dd3fc(%d mail)|r", mailCnt) or ""
+            local lbl = string.format("%s%d/%d|r %s%s|r%s", have >= need and "|cff22c55e" or "|cff94a3b8", have, need, (q ~= "" and mat.name:lower():find(q, 1, true)) and "|cffffd700" or "|cffe2e8f0", mat.name, mailTag)
+            tile._haveCount, tile._bagCount, tile._mailCount, tile._needCount, tile._labelText = have, bagCnt, mailCnt, need, lbl; call(tile.text, "SetText", lbl); tile:Show()
         else tile._reagent = nil; tile:Hide() end
     end
     layoutCrafterSectionByReagentRows(math.ceil(shown / 2)); return shown
@@ -1773,7 +1779,9 @@ local function formatHeaderVersionText()
 end
 function NS.RefreshVersionText() call(mainFrame and mainFrame.versionText, "SetText", formatHeaderVersionText()) end
 local function updateLevelQualityResetButton()
-    if mainFrame and mainFrame.levelResetBtn then call(mainFrame.levelResetBtn, ((uiState.minLevel or 1) > 1 or (uiState.maxLevel or 60) < 60 or uiState.qualityFilter ~= nil) and "Show" or "Hide") end
+    if mainFrame and mainFrame.levelResetBtn then
+        call(mainFrame.levelResetBtn, ((uiState.minLevel or 1) > 1 or (uiState.maxLevel or 60) < 60 or uiState.qualityFilter ~= nil or uiState.haveMatsOnly == true) and "Show" or "Hide")
+    end
 end
 
 function NS.GetActiveMode() return uiState.activeMode == "services" and "services" or "professions" end
@@ -1898,6 +1906,7 @@ function NS.RefreshDirectory()
         for i = 1, #NS.SEARCH_SCOPES do call(mainFrame.searchScopeOptionButtons[NS.SEARCH_SCOPES[i]], "SetActive", NS.SEARCH_SCOPES[i] == (uiState.searchScope or "all")) end
     end
     if mainFrame.onlineOnlyBtn then call(mainFrame.onlineOnlyBtn, "SetActiveStyle", uiState.onlineOnly == true); mainFrame.onlineOnlyBtn:SetText(uiState.onlineOnly and "Online Only: ON" or "Online Only: OFF") end
+    if mainFrame.haveMatsBtn then call(mainFrame.haveMatsBtn, "SetActiveStyle", uiState.haveMatsOnly == true); mainFrame.haveMatsBtn:SetText(uiState.haveMatsOnly and "Have Mats: ON" or "Have Mats: OFF") end
     call(mainFrame.sortBtn, "SetText", SORT_LABELS[uiState.sortMode] or "Sort: Online First")
     call(mainFrame.linkerToggleBtn, "SetActive", uiState.linkerOpen == true); call(mainFrame.adminToggleBtn, "SetActive", uiState.adminOpen == true)
     call(mainFrame.settingsBtn, "SetActive", uiState.settingsOpen == true); call(mainFrame.tipsBtn, "SetActive", uiState.tipsOpen == true)
@@ -1917,12 +1926,12 @@ function NS.RefreshDirectory()
     call(mainFrame.searchClearBtn, query ~= "" and "Show" or "Hide")
 
     local sig = table.concat({ query, tostring(uiState.searchScope or "all"), tostring(uiState.selectedProfession or ""),
-        tostring(uiState.onlineOnly == true), tostring(uiState.sortMode or "online_first"),
+        tostring(uiState.onlineOnly == true), tostring(uiState.haveMatsOnly == true), tostring(uiState.sortMode or "online_first"),
         tostring(uiState.minLevel or 1), tostring(uiState.maxLevel or 60), tostring(uiState.qualityFilter or "all") }, "|")
     if uiState.lastFilterSig ~= sig then uiState.recipeScrollOffset, uiState.lastFilterSig = 0, sig end
 
     local res = NS.QueryDirectory({ query = query, scope = uiState.searchScope, profession = uiState.selectedProfession,
-        onlineOnly = uiState.onlineOnly, sortMode = uiState.sortMode, minLevel = uiState.minLevel or 1, maxLevel = uiState.maxLevel or 60, quality = uiState.qualityFilter })
+        onlineOnly = uiState.onlineOnly, haveMatsOnly = uiState.haveMatsOnly, sortMode = uiState.sortMode, minLevel = uiState.minLevel or 1, maxLevel = uiState.maxLevel or 60, quality = uiState.qualityFilter })
     uiState.lastQueryResult, mainFrame.lastQueryResult = res, res
 
     local prevSel, selEntry = uiState.selectedRecipe, nil
@@ -1976,6 +1985,22 @@ function NS.SelectProfession(prof)
 end
 function NS.SelectRecipe(name) local c = trim(tostring(name or "")); uiState.selectedRecipe = c ~= "" and c or nil; return NS.RefreshDirectory() end
 function NS.SetOnlineOnly(flag) uiState.onlineOnly = (flag == true); return NS.RefreshDirectory() end
+function NS.GetHaveMatsOnly() return uiState.haveMatsOnly == true end
+function NS.SetHaveMatsOnly(flag)
+    uiState.haveMatsOnly = (flag == true)
+    updateLevelQualityResetButton()
+    return NS.RefreshDirectory()
+end
+function NS.OnInventoryOrMailboxUpdated(event)
+    if event == "MAIL_SHOW" or event == "MAIL_INBOX_UPDATE" or event == "MAIL_CLOSED" then
+        if type(NS.ScanMailboxMaterials) == "function" then NS.ScanMailboxMaterials() end
+    end
+    if mainFrame and mainFrame:IsShown() then
+        NS.RefreshDirectory()
+        return true
+    end
+    return false
+end
 function NS.CycleSortMode()
     local nextIdx = 1; for i = 1, #SORT_MODES do if SORT_MODES[i] == uiState.sortMode then nextIdx = (i % #SORT_MODES) + 1; break end end
     uiState.sortMode = SORT_MODES[nextIdx]; NS.RefreshDirectory(); return uiState.sortMode
@@ -2068,30 +2093,33 @@ local function buildCenterColumn(f)
     f.linkerToggleBtn = place(makeBtn(f.filterBar, 106, 22, "default", "+ Link Recipe", function() if NS.ToggleLinkerPanel then NS.ToggleLinkerPanel() end end), "LEFT", f.sortBtn, "RIGHT", 6, 0)
 
     f.levelFilterBar = place(makeBox(f.centerColumn, 468, 22, THEME.cardBg, THEME.cardBorder), "TOPLEFT", f.centerColumn, "TOPLEFT", 0, -58)
-    f.levelFilterLabel = place(addText(f.levelFilterBar, "GameFontNormalSmall", "|cff94a3b8Level:|r"), "LEFT", f.levelFilterBar, "LEFT", 10, 0)
+    f.levelFilterLabel = place(addText(f.levelFilterBar, "GameFontNormalSmall", "|cff94a3b8Level:|r"), "LEFT", f.levelFilterBar, "LEFT", 8, 0)
     local function applyLvls() if not uiState._updatingLevelBoxes then NS.SetLevelRange(tonumber(trim(f.minLevelBox:GetText() or "")) or 1, tonumber(trim(f.maxLevelBox:GetText() or "")) or 60) end end
     local function initLvl(rel, gap, def)
-        local b = place(NS.CreateModernInput(f.levelFilterBar, 34, 18, def), "LEFT", rel, "RIGHT", gap, 0)
+        local b = place(NS.CreateModernInput(f.levelFilterBar, 32, 18, def), "LEFT", rel, "RIGHT", gap, 0)
         call(b, "SetNumeric", true); call(b, "SetMaxLetters", 2); call(b, "SetJustifyH", "CENTER"); call(b, "SetTextInsets", 4, 4, 0, 0)
         uiState._updatingLevelBoxes = true; b:SetText(def); uiState._updatingLevelBoxes = false
         b._onFocusLost = applyLvls; b:SetScript("OnEnterPressed", function(self) applyLvls(); call(self, "ClearFocus") end); return b
     end
-    f.minLevelBox = initLvl(f.levelFilterLabel, 8, "1")
-    f.levelDashLabel = place(addText(f.levelFilterBar, "GameFontHighlightSmall", "|cff94a3b8-|r"), "LEFT", f.minLevelBox, "RIGHT", 6, 0)
-    f.maxLevelBox = initLvl(f.levelDashLabel, 6, "60")
-    f.levelRangeHint = place(addText(f.levelFilterBar, "GameFontHighlightSmall", "|cff64748b(1-60)|r"), "LEFT", f.maxLevelBox, "RIGHT", 6, 0)
+    f.minLevelBox = initLvl(f.levelFilterLabel, 6, "1")
+    f.levelDashLabel = place(addText(f.levelFilterBar, "GameFontHighlightSmall", "|cff94a3b8-|r"), "LEFT", f.minLevelBox, "RIGHT", 4, 0)
+    f.maxLevelBox = initLvl(f.levelDashLabel, 4, "60")
     f.qualityDivider = createColorBar(f.levelFilterBar, "OVERLAY", THEME.btnDefaultBorder)
-    if f.qualityDivider then f.qualityDivider:SetSize(1, 14); f.qualityDivider:SetPoint("LEFT", f.levelRangeHint, "RIGHT", 10, 0) end
-    f.qualityFilterLabel = place(addText(f.levelFilterBar, "GameFontNormalSmall", "|cff94a3b8Quality:|r"), "LEFT", f.levelRangeHint, "RIGHT", 20, 0)
-    f.qualityFilterBtn = place(makeBtn(f.levelFilterBar, 108, 18, "pill", formatQualityButtonLabel(uiState.qualityFilter)), "LEFT", f.qualityFilterLabel, "RIGHT", 6, 0)
+    if f.qualityDivider then f.qualityDivider:SetSize(1, 14); f.qualityDivider:SetPoint("LEFT", f.maxLevelBox, "RIGHT", 8, 0) end
+    f.qualityFilterLabel = place(addText(f.levelFilterBar, "GameFontNormalSmall", "|cff94a3b8Quality:|r"), "LEFT", f.maxLevelBox, "RIGHT", 16, 0)
+    f.qualityFilterBtn = place(makeBtn(f.levelFilterBar, 90, 18, "pill", formatQualityButtonLabel(uiState.qualityFilter)), "LEFT", f.qualityFilterLabel, "RIGHT", 5, 0)
+    f.haveMatsDivider = createColorBar(f.levelFilterBar, "OVERLAY", THEME.btnDefaultBorder)
+    if f.haveMatsDivider then f.haveMatsDivider:SetSize(1, 14); f.haveMatsDivider:SetPoint("LEFT", f.qualityFilterBtn, "RIGHT", 8, 0) end
+    f.haveMatsBtn = place(makeBtn(f.levelFilterBar, 100, 18, "pill", "Have Mats: OFF", function() NS.SetHaveMatsOnly(not uiState.haveMatsOnly) end), "LEFT", f.qualityFilterBtn, "RIGHT", 16, 0)
 
     local qItems = {}
     for i = 1, #NS.QUALITY_FILTERS do local qf = NS.QUALITY_FILTERS[i]; qItems[i] = { key = qf.key, label = "|cff" .. qf.color .. qf.label .. "|r", value = qf.value, meta = { qualityKey = qf.key, qualityValue = qf.value } } end
     f.qualityFilterMenu, f.qualityOptionButtons = makeDropdown(f.centerColumn, f.qualityFilterBtn, 124, 152, 0, -3, 52, qItems, 21, 23, function(it) NS.SetQualityFilter(it.value) end)
     f.qualityFilterBtn:SetScript("OnClick", function() call(f.searchScopeMenu, "Hide"); call(f.qualityFilterMenu, f.qualityFilterMenu:IsShown() and "Hide" or "Show") end)
-    f.levelResetBtn = place(makeBtn(f.levelFilterBar, 48, 16, "ghost", "|cffffd100Reset|r", function()
-        uiState.qualityFilter = nil; call(f.qualityFilterBtn, "SetText", formatQualityButtonLabel(nil)); call(f.qualityFilterMenu, "Hide"); NS.SetLevelRange(1, 60)
-    end), "RIGHT", f.levelFilterBar, "RIGHT", -8, 0); f.levelResetBtn:Hide()
+    f.levelResetBtn = place(makeBtn(f.levelFilterBar, 44, 16, "ghost", "|cffffd100Reset|r", function()
+        uiState.qualityFilter = nil; uiState.haveMatsOnly = false
+        call(f.qualityFilterBtn, "SetText", formatQualityButtonLabel(nil)); call(f.qualityFilterMenu, "Hide"); NS.SetLevelRange(1, 60)
+    end), "RIGHT", f.levelFilterBar, "RIGHT", -6, 0); f.levelResetBtn:Hide()
 
     f.centerDirPanel = place(makeBox(f.centerColumn, 468, 398), "TOPLEFT", f.centerColumn, "TOPLEFT", 0, -84)
 

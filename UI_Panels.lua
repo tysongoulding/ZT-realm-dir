@@ -1119,11 +1119,22 @@ SlashCmdList = type(SlashCmdList) == "table" and SlashCmdList or {}
 SlashCmdList["ZTYELLOWPAGES"] = function(msg) NS.HandleSlashCommand(msg) end
 
 local uiInitFrame = CreateFrame("Frame")
-for _, ev in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "SKILL_LINES_CHANGED", "SPELLS_CHANGED", "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "PLAYER_REGEN_ENABLED" }) do
+local INV_MAIL_EVENTS = {
+    MAIL_SHOW = true, MAIL_INBOX_UPDATE = true, MAIL_CLOSED = true,
+    BAG_UPDATE_DELAYED = true, BAG_UPDATE = true, BANKFRAME_OPENED = true, PLAYERBANKSLOTS_CHANGED = true,
+}
+for _, ev in ipairs({
+    "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "SKILL_LINES_CHANGED", "SPELLS_CHANGED",
+    "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "PLAYER_REGEN_ENABLED",
+    "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED",
+    "BAG_UPDATE_DELAYED", "BAG_UPDATE", "BANKFRAME_OPENED", "PLAYERBANKSLOTS_CHANGED",
+}) do
     if NS.SafeRegisterEvent then NS.SafeRegisterEvent(uiInitFrame, ev) else pcall(uiInitFrame.RegisterEvent, uiInitFrame, ev) end
 end
 uiInitFrame:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_LOGIN" then NS.BuildUI(false); NS.BuildMinimapButton(false); NS.RefreshMyProfessionButtons()
+    elseif INV_MAIL_EVENTS[event] then
+        if type(NS.OnInventoryOrMailboxUpdated) == "function" then NS.OnInventoryOrMailboxUpdated(event) end
     elseif NS.MainFrame then NS.RefreshMyProfessionButtons() end
 end)
 NS.UIInitFrame = uiInitFrame
