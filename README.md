@@ -10,13 +10,14 @@ Find crafters, specializations, missing recipes, and player services across your
 
 ## What It Does
 
-- **Full Crafting Directory** — Browse all 2,376 WoW: Forever recipes across 7 crafting professions, filter by item, material, level, quality, or specialization, and right-click online crafters to whisper.
-- **My Progress & Missing Recipes** — Click any of your ranked profession icons in the header to view your specialization-aware 5-tier completion %, filter missing recipes by rarity or source, and see exact WoW: Forever boss drops, vendors, quests, and AH prices.
+- **Full Crafting Directory** — Browse all 2,376 WoW: Forever recipes across 7 crafting professions, filter by item, material, level, quality, or specialization, and whisper online crafters in one click.
+- **Crafter Stock ("My Stock")** — Optionally advertise recipes you have mats or premade items on hand to sell with a master ON/OFF switch, per-recipe volume caps, and optional pricing. Buyers can filter by **In Stock**, spot emerald `[Stock: N]` badges and Spotlight **On-Hand** counts, and click **Buy** to whisper directly.
+- **Live Materials & Mailbox Tracking** — Tracks crafting mats across your bags, bank, and mailbox in real time. Cycle the filter between **Have Mats** and **In Stock** to instantly see what you can have crafted right now.
+- **My Progress & Missing Recipes** — Click any of your ranked profession icons in the header to view specialization-aware 5-tier completion %, filter missing recipes by rarity or source, and see WoW: Forever drops, vendors, quests, and AH prices.
 - **Services Hub** — Switch to the **Services** tab to find or list player services across 5 categories (Dungeons & Raids, Travel & Water, Keys & Lockpicking, Cooldowns, and Quests & Escorts) with role filters and 1-click presets.
+- **Context-Aware Whispers & Spotlights** — Smart `[via zt-yp]` whispers adapt to your selected recipe (auto-adding `(have mats)` or stock pricing), service, or current zone, with direct **Whisper** and **Prof Link / Listings** buttons on every Spotlight card.
 - **Auctionator Integration** — Displays live craft cost and profit on selected recipes with a 1-click **Create Auctionator Shopping List** button.
-- **Quiet Background Sync** — Automatically scans your professions when you open them and syncs changes silently in the background across your faction and realm with zero chat spam.
-- **Personal Tip & Craft Log** — Privately tracks the items you craft and tips you earn per character.
-- **Clean Modern UI** — Dark-slate interface with Lucide profession & specialization icons, native item/spell tooltips, and Shift-click chat links.
+- **Quiet Background Sync & Tip Log** — Automatically scans open professions, syncs silently across your faction and realm with zero chat spam, and privately tracks your crafts and tips per character.
 
 ---
 
@@ -47,6 +48,7 @@ Update anytime with `git -C "<WoW Folder>\_forever_\Interface\AddOns\ZT-yellowpa
 | Command | Description |
 |---|---|
 | `/yp` | Toggle the Yellow Pages window (aliases: `/yellowpages`, `/ztyp`, `/ztyellowpages`) |
+| `/yp stock` | Open **My Crafter Stock** to manage opt-in inventory, caps, and prices |
 | `/yp progress` | Open your profession progress & missing recipes modal |
 | `/yp services` | Open directly to the Services tab |
 | `/yp tips` | Open your personal crafting & tip log |
