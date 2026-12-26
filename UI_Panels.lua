@@ -32,6 +32,7 @@ local function toggleOverlay(stateKey, panelField, fullCol, forceState, onOpen)
     local f = NS.MainFrame; if not f or not f[panelField] then return false end
     local open = forceState ~= nil and (forceState == true) or (not uiState[stateKey])
     uiState.settingsOpen, uiState.tipsOpen, uiState.stockOpen, uiState.myProgressOpen, uiState.linkerOpen, uiState.adminOpen, uiState.serviceLinkerOpen = false, false, false, false, false, false, false
+    if open and type(NS.HideTourOverlay) == "function" then NS.HideTourOverlay() end
     call(f.settingsPanel, "Hide"); call(f.tipsPanel, "Hide"); call(f.stockPanel, "Hide"); call(f.myProgressPanel, "Hide"); call(f.linkerPanel, "Hide"); call(f.adminPanel, "Hide"); call(f.serviceLinkerPanel, "Hide")
     call(f.searchScopeMenu, "Hide"); call(f.qualityFilterMenu, "Hide")
     uiState[stateKey] = open
@@ -646,7 +647,7 @@ end
 
 local function buildSettingsPanel(f)
     local sp, _, closeBtn = createOverlayShell(f.centerColumn, 468, 482, f.centerColumn, "TOPLEFT", 0,
-        "|cffffd100Settings|r |cff94a3b8(ZT Yellow Pages v" .. tostring(NS.VERSION or "1.4.2") .. ")|r", function() NS.ToggleSettingsPanel(false) end)
+        "|cffffd100Settings|r |cff94a3b8(ZT Yellow Pages v" .. tostring(NS.VERSION or "1.5.0") .. ")|r", function() NS.ToggleSettingsPanel(false) end)
     f.settingsPanel, f.settingsCloseBtn = sp, closeBtn
 
     local ac = place(NS.CreateElevatedCard(sp, 444, 192, "left"), "TOPLEFT", sp, "TOPLEFT", 12, -48); f.settingsAuctionatorCard = ac
@@ -683,7 +684,11 @@ local function buildSettingsPanel(f)
     f.optShowMinimap = place(makeBtn(gc, 206, 26, "pill", "Minimap Button: ON", function() toggleOpt("showMinimap", false, NS.ApplyMinimapVisibility) end), "LEFT", f.optEnableTooltips, "RIGHT", 8, 0)
     f.optAutoJoin = place(makeBtn(gc, 206, 26, "pill", "Auto-Join ZTYellowPages: ON", function() toggleOpt("autoJoinChannel", false, syncShard("autoJoinChannel")) end), "TOPLEFT", f.optEnableTooltips, "BOTTOMLEFT", 0, -10)
     f.optParseTrade = place(makeBtn(gc, 206, 26, "pill", "Passive Trade Parser: ON", function() toggleOpt("parseTradeChat", false, syncShard("parseTradeChat")) end), "LEFT", f.optAutoJoin, "RIGHT", 8, 0)
-    place(addText(gc, "GameFontHighlightSmall", "|cff64748bAll preferences save automatically to ZTYellowPagesDB.settings.|r"), "BOTTOMLEFT", gc, "BOTTOMLEFT", 12, 12)
+    f.optReplayTourBtn = place(makeBtn(gc, 206, 24, "default", "Replay Guided Tour", function()
+        NS.ToggleSettingsPanel(false)
+        if type(NS.StartTour) == "function" then NS.StartTour(1) end
+    end), "TOPLEFT", f.optAutoJoin, "BOTTOMLEFT", 0, -10)
+    place(addText(gc, "GameFontHighlightSmall", "|cff64748bAll preferences save automatically to ZTYellowPagesDB.settings.|r"), "BOTTOMLEFT", gc, "BOTTOMLEFT", 12, 10)
 end
 
 local function buildTipFeedBox(parent, cardH, listH, titleText, emptyMsg, rowCount, withDelete, onWheel, onScroll)
@@ -1230,8 +1235,237 @@ local function buildStockPanel(f)
     end
 end
 
+local TOUR_HIGHLIGHT_BG = { 0.96, 0.77, 0.24, 0.12 }
+local TOUR_HIGHLIGHT_BORDER = { 0.96, 0.77, 0.24, 1.0 }
+local TOUR_DOT_ACTIVE = { 0.96, 0.77, 0.24, 1.0 }
+local TOUR_DOT_IDLE = { 0.24, 0.30, 0.42, 0.95 }
+
+NS.TOUR_STEPS = {
+    {
+        id = "welcome",
+        targetField = nil,
+        anchor = "center",
+        title = "Welcome to ZT Yellow Pages",
+        body = "Find crafters, items in stock, missing recipes, and realm services without Trade chat spam. Everything syncs quietly in the background across your faction and realm.",
+        tip = "Tip: Open your profession window once so your recipes scan automatically.",
+    },
+    {
+        id = "search",
+        targetField = "searchBarContainer",
+        anchor = "below",
+        title = "Search, Materials & In Stock Filter",
+        body = "Search by recipe, crafter name, or crafting material. Use the scope dropdown to narrow results, or click Have Mats / In Stock to see what you can craft or buy right now (bags, bank & mailbox counted).",
+        tip = "Tip: Type a player's name to see their 5-tier progress bar and profession link.",
+    },
+    {
+        id = "myprofs",
+        targetField = "myProfsContainer",
+        anchor = "below",
+        title = "Your Professions & Missing Recipes",
+        body = "Your ranked crafting professions appear right in the top bar. Click any icon to open My Progress, check specialization completion %, and see exact WoW: Forever drops, vendors, quests & AH prices.",
+        tip = "Tip: Hover an icon to see your rank & %, or Shift-click recipes to link in chat.",
+    },
+    {
+        id = "stock",
+        targetField = "stockBtn",
+        anchor = "below_left",
+        title = "Crafter Stock (My Stock)",
+        body = "Click Stock to optionally advertise recipes you have mats or premades ready to sell. Set a master ON/OFF switch, per-recipe volume caps, and prices -- quantities auto-update as your bags change.",
+        tip = "Tip: Stock defaults OFF and auto-hides the moment you log off.",
+    },
+    {
+        id = "services",
+        targetField = "modeSwitcherBar",
+        anchor = "right",
+        title = "Professions & Services Hub",
+        body = "Switch between Professions and Services anytime to browse or post Dungeon & Raid runs, Portals, Summons, Water, Keys, Cooldowns, and Quests with role filters and 1-click presets.",
+        tip = "Tip: Click + List My Service on the Services tab to publish your listing.",
+    },
+    {
+        id = "crafters",
+        targetField = "crafterSection",
+        anchor = "above",
+        title = "Materials, Costs & Smart Whispers",
+        body = "Click any recipe to inspect reagents (with live bag + mailbox counts), Auctionator craft cost & profit, and online crafters. Click Whisper or Buy to send a pre-filled [via zt-yp] message.",
+        tip = "Tip: Use Create Auctionator Shopping List to buy missing mats in one click.",
+    },
+    {
+        id = "spotlights",
+        targetField = "rightColumn",
+        anchor = "left",
+        title = "Sync & Featured Spotlights",
+        body = "Click Sync anytime to refresh your recipes and stock. Spotlight cards showcase featured crafters and service providers, their live On-Hand stock counts, and quick Whisper & Prof Link buttons.",
+        tip = "Tip: Replay this tour anytime via /yp tour or Settings -> Replay Guided Tour.",
+    },
+}
+
+function NS.GetTourSteps() return NS.TOUR_STEPS end
+
+function NS.IsTourCompleted()
+    local s = type(NS.GetSettings) == "function" and NS.GetSettings() or nil
+    return type(s) == "table" and s.tourCompleted == true
+end
+
+function NS.HideTourOverlay()
+    uiState.tourOpen = false
+    local f = NS.MainFrame
+    if not f then return false end
+    call(f.tourHighlight, "Hide")
+    call(f.tourCard, "Hide")
+    return true
+end
+
+function NS.CompleteTour(markDone)
+    if markDone ~= false and type(NS.GetSettings) == "function" then
+        NS.GetSettings().tourCompleted = true
+    end
+    NS.HideTourOverlay()
+    return true
+end
+
+function NS.SkipTour() return NS.CompleteTour(true) end
+
+local function renderTourStep()
+    local f = NS.MainFrame
+    if not (f and f.tourCard and f.tourHighlight) then return false end
+    local steps = NS.TOUR_STEPS
+    local total = #steps
+    local idx = math.max(1, math.min(total, math.floor(tonumber(uiState.tourStep) or 1)))
+    uiState.tourStep = idx
+    local step = steps[idx]
+
+    call(f.tourStepBadge, "SetText", string.format("|cfff5c43dSTEP %d OF %d|r", idx, total))
+    call(f.tourTitleText, "SetText", "|cffffd100" .. step.title .. "|r")
+    call(f.tourBodyText, "SetText", "|cffe2e8f0" .. step.body .. "|r")
+    call(f.tourTipText, "SetText", "|cff7dd3fc" .. step.tip .. "|r")
+    call(f.tourNextBtn, "SetText", idx >= total and "Get Started!" or "Next")
+    U.setButtonEnabled(f.tourBackBtn, idx > 1)
+
+    for i = 1, #(f.tourDots or {}) do
+        local d = f.tourDots[i]
+        if d then U.setTextureColor(d, i == idx and TOUR_DOT_ACTIVE or TOUR_DOT_IDLE) end
+    end
+
+    local target = step.targetField and f[step.targetField] or nil
+    call(f.tourHighlight, "ClearAllPoints")
+    if target then
+        f.tourHighlight:SetPoint("TOPLEFT", target, "TOPLEFT", -3, 3)
+        f.tourHighlight:SetPoint("BOTTOMRIGHT", target, "BOTTOMRIGHT", 3, -3)
+        f.tourHighlight:Show()
+    else
+        f.tourHighlight:Hide()
+    end
+
+    call(f.tourCard, "ClearAllPoints")
+    if target and step.anchor == "below" then
+        f.tourCard:SetPoint("TOP", target, "BOTTOM", 0, -14)
+    elseif target and step.anchor == "below_left" then
+        f.tourCard:SetPoint("TOPRIGHT", target, "BOTTOMRIGHT", 0, -14)
+    elseif target and step.anchor == "above" then
+        f.tourCard:SetPoint("BOTTOM", target, "TOP", 0, 14)
+    elseif target and step.anchor == "right" then
+        f.tourCard:SetPoint("TOPLEFT", target, "TOPRIGHT", 14, 0)
+    elseif target and step.anchor == "left" then
+        f.tourCard:SetPoint("TOPRIGHT", target, "TOPLEFT", -14, -44)
+    else
+        f.tourCard:SetPoint("CENTER", f, "CENTER", 0, 10)
+    end
+    f.tourCard:Show()
+    return true, idx, step
+end
+
+function NS.StartTour(stepIdx)
+    local f = NS.BuildUI(false)
+    if not f then return false end
+    if not f:IsShown() then f:Show() end
+    -- Close any open overlays and switch to Professions so every highlight target is visible
+    uiState.settingsOpen, uiState.tipsOpen, uiState.stockOpen, uiState.myProgressOpen, uiState.linkerOpen, uiState.adminOpen, uiState.serviceLinkerOpen = false, false, false, false, false, false, false
+    call(f.settingsPanel, "Hide"); call(f.tipsPanel, "Hide"); call(f.stockPanel, "Hide"); call(f.myProgressPanel, "Hide"); call(f.linkerPanel, "Hide"); call(f.adminPanel, "Hide"); call(f.serviceLinkerPanel, "Hide")
+    if uiState.activeMode ~= "professions" and type(NS.SetActiveMode) == "function" then
+        NS.SetActiveMode("professions")
+    elseif type(NS.ApplyActiveModeLayout) == "function" then
+        NS.ApplyActiveModeLayout()
+    end
+    uiState.tourOpen = true
+    uiState.tourStep = math.max(1, math.min(#NS.TOUR_STEPS, math.floor(tonumber(stepIdx) or 1)))
+    return renderTourStep()
+end
+
+function NS.NextTourStep()
+    if not uiState.tourOpen then return NS.StartTour(1) end
+    if (tonumber(uiState.tourStep) or 1) >= #NS.TOUR_STEPS then
+        return NS.CompleteTour(true)
+    end
+    uiState.tourStep = (tonumber(uiState.tourStep) or 1) + 1
+    return renderTourStep()
+end
+
+function NS.PrevTourStep()
+    if not uiState.tourOpen then return false end
+    uiState.tourStep = math.max(1, (tonumber(uiState.tourStep) or 1) - 1)
+    return renderTourStep()
+end
+
+function NS.MaybeAutoStartTour()
+    if NS.IsTourCompleted() or uiState.tourOpen then return false end
+    if uiState.settingsOpen or uiState.tipsOpen or uiState.stockOpen or uiState.myProgressOpen or uiState.linkerOpen or uiState.adminOpen or uiState.serviceLinkerOpen then
+        return false
+    end
+    if uiState.activeMode == "services" then return false end
+    local f = NS.MainFrame
+    if not (f and f.tourCard) then return false end
+    uiState.tourOpen = true
+    uiState.tourStep = 1
+    return renderTourStep()
+end
+
+local function buildTourOverlay(f)
+    local hl = makeBox(f, 100, 30, TOUR_HIGHLIGHT_BG, TOUR_HIGHLIGHT_BORDER, "Frame")
+    call(hl, "SetFrameStrata", "DIALOG")
+    call(hl, "SetFrameLevel", 20)
+    call(hl, "EnableMouse", false)
+    hl:Hide()
+    f.tourHighlight = hl
+
+    local card = NS.CreateElevatedCard(f, 344, 178, "top")
+    call(card, "SetFrameStrata", "DIALOG")
+    call(card, "SetFrameLevel", 30)
+    card:EnableMouse(true)
+    card:Hide()
+    f.tourCard = card
+
+    f.tourStepBadge = place(addText(card, "GameFontHighlightSmall", "|cfff5c43dSTEP 1 OF 7|r", "LEFT"), "TOPLEFT", card, "TOPLEFT", 14, -12)
+    f.tourSkipBtn = place(makeBtn(card, 46, 20, "ghost", "|cff94a3b8Skip|r", function() NS.SkipTour() end), "TOPRIGHT", card, "TOPRIGHT", -10, -8)
+    f.tourTitleText = place(addText(card, "GameFontNormal", "", "LEFT", true), "TOPLEFT", card, "TOPLEFT", 14, -30, "TOPRIGHT", card, "TOPRIGHT", -14, -30)
+    addDivider(card, -48, 12)
+
+    f.tourBodyText = place(addText(card, "GameFontHighlightSmall", "", "LEFT", false), "TOPLEFT", card, "TOPLEFT", 14, -56, "TOPRIGHT", card, "TOPRIGHT", -14, -56)
+    call(f.tourBodyText, "SetWordWrap", true)
+    call(f.tourBodyText, "SetMaxLines", 4)
+
+    f.tourTipText = place(addText(card, "GameFontHighlightSmall", "", "LEFT", false), "BOTTOMLEFT", card, "BOTTOMLEFT", 14, 42, "BOTTOMRIGHT", card, "BOTTOMRIGHT", -14, 42)
+    call(f.tourTipText, "SetWordWrap", true)
+    call(f.tourTipText, "SetMaxLines", 2)
+
+    addDivider(card, -142, 12)
+    f.tourDots = {}
+    for i = 1, #NS.TOUR_STEPS do
+        local dot = card:CreateTexture(nil, "ARTWORK")
+        if dot then
+            dot:SetSize(7, 7)
+            dot:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 14 + (i - 1) * 12, 14)
+            U.setTextureColor(dot, i == 1 and TOUR_DOT_ACTIVE or TOUR_DOT_IDLE)
+            f.tourDots[i] = dot
+        end
+    end
+
+    f.tourNextBtn = place(makeBtn(card, 92, 22, "primary", "Next", function() NS.NextTourStep() end), "BOTTOMRIGHT", card, "BOTTOMRIGHT", -12, 8)
+    f.tourBackBtn = place(makeBtn(card, 58, 22, "default", "Back", function() NS.PrevTourStep() end), "RIGHT", f.tourNextBtn, "LEFT", -6, 0)
+    U.setButtonEnabled(f.tourBackBtn, false)
+end
+
 function NS.BuildOverlayPanels(f, shardLabel)
-    buildSettingsPanel(f); buildTipsPanel(f, shardLabel); buildStockPanel(f); buildMyProgressPanel(f); buildLinkerPanel(f); buildServiceLinkerPanel(f); buildAdminPanel(f, shardLabel); buildSpotPasteModal(f)
+    buildSettingsPanel(f); buildTipsPanel(f, shardLabel); buildStockPanel(f); buildMyProgressPanel(f); buildLinkerPanel(f); buildServiceLinkerPanel(f); buildAdminPanel(f, shardLabel); buildSpotPasteModal(f); buildTourOverlay(f)
 end
 
 -- Modal Controls, ToggleUI, Slash Commands & UIInitFrame
@@ -1327,6 +1561,8 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
         local f = NS.BuildUI(false); if not f:IsShown() then f:Show() end; NS.ToggleStockPanel(true); return true
     elseif cmd == "progress" or cmd == "missing" or cmd == "myprofs" then
         local f = NS.BuildUI(false); if not f:IsShown() then f:Show() end; NS.ToggleMyProgressPanel(true, trim(rest or "")); return true
+    elseif cmd == "tour" or cmd == "guide" or cmd == "tutorial" then
+        return NS.StartTour(1)
     elseif cmd == "spotpaste" then local m = NS.OpenSpotPasteModal(pubKeyHexOverride); return m ~= nil, m
     elseif cmd == "join" then
         local chId, ok = NS.JoinDirectoryChannel()
@@ -1352,7 +1588,7 @@ function NS.HandleSlashCommand(msg, pubKeyHexOverride)
         local ok, res = NS.UnlinkRecipe(rest)
         printMsg(ok and ("Unlinked recipe '" .. tostring(res) .. "'.") or "Recipe not found in linked recipes."); return ok
     elseif cmd == "spot" then return handleSpotSlash(rest, pubKeyHexOverride) end
-    printMsg("Commands: /ztyellowpages (/yellowpages, /ztyp, /yp) | /yp services | /yp service <cat> | <title> [| <role> | <fee>] | /yp tips | /yp settings | /yp spotpaste | /yp link <link/name> [mats: ...] | /yp scan | /yp debug | /yp join | /yp spot ...")
+    printMsg("Commands: /ztyellowpages (/yellowpages, /ztyp, /yp) | /yp tour | /yp stock | /yp progress | /yp services | /yp service <cat> | <title> [| <role> | <fee>] | /yp tips | /yp settings | /yp spotpaste | /yp link <link/name> [mats: ...] | /yp scan | /yp debug | /yp join | /yp spot ...")
     return false
 end
 

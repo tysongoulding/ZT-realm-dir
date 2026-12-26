@@ -17,7 +17,7 @@ Find crafters, specializations, missing recipes, and player services across your
 - **Services Hub** — Switch to the **Services** tab to find or list player services across 5 categories (Dungeons & Raids, Travel & Water, Keys & Lockpicking, Cooldowns, and Quests & Escorts) with role filters and 1-click presets.
 - **Context-Aware Whispers & Spotlights** — Smart `[via zt-yp]` whispers adapt to your selected recipe (auto-adding `(have mats)` or stock pricing), service, or current zone, with direct **Whisper** and **Prof Link / Listings** buttons on every Spotlight card.
 - **Auctionator Integration** — Displays live craft cost and profit on selected recipes with a 1-click **Create Auctionator Shopping List** button.
-- **Quiet Background Sync & Tip Log** — Automatically scans open professions, syncs silently across your faction and realm with zero chat spam, and privately tracks your crafts and tips per character.
+- **Quiet Background Sync, Tip Log & Guided Tour** — Automatically scans open professions, syncs silently across your faction and realm with zero chat spam, privately tracks your crafts and tips per character, and welcomes new users with an interactive 7-step first-run tour.
 
 ---
 
@@ -48,6 +48,7 @@ Update anytime with `git -C "<WoW Folder>\_forever_\Interface\AddOns\zt-yellow-p
 | Command | Description |
 |---|---|
 | `/yp` | Toggle the Yellow Pages window (aliases: `/yellowpages`, `/ztyp`, `/ztyellowpages`) |
+| `/yp tour` | Replay the interactive 7-step guided tour |
 | `/yp stock` | Open **My Crafter Stock** to manage opt-in inventory, caps, and prices |
 | `/yp progress` | Open your profession progress & missing recipes modal |
 | `/yp services` | Open directly to the Services tab |

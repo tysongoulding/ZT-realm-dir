@@ -3,7 +3,7 @@ if type(NS) ~= "table" then NS = {} end
 
 NS.ADDON_NAME = ADDON_NAME or "zt-yellow-pages"
 NS.DISPLAY_NAME = "ZT Yellow Pages"
-NS.VERSION = "1.4.2"
+NS.VERSION = "1.5.0"
 NS.ICON_TEXTURE = "Interface\\AddOns\\" .. NS.ADDON_NAME .. "\\Media\\Icon"
 NS.LUCIDE_ICON_BASE = "Interface\\AddOns\\" .. NS.ADDON_NAME .. "\\Media\\Icons\\"
 NS.RECOMMENDED_STAR_ICON = NS.LUCIDE_ICON_BASE .. "star"

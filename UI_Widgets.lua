@@ -87,7 +87,7 @@ NS.UIState = {
     query = "", searchScope = "all", selectedProfession = nil, selectedRecipe = nil,
     minLevel = 1, maxLevel = 60, qualityFilter = nil, onlineOnly = false, haveMatsOnly = false, stockOnly = false,
     sortMode = "online_first", linkerOpen = false, adminOpen = false,
-    settingsOpen = false, tipsOpen = false, stockOpen = false, tipsSubTab = "mine",
+    settingsOpen = false, tipsOpen = false, stockOpen = false, tourOpen = false, tourStep = 1, tipsSubTab = "mine",
     stockTab = "craftable", stockQuery = "", stockScrollOffset = 0,
     myProgressOpen = false, myProgressProf = nil, myProgressMode = "missing",
     myProgressQuality = nil, myProgressSource = "all", myProgressQuery = "", myProgressScrollOffset = 0,

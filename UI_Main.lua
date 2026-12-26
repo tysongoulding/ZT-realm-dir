@@ -2017,7 +2017,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.4.2")
+    local cur = tostring(NS.VERSION or "1.5.0")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end
@@ -2663,8 +2663,8 @@ end
 function NS.BuildUI(forceRebuild)
     if mainFrame and not forceRebuild then return mainFrame end
     recipeRows, crafterRows, serviceRows, serviceCatRows = {}, {}, {}, {}
-    uiState.linkerOpen, uiState.adminOpen, uiState.settingsOpen, uiState.tipsOpen, uiState.myProgressOpen, uiState.serviceLinkerOpen, uiState.stockOpen = false, false, false, false, false, false, false
-    uiState.tipsSubTab, uiState.tipsScrollOffset, uiState.tipsAdminScrollOffset, uiState.stockScrollOffset = "mine", 0, 0, 0
+    uiState.linkerOpen, uiState.adminOpen, uiState.settingsOpen, uiState.tipsOpen, uiState.myProgressOpen, uiState.serviceLinkerOpen, uiState.stockOpen, uiState.tourOpen = false, false, false, false, false, false, false, false
+    uiState.tipsSubTab, uiState.tipsScrollOffset, uiState.tipsAdminScrollOffset, uiState.stockScrollOffset, uiState.tourStep = "mine", 0, 0, 0, 1
     uiState.minLevel, uiState.maxLevel, uiState.linkerRecipeFocused = 1, 60, false
     uiState.recipeScrollOffset, uiState.crafterScrollOffset, uiState.lastFilterSig, uiState.lastStatusRecipe = 0, 0, nil, nil
     uiState.recipeVisibleRows, uiState.charProgressNorm, uiState.selectedCharProgressProf = RECIPE_VISIBLE_ROWS, nil, nil
@@ -2684,8 +2684,12 @@ function NS.BuildUI(forceRebuild)
         local okMp, errMp = pcall(NS.RefreshMyProfessionButtons)
         if not okMp then NS._lastMyProfError = tostring(errMp) end
         NS.RefreshDirectory()
+        if type(NS.MaybeAutoStartTour) == "function" then NS.MaybeAutoStartTour() end
     end)
-    f:SetScript("OnHide", function() call(f.searchScopeMenu, "Hide"); call(f.qualityFilterMenu, "Hide") end)
+    f:SetScript("OnHide", function()
+        call(f.searchScopeMenu, "Hide"); call(f.qualityFilterMenu, "Hide")
+        if type(NS.HideTourOverlay) == "function" then NS.HideTourOverlay() end
+    end)
     f:Hide()
     mainFrame, NS.MainFrame = f, f
     NS.ApplyActiveModeLayout()

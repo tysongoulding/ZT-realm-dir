@@ -90,7 +90,7 @@ end
 local DEFAULT_DB_SETTINGS = {
     autoJoinChannel = true, parseTradeChat = true, enableAuctionator = true,
     showAuctionatorPrices = true, shoppingListPrefix = "ZT Yellow Pages: ",
-    enableTooltips = true, showMinimap = true,
+    enableTooltips = true, showMinimap = true, tourCompleted = false,
 }
 
 local function ensureTables(tbl, keys)

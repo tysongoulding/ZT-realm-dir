@@ -11,6 +11,7 @@ local DEFAULT_SETTINGS = {
     enableAuctionator = true, showAuctionatorPrices = true,
     shoppingListPrefix = "ZT Yellow Pages: ", enableTooltips = true,
     showMinimap = true, autoJoinChannel = true, parseTradeChat = true,
+    tourCompleted = false,
 }
 
 function NS.GetSettings()

@@ -788,6 +788,8 @@ local function resetAddonState()
         NS.UIState.stockTab = "craftable"
         NS.UIState.stockQuery = ""
         NS.UIState.stockScrollOffset = 0
+        NS.UIState.tourOpen = false
+        NS.UIState.tourStep = 1
         NS.UIState.myProgressOpen = false
         NS.UIState.myProgressProf = nil
         NS.UIState.myProgressMode = "missing"
@@ -5961,6 +5963,83 @@ runTest("33. v1.4.0: Crafter Stock ('My Stock' Modal), Base62 STK P2P Sync, In S
     -- 3rd click on filter cycles back to Have Mats: OFF
     f.haveMatsBtn:Click("LeftButton")
     assertEqual(f.haveMatsBtn:GetText(), "Have Mats: OFF", "3rd click returns to Have Mats: OFF")
+end)
+
+runTest("34. v1.5.0: First-Time Guided Tour Auto-Start, 7-Step Spotlight Navigation, Persistence, Settings Replay & /yp tour", function()
+    resetAddonState()
+
+    -- 1. Fresh install defaults: tourCompleted == false, 7 well-formed tour steps
+    assertEqual(NS.IsTourCompleted(), false, "tour defaults to not completed on fresh install")
+    local steps = NS.GetTourSteps()
+    assertEqual(#steps, 7, "7 guided tour steps defined")
+
+    -- 2. First time opening the main window auto-starts Step 1 (Welcome) without hiding directory
+    local f = NS.BuildUI(true)
+    assertEqual(f.tourCard:IsShown(), false, "tour card hidden before main window shown")
+    f:Show()
+    assertEqual(NS.UIState.tourOpen, true, "tour auto-starts on first open")
+    assertEqual(NS.UIState.tourStep, 1, "starts on step 1")
+    assertEqual(f.tourCard:IsShown(), true, "tour card shown on first open")
+    assertEqual(f.tourHighlight:IsShown(), false, "step 1 welcome has no highlight box")
+    assertTrue(f.tourStepBadge:GetText():find("STEP 1 OF 7", 1, true) ~= nil, "step 1 badge shows STEP 1 OF 7")
+    assertTrue(f.tourTitleText:GetText():find("Welcome to ZT Yellow Pages", 1, true) ~= nil, "step 1 title matches")
+    assertEqual(f.tourBackBtn._enabled, false, "Back disabled on step 1")
+    assertEqual(f.tourNextBtn:GetText(), "Next", "Next label on step 1")
+
+    -- 3. Walk through all 7 steps using Next/Back buttons and verify every target frame highlight anchors cleanly
+    for expected = 2, 7 do
+        f.tourNextBtn:Click("LeftButton")
+        assertEqual(NS.UIState.tourStep, expected, "advanced to step " .. tostring(expected))
+        assertTrue(f.tourStepBadge:GetText():find("STEP " .. tostring(expected) .. " OF 7", 1, true) ~= nil, "step badge updated for step " .. tostring(expected))
+        assertEqual(f.tourBackBtn._enabled, true, "Back enabled on step " .. tostring(expected))
+        assertEqual(f.tourHighlight:IsShown(), true, "highlight box shown for targeted step " .. tostring(expected))
+        assertEqual(f.tourHighlight._mouse, false, "highlight box is click-through (EnableMouse false)")
+        local targetField = steps[expected].targetField
+        assertTrue(targetField ~= nil and f[targetField] ~= nil, "target frame exists for step " .. tostring(expected))
+        assertEqual(f.tourHighlight._points[1][2], f[targetField], "highlight anchored directly to " .. tostring(targetField))
+    end
+    assertEqual(f.tourNextBtn:GetText(), "Get Started!", "final step CTA says Get Started!")
+
+    -- Step Back works cleanly
+    f.tourBackBtn:Click("LeftButton")
+    assertEqual(NS.UIState.tourStep, 6, "Back returns from step 7 to step 6")
+    f.tourNextBtn:Click("LeftButton")
+    assertEqual(NS.UIState.tourStep, 7, "Next returns to step 7")
+
+    -- 4. Clicking Get Started! completes tour and persists tourCompleted = true
+    f.tourNextBtn:Click("LeftButton")
+    assertEqual(NS.UIState.tourOpen, false, "tour closes on completion")
+    assertEqual(f.tourCard:IsShown(), false, "tour card hidden after completion")
+    assertEqual(f.tourHighlight:IsShown(), false, "tour highlight hidden after completion")
+    assertEqual(NS.IsTourCompleted(), true, "tourCompleted persisted in ZTYellowPagesDB.settings")
+
+    -- Re-opening main window does NOT auto-start tour again
+    f:Hide()
+    f:Show()
+    assertEqual(NS.UIState.tourOpen, false, "completed tour does NOT auto-start on subsequent opens")
+    assertEqual(f.tourCard:IsShown(), false, "tour card stays hidden on subsequent opens")
+
+    -- 5. Replay via Settings -> Replay Guided Tour button (closes Settings, opens Step 1)
+    NS.ToggleSettingsPanel(true)
+    assertEqual(f.settingsPanel:IsShown(), true, "Settings opened")
+    assertTrue(f.optReplayTourBtn ~= nil, "Replay Guided Tour button exists in Settings")
+    f.optReplayTourBtn:Click("LeftButton")
+    assertEqual(f.settingsPanel:IsShown(), false, "Replay Guided Tour closes Settings")
+    assertEqual(NS.UIState.tourOpen, true, "Replay Guided Tour starts tour")
+    assertEqual(NS.UIState.tourStep, 1, "Replay starts at Step 1")
+
+    -- Opening another modal hides tour cleanly; Skip marks done
+    NS.ToggleStockPanel(true)
+    assertEqual(f.tourCard:IsShown(), false, "opening Stock modal hides active tour")
+    NS.ToggleStockPanel(false)
+
+    -- 6. Replay via /yp tour slash command + Skip button
+    NS.HandleSlashCommand("tour")
+    assertEqual(NS.UIState.tourOpen, true, "/yp tour starts guided tour")
+    assertEqual(f.tourCard:IsShown(), true, "/yp tour shows tour card")
+    f.tourSkipBtn:Click("LeftButton")
+    assertEqual(NS.UIState.tourOpen, false, "Skip closes tour")
+    assertEqual(NS.IsTourCompleted(), true, "Skip persists tourCompleted = true")
 end)
 
 -- ============================================================================
