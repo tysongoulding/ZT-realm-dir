@@ -1317,6 +1317,49 @@ local function createSpotlightProfLinkBtn(parent, w, h, compactText, serviceText
     return btn
 end
 
+local function formatSpotlightCardFields(shard, spot, fallbackCat, isSvcMode)
+    local provRec = shard and shard.services and shard.services[spot.norm] or nil
+    local crRec = shard and shard.crafters and shard.crafters[spot.norm] or nil
+    local rawLabel = (type(spot.profession) == "string" and spot.profession ~= "" and spot.profession) or (type(fallbackCat) == "string" and fallbackCat or "")
+    local isSvcSpot = (isSvcMode == true) or (rawLabel ~= "" and NS.IsKnownServiceCategory and NS.IsKnownServiceCategory(rawLabel))
+    local rec = isSvcSpot and (provRec or crRec) or (crRec or provRec)
+    local st = NS.GetCrafterStatus(rec)
+    local dn = (NS.FormatDisplayName and NS.FormatDisplayName(spot.norm)) or spot.player
+
+    local playerLine = NS.FormatStatusIndicator(st, true) .. " |cfff1f5f9" .. dn .. "|r"
+    local profOrSvcLine
+    if isSvcSpot then
+        local catLbl = (rawLabel ~= "" and NS.NormalizeServiceCategory and NS.NormalizeServiceCategory(rawLabel)) or rawLabel
+        if catLbl == "" then catLbl = "Services" end
+        profOrSvcLine = "|cff7dd3fc" .. catLbl .. "|r"
+    else
+        local profLbl = (rawLabel ~= "" and NS.IsKnownProfession and NS.IsKnownProfession(rawLabel))
+            and ((NS.NormalizeProfession and NS.NormalizeProfession(rawLabel)) or rawLabel)
+            or rawLabel
+        local pctStr = ""
+        if shard and spot.norm and profLbl ~= "" then
+            local _, _, _, profTotals, crafterProfCounts, profSpecTotals, crafterProfSpecs = getSearchIndex(shard)
+            local pPct, pL, pT = computeCrafterProfProgress(spot.norm, profLbl, crafterProfCounts, profTotals, profSpecTotals, crafterProfSpecs)
+            if (tonumber(pT) or 0) > 0 and (tonumber(pL) or 0) > 0 then
+                pctStr = string.format(" |cfff5c43d(%.1f%%)|r", pPct or 0)
+            end
+        end
+        profOrSvcLine = "|cff7dd3fc" .. profLbl .. "|r" .. pctStr
+    end
+
+    local locLine
+    if st == "offline" then
+        local isTrOff = (type(rec) == "table" and rec.source == "trade")
+        locLine = isTrOff and "|cff64748bOffline (Trade)|r" or "|cff64748bOffline|r"
+    else
+        local pMap, pX, pY = 0, 0, 0
+        if NS.GetPlayerLocation then pMap, pX, pY = NS.GetPlayerLocation() end
+        local _, _, locTxt = NS.GetCrafterLocationInfo(rec, pMap, pX, pY)
+        locLine = "|cff94a3b8" .. tostring((locTxt and locTxt ~= "") and locTxt or "Online") .. "|r"
+    end
+    return st, dn, isSvcSpot, playerLine, profOrSvcLine, locLine
+end
+
 function NS.RefreshLeftColumn()
     if not mainFrame then return end
     local isSvc = (uiState.activeMode == "services")
@@ -1350,23 +1393,20 @@ function NS.RefreshLeftColumn()
     card.titleText:SetText("|cffffd100" .. hdr .. "|r"); card.spotlightData = spot
     if spot then
         local shard = NS.GetActiveShard and NS.GetActiveShard()
-        local provRec = isSvc and shard and shard.services and shard.services[spot.norm] or nil
-        local crRec = shard and shard.crafters and shard.crafters[spot.norm] or nil
-        local st = NS.GetCrafterStatus(crRec or provRec)
-        local dn = (NS.FormatDisplayName and NS.FormatDisplayName(spot.norm)) or spot.player
-        card.playerText:SetText(NS.FormatStatusIndicator(st, true) .. " |cfff1f5f9" .. dn .. "|r")
-        card.profText:SetText("|cff7dd3fc" .. tostring(spot.profession or activeCat or "") .. "|r")
-        card.noteText:SetText("|cff94a3b8" .. tostring(spot.note or "") .. "|r")
+        local st, dn, isSvcSpot, playerLine, profOrSvcLine, locLine = formatSpotlightCardFields(shard, spot, activeCat, isSvc)
+        card.playerText:SetText(playerLine)
+        card.profText:SetText(profOrSvcLine)
+        card.noteText:SetText(locLine)
         call(card.actionBtn, "SetActiveStyle", st ~= "offline"); setButtonEnabled(card.actionBtn, true)
         card.actionBtn:SetText(st ~= "offline" and "Whisper" or "Inspect")
         card.actionBtn:SetScript("OnClick", function()
             if st ~= "offline" then
-                if isSvc and type(NS.PrefillServiceWhisper) == "function" then NS.PrefillServiceWhisper(spot.norm, spot.profession)
+                if isSvcSpot and type(NS.PrefillServiceWhisper) == "function" then NS.PrefillServiceWhisper(spot.norm, spot.profession)
                 else NS.PrefillWhisper(spot.norm, spot.profession) end
-            elseif isSvc then searchServiceProvider(dn, false)
+            elseif isSvcSpot then searchServiceProvider(dn, false)
             else searchCrafter(dn, false) end
         end)
-        syncSpotlightProfLinkBtn(card.profLinkBtn, spot.norm, dn, spot.profession or activeCat, isSvc)
+        syncSpotlightProfLinkBtn(card.profLinkBtn, spot.norm, dn, spot.profession or activeCat, isSvcSpot)
     else
         card.playerText:SetText("|cff64748bNo spotlight set|r")
         card.profText:SetText("|cff94a3b8" .. tostring(activeCat or (isSvc and "Select a service category" or "Select a profession")) .. "|r")
@@ -1415,22 +1455,32 @@ function NS.RefreshRightColumn()
         if card then
             card.spotlightData = spot
             if spot then
-                local st, dn = NS.GetCrafterStatus(shard and shard.crafters[spot.norm]), (NS.FormatDisplayName and NS.FormatDisplayName(spot.norm)) or spot.player
-                local topStr = (type(spot.topRecipes) == "table" and #spot.topRecipes > 0) and table.concat(spot.topRecipes, ", ") or (type(spot.note) == "string" and spot.note or "")
+                local st, dn, isSvcSpot, playerLine, profOrSvcLine, locLine = formatSpotlightCardFields(shard, spot, nil, false)
                 card._isPopulated = true; updateBackdropColors(card, THEME.cardBg, THEME.cardBorder); call(card.accentBar, "Show")
-                card.titleText:SetText("|cffffd100MAIN SPOTLIGHT #" .. slot .. "|r"); card.playerText:SetText(NS.FormatStatusIndicator(st, true) .. " |cfff1f5f9" .. dn .. "|r")
-                card.profText:SetText("|cff7dd3fc" .. tostring(spot.profession or "") .. "|r"); card.topRecipesText:SetText(topStr ~= "" and ("|cff94a3b8Top: " .. topStr .. "|r") or "")
+                card.titleText:SetText("|cffffd100MAIN SPOTLIGHT #" .. slot .. "|r")
+                card.playerText:SetText(playerLine)
+                card.profText:SetText(profOrSvcLine)
+                card.topRecipesText:SetText(locLine)
                 card:SetScript("OnClick", function(_, mb)
-                    if mb == "RightButton" and st ~= "offline" then NS.PrefillWhisper(spot.norm, spot.profession) else searchCrafter(dn, true) end
+                    if mb == "RightButton" and st ~= "offline" then
+                        if isSvcSpot and type(NS.PrefillServiceWhisper) == "function" then NS.PrefillServiceWhisper(spot.norm, spot.profession)
+                        else NS.PrefillWhisper(spot.norm, spot.profession) end
+                    elseif isSvcSpot then
+                        if uiState.activeMode ~= "services" and type(NS.SetActiveMode) == "function" then NS.SetActiveMode("services") end
+                        searchServiceProvider(dn, true)
+                    else searchCrafter(dn, true) end
                 end)
                 if card.whisperBtn then
                     call(card.whisperBtn, "SetActiveStyle", st ~= "offline")
                     setButtonEnabled(card.whisperBtn, st ~= "offline")
                     card.whisperBtn:SetText(st ~= "offline" and "Whisper" or "|cff777777Offline|r")
-                    card.whisperBtn:SetScript("OnClick", st ~= "offline" and function() NS.PrefillWhisper(spot.norm, spot.profession) end or nil)
+                    card.whisperBtn:SetScript("OnClick", st ~= "offline" and function()
+                        if isSvcSpot and type(NS.PrefillServiceWhisper) == "function" then NS.PrefillServiceWhisper(spot.norm, spot.profession)
+                        else NS.PrefillWhisper(spot.norm, spot.profession) end
+                    end or nil)
                     card.whisperBtn:Show()
                 end
-                syncSpotlightProfLinkBtn(card.profLinkBtn, spot.norm, dn, spot.profession, false)
+                syncSpotlightProfLinkBtn(card.profLinkBtn, spot.norm, dn, spot.profession, isSvcSpot)
             else
                 card._isPopulated = false; updateBackdropColors(card, THEME.cardMutedBg, THEME.cardMutedBorder); call(card.accentBar, "Hide")
                 card.titleText:SetText("|cff64748bMAIN SPOTLIGHT #" .. slot .. "|r"); card.playerText:SetText("|cff64748bOpen Slot|r")

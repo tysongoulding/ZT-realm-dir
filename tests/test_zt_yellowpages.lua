@@ -5602,8 +5602,11 @@ runTest("31. v1.3.2: All Spotlights (Left Profession + Right Main #1-#3) Have Wh
     f:Show()
     NS.SelectProfession("Enchanting")
 
-    -- 1. Left Profession Spotlight card has both Whisper and Profession Link buttons
+    -- 1. Left Profession Spotlight card has exact order: Player -> Profession (%) -> Location + Whisper & Prof Link
     local psc = f.profSpotlightCard
+    assertTrue(psc.playerText:GetText():find("Kaelen", 1, true) ~= nil, "left spotlight line 1: Player (Kaelen)")
+    assertTrue(psc.profText:GetText():find("Enchanting", 1, true) ~= nil and psc.profText:GetText():find("%%%)") ~= nil, "left spotlight line 2: Profession (%)")
+    assertTrue(psc.noteText:GetText():find("Same Zone", 1, true) ~= nil or psc.noteText:GetText():find("Orgrimmar", 1, true) ~= nil, "left spotlight line 3: Location")
     assertTrue(psc.whisperBtn ~= nil and psc.whisperBtn:IsShown(), "left spotlight has Whisper button")
     assertTrue(psc.profLinkBtn ~= nil and psc.profLinkBtn:IsShown(), "left spotlight has Profession Link button")
     assertEqual(psc.whisperBtn:GetText(), "Whisper", "left spotlight Whisper label")
