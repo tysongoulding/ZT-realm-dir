@@ -1,15 +1,16 @@
 name: ZT-yellowpages CI, Release & CurseForge
 
+# Hardened trigger policy:
+# - No pull_request or pull_request_target triggers -> untrusted fork PRs can NEVER run Actions here.
+# - Only runs on trusted pushes to main, v* release tags, or manual workflow_dispatch by repo owner.
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main ]
     tags: [ 'v*' ]
-  pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 0.8.2 or v0.8.2)'
+        description: 'Release version (e.g. 1.4.2 or v1.4.2)'
         required: true
         type: string
       release_type:
@@ -24,32 +25,49 @@ on:
       commit_and_tag:
         description: 'Commit version bump to main & push v<version> tag'
         required: false
-        default: true
+        default: false
         type: boolean
 
-permissions:
-  contents: write
+# Strict least-privilege default: zero permissions unless explicitly granted per job.
+permissions: {}
+
+concurrency:
+  group: zt-yellowpages-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  test-and-release:
+  test:
+    name: Verify Lua 5.1, ASCII & Tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      is_release: ${{ steps.meta.outputs.is_release }}
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      release_type: ${{ steps.meta.outputs.release_type }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
       - name: Resolve release tag & addon version
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_RELEASE_TYPE: ${{ github.event.inputs.release_type }}
         run: |
+          set -euo pipefail
           IS_RELEASE="false"
           RAW_TAG=""
           RELEASE_TYPE="release"
 
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             IS_RELEASE="true"
-            RAW_TAG="${{ github.event.inputs.version }}"
-            RELEASE_TYPE="${{ github.event.inputs.release_type }}"
+            RAW_TAG="$INPUT_VERSION"
+            RELEASE_TYPE="$INPUT_RELEASE_TYPE"
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             IS_RELEASE="true"
             RAW_TAG="${GITHUB_REF_NAME}"
@@ -64,20 +82,33 @@ jobs:
 
           if [ "$IS_RELEASE" = "true" ]; then
             CLEAN_VER="${RAW_TAG#v}"
+            if ! [[ "$CLEAN_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+              echo "Invalid release version: $CLEAN_VER" >&2
+              exit 1
+            fi
             TAG_NAME="v${CLEAN_VER}"
           else
             CLEAN_VER=$(grep -E '^##\s*Version:' ZT-yellowpages.toc | sed -E 's/^##\s*Version:\s*//' | tr -d '\r')
             TAG_NAME="v${CLEAN_VER}"
           fi
 
-          echo "is_release=${IS_RELEASE}" >> "$GITHUB_OUTPUT"
-          echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
-          echo "release_type=${RELEASE_TYPE}" >> "$GITHUB_OUTPUT"
+          if [[ "$RELEASE_TYPE" != "release" && "$RELEASE_TYPE" != "beta" && "$RELEASE_TYPE" != "alpha" ]]; then
+            echo "Invalid release_type: $RELEASE_TYPE" >&2
+            exit 1
+          fi
+
+          {
+            echo "is_release=${IS_RELEASE}"
+            echo "version=${CLEAN_VER}"
+            echo "tag=${TAG_NAME}"
+            echo "release_type=${RELEASE_TYPE}"
+          } >> "$GITHUB_OUTPUT"
           echo "Resolved: is_release=${IS_RELEASE} tag=${TAG_NAME} version=${CLEAN_VER} release_type=${RELEASE_TYPE}"
 
       - name: Stamp addon version from release tag
         if: steps.meta.outputs.is_release == 'true'
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           python3 - <<'PY'
           import os, re
@@ -97,18 +128,17 @@ jobs:
           patch_file("Config.lua", r'^(NS\.VERSION\s*=\s*")[^"]+(")', r"\g<1>" + ver + r"\g<2>")
           patch_file("UI_Main.lua", r'(NS\.VERSION\s+or\s+")[^"]+(")', r"\g<1>" + ver + r"\g<2>")
           patch_file("UI_Panels.lua", r'(NS\.VERSION\s+or\s+")[^"]+(")', r"\g<1>" + ver + r"\g<2>")
-          print(f"Stamped addon version -> {ver} across ZT-yellowpages.toc, Config.lua, UI_Main.lua, and UI_Panels.lua")
+          print(f"Stamped addon version -> {ver}")
           PY
-        env:
-          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
 
       - name: Install Lua 5.1
         run: |
           sudo apt-get update
-          sudo apt-get install -y lua5.1 zip curl jq
+          sudo apt-get install -y lua5.1
 
       - name: Syntax check all 11 Lua files (luac -p)
         run: |
+          set -euo pipefail
           for f in Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Services.lua Tips.lua UI_Widgets.lua UI_Main.lua UI_Panels.lua; do
             luac5.1 -p "$f"
           done
@@ -128,61 +158,111 @@ jobs:
       - name: Run full ZT-yellowpages Lua 5.1 test suite
         run: lua5.1 tests/test_zt_yellowpages.lua
 
+  release:
+    name: Package, GitHub Release & CurseForge Upload
+    needs: test
+    if: >-
+      github.repository == 'tysongoulding/ZT-yellowpages' &&
+      needs.test.outputs.is_release == 'true' &&
+      (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zip curl jq
+
+      - name: Stamp addon version from release tag
+        env:
+          RELEASE_VERSION: ${{ needs.test.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          ver = os.environ["RELEASE_VERSION"]
+          assert re.match(r"^\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$", ver), f"Invalid version: {ver}"
+
+          def patch_file(path, pattern, repl):
+              with open(path, "r", encoding="utf-8") as f:
+                  src = f.read()
+              new_src, count = re.subn(pattern, repl, src, flags=re.MULTILINE)
+              assert count >= 1, f"Pattern not found in {path}: {pattern}"
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(new_src)
+
+          patch_file("ZT-yellowpages.toc", r"^(##\s*Version:\s*).*$", r"\g<1>" + ver)
+          patch_file("Config.lua", r'^(NS\.VERSION\s*=\s*")[^"]+(")', r"\g<1>" + ver + r"\g<2>")
+          patch_file("UI_Main.lua", r'(NS\.VERSION\s+or\s+")[^"]+(")', r"\g<1>" + ver + r"\g<2>")
+          patch_file("UI_Panels.lua", r'(NS\.VERSION\s+or\s+")[^"]+(")', r"\g<1>" + ver + r"\g<2>")
+          print(f"Stamped addon version -> {ver}")
+          PY
+
       - name: Commit bumped version & push release tag (workflow_dispatch)
         if: github.event_name == 'workflow_dispatch' && github.event.inputs.commit_and_tag == 'true'
+        env:
+          RELEASE_VERSION: ${{ needs.test.outputs.version }}
+          RELEASE_TAG: ${{ needs.test.outputs.tag }}
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if ! git diff --quiet ZT-yellowpages.toc Config.lua UI_Main.lua UI_Panels.lua; then
             git add ZT-yellowpages.toc Config.lua UI_Main.lua UI_Panels.lua
-            git commit -m "chore(release): bump ZT-yellowpages version to ${{ steps.meta.outputs.version }}"
+            git commit -m "chore(release): bump ZT-yellowpages version to ${RELEASE_VERSION}"
             git push origin HEAD:main
           fi
-          if ! git rev-parse "${{ steps.meta.outputs.tag }}" >/dev/null 2>&1; then
-            git tag "${{ steps.meta.outputs.tag }}"
-            git push origin "${{ steps.meta.outputs.tag }}"
+          if ! git rev-parse "${RELEASE_TAG}" >/dev/null 2>&1; then
+            git tag "${RELEASE_TAG}"
+            git push origin "${RELEASE_TAG}"
           fi
 
       - name: Package clean ZT-yellowpages release zip
-        if: steps.meta.outputs.is_release == 'true'
+        env:
+          RELEASE_TAG: ${{ needs.test.outputs.tag }}
         run: |
+          set -euo pipefail
           rm -rf dist
           mkdir -p dist/ZT-yellowpages/Media/Icons
           cp ZT-yellowpages.toc Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Services.lua Tips.lua UI_Widgets.lua UI_Main.lua UI_Panels.lua README.md dist/ZT-yellowpages/
           cp Media/Icon.tga dist/ZT-yellowpages/Media/
           cp Media/Icons/*.tga dist/ZT-yellowpages/Media/Icons/
-          (cd dist && zip -r "../ZT-yellowpages-${{ steps.meta.outputs.tag }}.zip" ZT-yellowpages)
-          ls -lh "ZT-yellowpages-${{ steps.meta.outputs.tag }}.zip"
+          (cd dist && zip -r "../ZT-yellowpages-${RELEASE_TAG}.zip" ZT-yellowpages)
+          ls -lh "ZT-yellowpages-${RELEASE_TAG}.zip"
 
       - name: Upload workflow artifact
-        if: steps.meta.outputs.is_release == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ZT-yellowpages-${{ steps.meta.outputs.tag }}
-          path: ZT-yellowpages-${{ steps.meta.outputs.tag }}.zip
+          name: ZT-yellowpages-${{ needs.test.outputs.tag }}
+          path: ZT-yellowpages-${{ needs.test.outputs.tag }}.zip
 
       - name: Create or update GitHub Release
-        if: steps.meta.outputs.is_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.test.outputs.tag }}
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
-          ZIP="ZT-yellowpages-${TAG}.zip"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ZIP" --clobber
+          set -euo pipefail
+          ZIP="ZT-yellowpages-${RELEASE_TAG}.zip"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$ZIP" --clobber
           else
-            gh release create "$TAG" "$ZIP" \
-              --title "ZT-yellowpages ${TAG}" \
+            gh release create "$RELEASE_TAG" "$ZIP" \
+              --title "ZT-yellowpages ${RELEASE_TAG}" \
               --generate-notes
           fi
 
       - name: Upload to CurseForge (WoW Forever 1.60.1)
-        if: steps.meta.outputs.is_release == 'true'
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
           CF_PROJECT_ID: ${{ secrets.CF_PROJECT_ID }}
-          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
-          RELEASE_TYPE: ${{ steps.meta.outputs.release_type }}
+          RELEASE_TAG: ${{ needs.test.outputs.tag }}
+          RELEASE_TYPE: ${{ needs.test.outputs.release_type }}
         run: |
           python3 - <<'PY'
           import json, os, subprocess, sys, urllib.request
@@ -203,7 +283,6 @@ jobs:
           game_version_ids = cfg.get("gameVersionIds") or [17053]
           target_iface = str(cfg.get("interface") or "1.60.1")
 
-          # Auto-resolve latest WoW Forever 1.60.1 gameVersionId from CurseForge API (fallback to .curseforge.json)
           try:
               req = urllib.request.Request(
                   "https://wow.curseforge.com/api/game/versions",
@@ -222,7 +301,6 @@ jobs:
           rel_type = os.environ.get("RELEASE_TYPE") or cfg.get("releaseType") or "release"
           zip_path = f"ZT-yellowpages-{tag}.zip"
 
-          # Extract concise changelog from recent commits
           changelog = subprocess.check_output(
               ["git", "log", "-n", "10", "--pretty=format:- %s"], text=True
           ).strip()
