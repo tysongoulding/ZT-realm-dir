@@ -1,4 +1,4 @@
-package-as: ZT-yellowpages
+package-as: zt-yellow-pages
 
 ignore:
   - tests
@@ -7,3 +7,4 @@ ignore:
   - .pkgmeta
   - .curseforge.json
   - Media/Icon-512.png
+  - Media/CurseForge-Logo.png

@@ -1,9 +1,9 @@
 ## Interface: 16001
-## Title: ZT-yellowpages
-## Notes: WoW: Forever Yellow Pages - 3-column professions & services directory with 8-shard admin isolation, NIST SP 800-208 PQC spotlights, reagent search, Auctionator connector, and scalable P2P sync.
-## Version: 1.4.1
+## Title: ZT Yellow Pages
+## Notes: WoW: Forever Yellow Pages - professions, crafter stock, and player services directory with 8-shard admin isolation, NIST SP 800-208 PQC spotlights, reagent search, Auctionator connector, and scalable P2P sync.
+## Version: 1.4.2
 ## X-Curse-Project-ID: 1904662
-## IconTexture: Interface\AddOns\ZT-yellowpages\Media\Icon
+## IconTexture: Interface\AddOns\zt-yellow-pages\Media\Icon
 ## OptionalDeps: Auctionator
 ## SavedVariables: ZTYellowPagesDB, ZTYellowPagesSnapshot
 ## SavedVariablesPerCharacter: ZTYellowPagesCharDB

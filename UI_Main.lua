@@ -2017,7 +2017,7 @@ end
 
 -- Header Version, Main Directory Refresh & Interactive State Transitions
 local function formatHeaderVersionText()
-    local cur = tostring(NS.VERSION or "1.4.1")
+    local cur = tostring(NS.VERSION or "1.4.2")
     if type(NS.HasUpdateAvailable) == "function" and NS.HasUpdateAvailable() then
         return "|cffffd100v" .. cur .. " (Update: v" .. tostring((type(NS.GetLatestSeenVersion) == "function" and NS.GetLatestSeenVersion()) or cur) .. ")|r"
     end
@@ -2145,7 +2145,7 @@ end
 
 function NS.RefreshDirectory()
     if not mainFrame then return { recipes = {}, matchedPlayers = {}, totalRecipes = 0 } end
-    call(mainFrame.TitleText, "SetText", "|cffffd100Yellow Pages|r")
+    call(mainFrame.TitleText, "SetText", "|cffffd100ZT Yellow Pages|r")
     call(mainFrame.shardBadgeText, "SetText", "|cffcbd5e1" .. ((NS.FormatShardLabel and NS.FormatShardLabel()) or "Normal - Horde") .. "|r")
     NS.RefreshVersionText(); NS.ApplyActiveModeLayout()
     call(mainFrame.searchScopeBtn, "SetText", formatScopeButtonLabel(uiState.searchScope))
@@ -2297,8 +2297,8 @@ local function buildHeader(f, shardLabel)
     f.topGoldBar = createColorBar(f, "OVERLAY", THEME.goldAccent)
     if f.topGoldBar then f.topGoldBar:SetHeight(2); place(f.topGoldBar, "TOPLEFT", f, "TOPLEFT", 1, -1, "TOPRIGHT", f, "TOPRIGHT", -1, -1) end
     f.headerBar = place(makeBox(f, nil, 34, THEME.headerBg, THEME.headerBorder), "TOPLEFT", f, "TOPLEFT", 1, -3, "TOPRIGHT", f, "TOPRIGHT", -1, -3)
-    f.headerIcon = makeIcon(f.headerBar, 18, NS.ICON_TEXTURE or "Interface\\AddOns\\ZT-yellowpages\\Media\\Icon", false, "LEFT", f.headerBar, "LEFT", 10, 0)
-    f.TitleText = place(addText(f.headerBar, "GameFontNormalLarge", "|cffffd100Yellow Pages|r"), "LEFT", f.headerIcon or f.headerBar, f.headerIcon and "RIGHT" or "LEFT", f.headerIcon and 6 or 14, 0)
+    f.headerIcon = makeIcon(f.headerBar, 18, NS.ICON_TEXTURE or "Interface\\AddOns\\zt-yellow-pages\\Media\\Icon", false, "LEFT", f.headerBar, "LEFT", 10, 0)
+    f.TitleText = place(addText(f.headerBar, "GameFontNormalLarge", "|cffffd100ZT Yellow Pages|r"), "LEFT", f.headerIcon or f.headerBar, f.headerIcon and "RIGHT" or "LEFT", f.headerIcon and 6 or 14, 0)
     f.shardBadge = place(makeBox(f.headerBar, 134, 20, THEME.insetBg, THEME.btnDefaultBorder), "LEFT", f.TitleText, "RIGHT", 10, 0)
     f.shardBadgeText = place(addText(f.shardBadge, "GameFontHighlightSmall", "|cffcbd5e1" .. shardLabel .. "|r"), "CENTER", f.shardBadge, "CENTER", 0, 0)
     f.shardBadge:Hide()
@@ -2309,7 +2309,7 @@ local function buildHeader(f, shardLabel)
     f.stockBtn = place(makeBtn(f.headerBar, 48, 22, "pill", "Stock", function() if NS.ToggleStockPanel then NS.ToggleStockPanel() end end), "RIGHT", f.tipsBtn, "LEFT", -6, 0)
     f.myProfsLabel = place(addText(f.headerBar, "GameFontHighlightSmall", "|cff94a3b8My Profs:|r"), "LEFT", f.versionText, "RIGHT", 14, 0)
     -- Anchor strictly to Frames (headerBar & stockBtn), NEVER to a FontString Region, so protected frames never fail SetPoint
-    f.myProfsContainer = place(makeBox(f.headerBar, 420, 24), "LEFT", f.headerBar, "LEFT", 264, 0, "RIGHT", f.stockBtn, "LEFT", -8, 0)
+    f.myProfsContainer = place(makeBox(f.headerBar, 400, 24), "LEFT", f.headerBar, "LEFT", 286, 0, "RIGHT", f.stockBtn, "LEFT", -8, 0)
     f.myProfEmptyText = place(addText(f.myProfsContainer, "GameFontHighlightSmall", "|cff64748bNo crafting profs|r"), "LEFT", f.myProfsContainer, "LEFT", 0, 0)
     f.myProfEmptyText:Hide(); f.myProfButtons = {}
 end
@@ -2578,7 +2578,7 @@ local function buildCenterColumn(f)
             elseif not (NS.IsAuctionatorAvailable and NS.IsAuctionatorAvailable()) then GameTooltip:AddLine("Auctionator addon not detected.", 0.95, 0.68, 0.14)
             elseif not (NS.IsAuctionatorEnabled and NS.IsAuctionatorEnabled()) then GameTooltip:AddLine("Enable Auctionator Connector in Settings.", 0.95, 0.68, 0.14)
             elseif type(e.reagents) ~= "table" or #e.reagents == 0 then GameTooltip:AddLine("No materials recorded for this recipe.", 0.70, 0.75, 0.82)
-            else local s = (type(NS.GetSettings) == "function" and NS.GetSettings()) or {}; GameTooltip:AddLine("Creates '" .. (s.shoppingListPrefix or "ZT-yellowpages: ") .. tostring(e.name) .. "' with exact quantities.", 0.45, 0.85, 0.60) end
+            else local s = (type(NS.GetSettings) == "function" and NS.GetSettings()) or {}; GameTooltip:AddLine("Creates '" .. (s.shoppingListPrefix or "ZT Yellow Pages: ") .. tostring(e.name) .. "' with exact quantities.", 0.45, 0.85, 0.60) end
             GameTooltip:Show()
         end
     end)

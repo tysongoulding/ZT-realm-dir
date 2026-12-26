@@ -35,8 +35,8 @@ end
 
 local function printSyncMsg(text)
     if type(DEFAULT_CHAT_FRAME) == "table" and type(DEFAULT_CHAT_FRAME.AddMessage) == "function" then
-        DEFAULT_CHAT_FRAME:AddMessage("|cff33ccff[ZT-yellowpages]|r " .. tostring(text))
-    elseif type(print) == "function" then print("[ZT-yellowpages] " .. tostring(text)) end
+        DEFAULT_CHAT_FRAME:AddMessage("|cff33ccff[ZT Yellow Pages]|r " .. tostring(text))
+    elseif type(print) == "function" then print("[ZT Yellow Pages] " .. tostring(text)) end
 end
 
 local function parseSemVer(v)
@@ -89,7 +89,7 @@ end
 -- Sharded SavedVariables & Per-Character DB
 local DEFAULT_DB_SETTINGS = {
     autoJoinChannel = true, parseTradeChat = true, enableAuctionator = true,
-    showAuctionatorPrices = true, shoppingListPrefix = "ZT-yellowpages: ",
+    showAuctionatorPrices = true, shoppingListPrefix = "ZT Yellow Pages: ",
     enableTooltips = true, showMinimap = true,
 }
 
@@ -1861,7 +1861,7 @@ function NS.IsCrafterSpotlighted(name, prof, now)
     return false, nil
 end
 
-local function requireAdmin() return NS.IsLocalAdmin() and true or false, "Unauthorized: local player is not a ZT-yellowpages admin for this shard." end
+local function requireAdmin() return NS.IsLocalAdmin() and true or false, "Unauthorized: local player is not a ZT Yellow Pages admin for this shard." end
 
 function NS.SetMainSpotlight(slot, entry)
     local ok, err = requireAdmin(); if not ok then return false, err end

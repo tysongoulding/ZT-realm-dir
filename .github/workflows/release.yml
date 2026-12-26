@@ -1,4 +1,4 @@
-name: ZT-yellowpages CI, Release & CurseForge
+name: ZT Yellow Pages CI, Release & CurseForge
 
 # Hardened trigger policy:
 # - No pull_request or pull_request_target triggers -> untrusted fork PRs can NEVER run Actions here.
@@ -32,7 +32,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: zt-yellowpages-${{ github.ref }}
+  group: zt-yellow-pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -88,7 +88,7 @@ jobs:
             fi
             TAG_NAME="v${CLEAN_VER}"
           else
-            CLEAN_VER=$(grep -E '^##\s*Version:' ZT-yellowpages.toc | sed -E 's/^##\s*Version:\s*//' | tr -d '\r')
+            CLEAN_VER=$(grep -E '^##\s*Version:' zt-yellow-pages.toc | sed -E 's/^##\s*Version:\s*//' | tr -d '\r')
             TAG_NAME="v${CLEAN_VER}"
           fi
 
@@ -124,7 +124,7 @@ jobs:
               with open(path, "w", encoding="utf-8") as f:
                   f.write(new_src)
 
-          patch_file("ZT-yellowpages.toc", r"^(##\s*Version:\s*).*$", r"\g<1>" + ver)
+          patch_file("zt-yellow-pages.toc", r"^(##\s*Version:\s*).*$", r"\g<1>" + ver)
           patch_file("Config.lua", r'^(NS\.VERSION\s*=\s*")[^"]+(")', r"\g<1>" + ver + r"\g<2>")
           patch_file("UI_Main.lua", r'(NS\.VERSION\s+or\s+")[^"]+(")', r"\g<1>" + ver + r"\g<2>")
           patch_file("UI_Panels.lua", r'(NS\.VERSION\s+or\s+")[^"]+(")', r"\g<1>" + ver + r"\g<2>")
@@ -142,7 +142,7 @@ jobs:
           for f in Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Services.lua Tips.lua UI_Widgets.lua UI_Main.lua UI_Panels.lua; do
             luac5.1 -p "$f"
           done
-          luac5.1 -p tests/test_zt_yellowpages.lua
+          luac5.1 -p tests/test_zt_yellow_pages.lua
 
       - name: Enforce 0 non-ASCII bytes across all 11 addon Lua files
         run: |
@@ -155,14 +155,14 @@ jobs:
           print("ASCII check passed for all 11 addon Lua files.")
           '
 
-      - name: Run full ZT-yellowpages Lua 5.1 test suite
-        run: lua5.1 tests/test_zt_yellowpages.lua
+      - name: Run full ZT Yellow Pages Lua 5.1 test suite
+        run: lua5.1 tests/test_zt_yellow_pages.lua
 
   release:
     name: Package, GitHub Release & CurseForge Upload
     needs: test
     if: >-
-      github.repository == 'tysongoulding/ZT-yellowpages' &&
+      github.repository == 'tysongoulding/zt-yellow-pages' &&
       needs.test.outputs.is_release == 'true' &&
       (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
@@ -197,7 +197,7 @@ jobs:
               with open(path, "w", encoding="utf-8") as f:
                   f.write(new_src)
 
-          patch_file("ZT-yellowpages.toc", r"^(##\s*Version:\s*).*$", r"\g<1>" + ver)
+          patch_file("zt-yellow-pages.toc", r"^(##\s*Version:\s*).*$", r"\g<1>" + ver)
           patch_file("Config.lua", r'^(NS\.VERSION\s*=\s*")[^"]+(")', r"\g<1>" + ver + r"\g<2>")
           patch_file("UI_Main.lua", r'(NS\.VERSION\s+or\s+")[^"]+(")', r"\g<1>" + ver + r"\g<2>")
           patch_file("UI_Panels.lua", r'(NS\.VERSION\s+or\s+")[^"]+(")', r"\g<1>" + ver + r"\g<2>")
@@ -213,9 +213,9 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet ZT-yellowpages.toc Config.lua UI_Main.lua UI_Panels.lua; then
-            git add ZT-yellowpages.toc Config.lua UI_Main.lua UI_Panels.lua
-            git commit -m "chore(release): bump ZT-yellowpages version to ${RELEASE_VERSION}"
+          if ! git diff --quiet zt-yellow-pages.toc Config.lua UI_Main.lua UI_Panels.lua; then
+            git add zt-yellow-pages.toc Config.lua UI_Main.lua UI_Panels.lua
+            git commit -m "chore(release): bump ZT Yellow Pages version to ${RELEASE_VERSION}"
             git push origin HEAD:main
           fi
           if ! git rev-parse "${RELEASE_TAG}" >/dev/null 2>&1; then
@@ -223,24 +223,24 @@ jobs:
             git push origin "${RELEASE_TAG}"
           fi
 
-      - name: Package clean ZT-yellowpages release zip
+      - name: Package clean zt-yellow-pages release zip
         env:
           RELEASE_TAG: ${{ needs.test.outputs.tag }}
         run: |
           set -euo pipefail
           rm -rf dist
-          mkdir -p dist/ZT-yellowpages/Media/Icons
-          cp ZT-yellowpages.toc Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Services.lua Tips.lua UI_Widgets.lua UI_Main.lua UI_Panels.lua README.md dist/ZT-yellowpages/
-          cp Media/Icon.tga dist/ZT-yellowpages/Media/
-          cp Media/Icons/*.tga dist/ZT-yellowpages/Media/Icons/
-          (cd dist && zip -r "../ZT-yellowpages-${RELEASE_TAG}.zip" ZT-yellowpages)
-          ls -lh "ZT-yellowpages-${RELEASE_TAG}.zip"
+          mkdir -p dist/zt-yellow-pages/Media/Icons
+          cp zt-yellow-pages.toc Config.lua Crypto.lua RecipesCatalog.lua Connectors.lua Snapshot.lua Sync.lua Services.lua Tips.lua UI_Widgets.lua UI_Main.lua UI_Panels.lua README.md dist/zt-yellow-pages/
+          cp Media/Icon.tga dist/zt-yellow-pages/Media/
+          cp Media/Icons/*.tga dist/zt-yellow-pages/Media/Icons/
+          (cd dist && zip -r "../zt-yellow-pages-${RELEASE_TAG}.zip" zt-yellow-pages)
+          ls -lh "zt-yellow-pages-${RELEASE_TAG}.zip"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ZT-yellowpages-${{ needs.test.outputs.tag }}
-          path: ZT-yellowpages-${{ needs.test.outputs.tag }}.zip
+          name: zt-yellow-pages-${{ needs.test.outputs.tag }}
+          path: zt-yellow-pages-${{ needs.test.outputs.tag }}.zip
 
       - name: Create or update GitHub Release
         env:
@@ -248,12 +248,12 @@ jobs:
           RELEASE_TAG: ${{ needs.test.outputs.tag }}
         run: |
           set -euo pipefail
-          ZIP="ZT-yellowpages-${RELEASE_TAG}.zip"
+          ZIP="zt-yellow-pages-${RELEASE_TAG}.zip"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "$ZIP" --clobber
           else
             gh release create "$RELEASE_TAG" "$ZIP" \
-              --title "ZT-yellowpages ${RELEASE_TAG}" \
+              --title "ZT Yellow Pages ${RELEASE_TAG}" \
               --generate-notes
           fi
 
@@ -286,7 +286,7 @@ jobs:
           try:
               req = urllib.request.Request(
                   "https://wow.curseforge.com/api/game/versions",
-                  headers={"X-Api-Token": api_key, "User-Agent": "ZT-yellowpages-CI"},
+                  headers={"X-Api-Token": api_key, "User-Agent": "zt-yellow-pages-CI"},
               )
               with urllib.request.urlopen(req, timeout=20) as resp:
                   versions = json.loads(resp.read().decode("utf-8"))
@@ -299,15 +299,15 @@ jobs:
 
           tag = os.environ["RELEASE_TAG"]
           rel_type = os.environ.get("RELEASE_TYPE") or cfg.get("releaseType") or "release"
-          zip_path = f"ZT-yellowpages-{tag}.zip"
+          zip_path = f"zt-yellow-pages-{tag}.zip"
 
           changelog = subprocess.check_output(
               ["git", "log", "-n", "10", "--pretty=format:- %s"], text=True
           ).strip()
           metadata = {
-              "changelog": f"## ZT-yellowpages {tag}\n\n{changelog}",
+              "changelog": f"## ZT Yellow Pages {tag}\n\n{changelog}",
               "changelogType": "markdown",
-              "displayName": f"ZT-yellowpages {tag}",
+              "displayName": f"ZT Yellow Pages {tag}",
               "gameVersions": game_version_ids,
               "releaseType": rel_type,
           }

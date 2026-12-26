@@ -64,7 +64,7 @@ function NS.RefreshSettingsPanel()
         if t[1] then call(t[1], "SetActive", t[3]); t[1]:SetText(t[2] .. ": " .. (t[3] and "ON" or "OFF")) end
     end
     if f.optListPrefixBox and type(f.optListPrefixBox.SetText) == "function" then
-        local desired = type(s.shoppingListPrefix) == "string" and s.shoppingListPrefix or "ZT-yellowpages: "
+        local desired = type(s.shoppingListPrefix) == "string" and s.shoppingListPrefix or "ZT Yellow Pages: "
         if f.optListPrefixBox:GetText() ~= desired then
             f.optListPrefixBox._syncing = true; f.optListPrefixBox:SetText(desired); f.optListPrefixBox._syncing = false
         end
@@ -249,12 +249,12 @@ function NS.RefreshTipsPanel()
         }
         f.lastAdminTipSummary = sum
         call(f.tipsAdminTotalsText, "SetText", string.format("|cff94a3b8Today:|r %s   |cff94a3b87d:|r %s   |cff94a3b8All:|r %s", formatTipCoin(sum.todayCopper), formatTipCoin(sum.weekCopper), formatTipCoin(sum.allTimeCopper)))
-        call(f.tipsAdminProfDirText, "SetText", string.format("|cff22c55evia ZT-yellowpages:|r %s (%d%%)   |cff94a3b8Crafters:|r |cfff1f5f9%d|r   |cff94a3b8Tips:|r |cfff1f5f9%d|r", formatTipCoin(sum.viaProfDirCopper), tonumber(sum.viaProfDirPct) or 0, tonumber(sum.uniqueCrafters) or 0, tonumber(sum.totalCount) or 0))
+        call(f.tipsAdminProfDirText, "SetText", string.format("|cff22c55evia ZT Yellow Pages:|r %s (%d%%)   |cff94a3b8Crafters:|r |cfff1f5f9%d|r   |cff94a3b8Tips:|r |cfff1f5f9%d|r", formatTipCoin(sum.viaProfDirCopper), tonumber(sum.viaProfDirPct) or 0, tonumber(sum.uniqueCrafters) or 0, tonumber(sum.totalCount) or 0))
         call(f.tipsAdminKindText, "SetText", formatKindLine(sum.byKind, "Craft", "Ench", "Spike"))
         renderTextLines(f.tipsAdminCrafterLines, sum.topCrafters, function(i, e) return string.format("|cffffd100%d.|r |cfff1f5f9%s|r  %s |cff94a3b8(%d, avg %s)|r", i, e.name, formatTipCoin(e.totalCopper), e.count, formatTipCoin(e.avgCopper)) end, "|cff64748bNo shard crafter tips reported yet.|r")
         renderTextLines(f.tipsAdminRecipeLines, sum.topRecipes, function(i, e) return string.format("|cffffd100%d.|r |cfff1f5f9%s|r  avg %s |cff94a3b8(%dx, %s)|r", i, e.recipe, formatTipCoin(e.avgCopper), e.count, formatTipCoin(e.totalCopper)) end, "|cff64748bNo recipe tip data yet.|r")
         local total = renderFeedRows(f.tipsAdminRows, sum.recent or {}, TIPS_ADMIN_ROWS, "tipsAdminScrollOffset", f.tipsAdminScrollbar, f.tipsAdminEmptyText, function(r, it)
-            r.leftText:SetText(string.format("%s |cfff1f5f9%s|r |cff94a3b8-|r |cffcbd5e1%s|r%s", formatKindBadge(it.kind), tostring(it.crafterName or ""), tostring(it.recipe or ""), it.viaProfDir and " |cff22c55e[ZT-yellowpages]|r" or ""))
+            r.leftText:SetText(string.format("%s |cfff1f5f9%s|r |cff94a3b8-|r |cffcbd5e1%s|r%s", formatKindBadge(it.kind), tostring(it.crafterName or ""), tostring(it.recipe or ""), it.viaProfDir and " |cff22c55e[ZT Yellow Pages]|r" or ""))
             r.rightText:SetText(formatTipCoin(it.tipCopper))
         end)
         call(f.tipsAdminFeedHeader, "SetText", string.format("|cffffd100RECENT SHARD TIP FEED|r |cff94a3b8(%d)|r", total)); return true
@@ -265,7 +265,7 @@ function NS.RefreshTipsPanel()
     local cr = (type(NS.GetLocalCraftedSummary) == "function" and NS.GetLocalCraftedSummary()) or { totalCreated = 0, totalTipped = 0, recipes = {} }
     f.lastLocalTipSummary, f.lastLocalCraftedSummary = sum, cr
     call(f.tipsMineEarningsText, "SetText", string.format("|cff94a3b8Today:|r %s   |cff94a3b87d:|r %s   |cff94a3b8All-Time:|r %s", formatTipCoin(sum.todayCopper), formatTipCoin(sum.weekCopper), formatTipCoin(sum.allTimeCopper)))
-    call(f.tipsMineProfDirText, "SetText", string.format("|cff22c55evia ZT-yellowpages:|r %s (%d)   |cff94a3b8Items Created:|r |cfff1f5f9%d|r |cff94a3b8(%d tipped)|r", formatTipCoin(sum.viaProfDirCopper), tonumber(sum.viaProfDirCount) or 0, tonumber(cr.totalCreated) or 0, tonumber(cr.totalTipped) or 0))
+    call(f.tipsMineProfDirText, "SetText", string.format("|cff22c55evia ZT Yellow Pages:|r %s (%d)   |cff94a3b8Items Created:|r |cfff1f5f9%d|r |cff94a3b8(%d tipped)|r", formatTipCoin(sum.viaProfDirCopper), tonumber(sum.viaProfDirCount) or 0, tonumber(cr.totalCreated) or 0, tonumber(cr.totalTipped) or 0))
     call(f.tipsMineKindText, "SetText", formatKindLine(sum.byKind, "Crafts", "Enchants", "Spikes/Kits"))
     renderTextLines(f.tipsMineTopLines, cr.recipes, function(_, e)
         local tip = e.tippedCount > 0 and string.format("  |cff94a3b8Tips:|r %s (%d, avg %s)", formatTipCoin(e.totalTipCopper), e.tippedCount, formatTipCoin(e.avgTipCopper)) or "  |cff64748bNo tips yet|r"
@@ -274,7 +274,7 @@ function NS.RefreshTipsPanel()
     local total = renderFeedRows(f.tipsMineRows, sum.recent or {}, TIPS_LEDGER_ROWS, "tipsScrollOffset", f.tipsMineScrollbar, f.tipsMineEmptyText, function(r, it)
         r._tipId = it.id
         local cust = (type(it.customer) == "string" and it.customer ~= "") and (" |cff94a3b8(" .. it.customer .. ")|r") or ""
-        r.leftText:SetText(formatKindBadge(it.kind) .. " |cfff1f5f9" .. tostring(it.recipe or "") .. "|r" .. cust .. (it.viaProfDir and " |cff22c55e[ZT-yellowpages]|r" or "") .. (it.source == "mail" and " |cff7dd3fc[Mail]|r" or ""))
+        r.leftText:SetText(formatKindBadge(it.kind) .. " |cfff1f5f9" .. tostring(it.recipe or "") .. "|r" .. cust .. (it.viaProfDir and " |cff22c55e[ZT Yellow Pages]|r" or "") .. (it.source == "mail" and " |cff7dd3fc[Mail]|r" or ""))
         r.rightText:SetText(formatTipCoin(it.tipCopper))
     end)
     call(f.tipsMineLedgerHeader, "SetText", string.format("|cffffd100RECENT TIP LEDGER|r |cff94a3b8(%d)|r", total)); return true
@@ -646,7 +646,7 @@ end
 
 local function buildSettingsPanel(f)
     local sp, _, closeBtn = createOverlayShell(f.centerColumn, 468, 482, f.centerColumn, "TOPLEFT", 0,
-        "|cffffd100Settings|r |cff94a3b8(ZT-yellowpages v" .. tostring(NS.VERSION or "1.4.1") .. ")|r", function() NS.ToggleSettingsPanel(false) end)
+        "|cffffd100Settings|r |cff94a3b8(ZT Yellow Pages v" .. tostring(NS.VERSION or "1.4.2") .. ")|r", function() NS.ToggleSettingsPanel(false) end)
     f.settingsPanel, f.settingsCloseBtn = sp, closeBtn
 
     local ac = place(NS.CreateElevatedCard(sp, 444, 192, "left"), "TOPLEFT", sp, "TOPLEFT", 12, -48); f.settingsAuctionatorCard = ac
@@ -663,8 +663,8 @@ local function buildSettingsPanel(f)
 
     local pLbl = place(addText(ac, "GameFontNormalSmall", "|cffcbd5e1Shopping List Prefix:|r"), "TOPLEFT", f.optEnableAuctionator, "BOTTOMLEFT", 0, -14)
     local function savePrefix() if f.optListPrefixBox and not f.optListPrefixBox._syncing then local v = f.optListPrefixBox:GetText(); if type(v) == "string" then NS.GetSettings().shoppingListPrefix = v end end end
-    f.optListPrefixBox = place(NS.CreateModernInput(ac, 220, 24, "ZT-yellowpages: "), "TOPLEFT", pLbl, "BOTTOMLEFT", 0, -6)
-    f.optListPrefixBox:SetText("ZT-yellowpages: "); f.optListPrefixBox._onFocusLost = savePrefix
+    f.optListPrefixBox = place(NS.CreateModernInput(ac, 220, 24, "ZT Yellow Pages: "), "TOPLEFT", pLbl, "BOTTOMLEFT", 0, -6)
+    f.optListPrefixBox:SetText("ZT Yellow Pages: "); f.optListPrefixBox._onFocusLost = savePrefix
     f.optListPrefixBox:SetScript("OnEnterPressed", function(self) savePrefix(); call(self, "ClearFocus") end)
     f.optSavePrefixBtn = place(makeBtn(ac, 66, 24, "default", "Save", function() savePrefix(); call(f.optTestResultText, "SetText", "|cff22c55ePrefix saved.|r") end), "LEFT", f.optListPrefixBox, "RIGHT", 8, 0)
 
@@ -843,7 +843,7 @@ local function buildSpotPasteModal(f)
     local hdr = place(makeBox(m, nil, 32, THEME.headerBg, THEME.headerBorder), "TOPLEFT", m, "TOPLEFT", 1, -1, "TOPRIGHT", m, "TOPRIGHT", -1, -1)
     local acc = createColorBar(hdr, "OVERLAY", THEME.goldBar)
     if acc then acc:SetHeight(2); place(acc, "TOPLEFT", hdr, "TOPLEFT", 0, 0, "TOPRIGHT", hdr, "TOPRIGHT", 0, 0) end
-    place(addText(hdr, "GameFontNormal", "|cffffd100ZT-yellowpages|r |cffcbd5e1- Paste Signed Spotlight Blob (NIST SP 800-208 PQC)|r"), "LEFT", hdr, "LEFT", 12, 0)
+    place(addText(hdr, "GameFontNormal", "|cffffd100ZT Yellow Pages|r |cffcbd5e1- Paste Signed Spotlight Blob (NIST SP 800-208 PQC)|r"), "LEFT", hdr, "LEFT", 12, 0)
     local closeBtn = place(makeBtn(hdr, 24, 22, "close", "X", function() m:Hide() end), "RIGHT", hdr, "RIGHT", -6, 0)
     local hint = place(addText(m, "GameFontHighlightSmall", "|cff94a3b8Press Ctrl+V to paste the full <ver>|<expires>|<sigB64>|<entries> blob (supports 10,000+ chars):|r"), "TOPLEFT", hdr, "BOTTOMLEFT", 12, -8)
 
@@ -1264,7 +1264,7 @@ local function handleSpotSlash(rest, pubKeyHexOverride)
         end
         printMsg("Signed spotlight rejected: " .. tostring(vOrE or "invalid_signature") .. "."); return false, vOrE
     end
-    if not (NS.IsLocalAdmin and NS.IsLocalAdmin()) then printMsg("Unauthorized: only ZT-yellowpages admins for this shard can manage spotlights."); return false end
+    if not (NS.IsLocalAdmin and NS.IsLocalAdmin()) then printMsg("Unauthorized: only ZT Yellow Pages admins for this shard can manage spotlights."); return false end
     local function finishSpot(ok, label, err)
         if ok then local bOk, ver = NS.BroadcastAllSpotlights(); printMsg(label .. " updated" .. (bOk and (" and broadcasted (v" .. tostring(ver) .. ").") or ".")); return true end
         printMsg(err or ("Failed to set " .. label .. ".")); return false

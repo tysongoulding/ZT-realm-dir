@@ -716,7 +716,7 @@ local function loadAddonFile(relPath)
     if not chunk then
         error("Failed to load " .. relPath .. ": " .. tostring(err))
     end
-    return chunk("ZT-yellowpages", NS)
+    return chunk("zt-yellow-pages", NS)
 end
 
 loadAddonFile("Config.lua")
@@ -836,14 +836,16 @@ end
 -- ============================================================================
 
 runTest("1. Config constants, 7 exact professions, shard helpers & FNV-1a 32-bit vectors", function()
-    assertEqual(NS.ADDON_NAME, "ZT-yellowpages", "ADDON_NAME")
+    assertEqual(NS.ADDON_NAME, "zt-yellow-pages", "ADDON_NAME")
+    assertEqual(NS.DISPLAY_NAME, "ZT Yellow Pages", "DISPLAY_NAME")
     assertTrue(type(NS.VERSION) == "string" and NS.VERSION:match("^%d+%.%d+%.%d+") ~= nil, "VERSION is valid SemVer")
-    local tocHandle = assert(io.open(baseDir .. "/ZT-yellowpages.toc", "r"), "ZT-yellowpages.toc readable")
+    local tocHandle = assert(io.open(baseDir .. "/zt-yellow-pages.toc", "r"), "zt-yellow-pages.toc readable")
     local tocContent = tocHandle:read("*a")
     tocHandle:close()
     local tocVer = tocContent:match("##%s*Version:%s*([^\r\n]+)")
-    assertEqual(NS.VERSION, tocVer, "Config NS.VERSION matches ZT-yellowpages.toc Version")
-    assertTrue(tocContent:find("## IconTexture: Interface\\AddOns\\ZT-yellowpages\\Media\\Icon", 1, true) ~= nil, "TOC declares minimal IconTexture")
+    assertEqual(NS.VERSION, tocVer, "Config NS.VERSION matches zt-yellow-pages.toc Version")
+    assertTrue(tocContent:find("## Title: ZT Yellow Pages", 1, true) ~= nil, "TOC Title is ZT Yellow Pages")
+    assertTrue(tocContent:find("## IconTexture: Interface\\AddOns\\zt-yellow-pages\\Media\\Icon", 1, true) ~= nil, "TOC declares minimal IconTexture")
     assertEqual(NS.PREFIX, "ZTYELP", "PREFIX")
     assertEqual(NS.CUSTOM_CHANNEL_NAME, "ZTYellowPages", "CUSTOM_CHANNEL_NAME")
     assertEqual(NS.MAX_PACKET_LEN, 200, "MAX_PACKET_LEN")
@@ -1923,7 +1925,7 @@ runTest("11. Modern v0.3.1 Dark-Slate Theme, Helpers, Zero Legacy Templates/Unic
     local mmBtn = NS.BuildMinimapButton(true)
     assertTrue(mmBtn ~= nil, "ZTYellowPagesMinimapButton created when Minimap exists")
     assertEqual(mmBtn._name, "ZTYellowPagesMinimapButton", "Minimap button name")
-    assertEqual(mmBtn.icon._texture[1], "Interface\\AddOns\\ZT-yellowpages\\Media\\Icon", "Minimap button uses custom minimal ZT-yellowpages icon")
+    assertEqual(mmBtn.icon._texture[1], "Interface\\AddOns\\zt-yellow-pages\\Media\\Icon", "Minimap button uses custom minimal zt-yellow-pages icon")
     assertEqual(mmBtn.icon._points[1][4], 0, "Minimap icon X offset centered (0)")
     assertEqual(mmBtn.icon._points[1][5], 0, "Minimap icon Y offset centered (0)")
     assertEqual(mmBtn.border._texture[1], "Interface\\Minimap\\MiniMap-TrackingBorder", "Minimap button uses MiniMap-TrackingBorder")
@@ -2677,7 +2679,7 @@ runTest("15. v0.5.0: Level Range Filter (1-60), Real Links & Tooltips, Auctionat
         API = {
             v1 = {
                 GetAuctionPriceByItemID = function(caller, itemID)
-                    assertEqual(caller, "ZT-yellowpages", "caller ID is ZT-yellowpages")
+                    assertEqual(caller, "zt-yellow-pages", "caller ID is zt-yellow-pages")
                     return mockPrices[itemID]
                 end,
                 GetAuctionPriceByItemLink = function(caller, link)
@@ -2763,19 +2765,19 @@ runTest("15. v0.5.0: Level Range Filter (1-60), Real Links & Tooltips, Auctionat
     resetMockEvents()
     f.auctionatorShopBtn:Click()
     assertEqual(#aucCalls.create, 1, "CreateShoppingList called once")
-    assertEqual(aucCalls.create[1].caller, "ZT-yellowpages", "CreateShoppingList caller is ZT-yellowpages")
-    assertEqual(aucCalls.create[1].listName, "ZT-yellowpages: Lionheart Helm", "listName uses default prefix")
+    assertEqual(aucCalls.create[1].caller, "zt-yellow-pages", "CreateShoppingList caller is zt-yellow-pages")
+    assertEqual(aucCalls.create[1].listName, "ZT Yellow Pages: Lionheart Helm", "listName uses default prefix")
     assertEqual(#aucCalls.create[1].terms, 5, "5 exact reagent search terms passed")
     assertEqual(#aucCalls.convert, 5, "ConvertToSearchString called for each reagent")
     assertEqual(aucCalls.convert[1].opts.isExact, true, "ConvertToSearchString uses isExact=true")
     assertTrue(f.auctionatorStatusText:GetText():find("5 mats", 1, true) ~= nil, "inline status feedback updated")
-    assertTrue(#mockState.chatMessages >= 1 and mockState.chatMessages[1]:find("Created Auctionator shopping list 'ZT-yellowpages: Lionheart Helm' (5 mats)", 1, true) ~= nil, "chat confirmation printed")
+    assertTrue(#mockState.chatMessages >= 1 and mockState.chatMessages[1]:find("Created Auctionator shopping list 'ZT Yellow Pages: Lionheart Helm' (5 mats)", 1, true) ~= nil, "chat confirmation printed")
 
     -- Verify fallback to AlterShoppingList if CreateShoppingList errors (e.g. list already exists)
     _G.Auctionator.API.v1.CreateShoppingList = function() error("already exists") end
     local okAlt, altName, altCnt = NS.CreateAuctionatorShoppingList(lhRecipe)
     assertEqual(okAlt, true, "falls back to AlterShoppingList cleanly")
-    assertEqual(altName, "ZT-yellowpages: Lionheart Helm", "AlterShoppingList list name matches")
+    assertEqual(altName, "ZT Yellow Pages: Lionheart Helm", "AlterShoppingList list name matches")
     assertEqual(altCnt, 5, "AlterShoppingList mat count matches")
     assertEqual(#aucCalls.alter, 1, "AlterShoppingList invoked once")
 
@@ -4600,7 +4602,7 @@ runTest("23. v1.1.0: Category-Unique Service Options, Anti-Spoof 1-Listing Cap, 
     f.serviceUnlockBtn:Click("LeftButton")
     assertEqual(#mockState.openedChats, 1, "Unlock 1+ Slots button prefilled admin whisper")
     assertEqual(mockState.openedChats[1],
-        "/w zerotier-forevernormal Hey, I'd like to unlock 1+ service listings (or Preferred/Spotlight) on ZT-yellowpages",
+        "/w zerotier-forevernormal Hey, I'd like to unlock 1+ service listings (or Preferred/Spotlight) on ZT Yellow Pages",
         "admin contact whisper targets primary shard admin")
 
     -- 3. Anti-spoof network cap: hacked peer sending 3 different SVC: packets without S~ is strictly capped at 1 newest listing
@@ -5964,7 +5966,7 @@ end)
 -- ============================================================================
 -- Summary
 -- ============================================================================
-print(string.format("\nZT-yellowpages v%s Test Summary: %d passed, %d failed", tostring(NS.VERSION), passed, failed))
+print(string.format("\nZT Yellow Pages (zt-yellow-pages) v%s Test Summary: %d passed, %d failed", tostring(NS.VERSION), passed, failed))
 if failed > 0 then
     os.exit(1)
 end

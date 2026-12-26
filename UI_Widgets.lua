@@ -5,8 +5,8 @@ if type(NS) ~= "table" then NS = {} end
 local function trim(s) if NS.Trim then return NS.Trim(s) end; return type(s) == "string" and (s:gsub("^%s+", ""):gsub("%s+$", "")) or "" end
 local function nowTime() if NS.Now then return NS.Now() end; return type(time) == "function" and time() or 0 end
 local function printMsg(text)
-    if type(DEFAULT_CHAT_FRAME) == "table" and type(DEFAULT_CHAT_FRAME.AddMessage) == "function" then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccff[ZT-yellowpages]|r " .. tostring(text))
-    elseif type(print) == "function" then print("[ZT-yellowpages] " .. tostring(text)) end
+    if type(DEFAULT_CHAT_FRAME) == "table" and type(DEFAULT_CHAT_FRAME.AddMessage) == "function" then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccff[ZT Yellow Pages]|r " .. tostring(text))
+    elseif type(print) == "function" then print("[ZT Yellow Pages] " .. tostring(text)) end
 end
 local function call(obj, method, ...) if obj and type(obj[method]) == "function" then return obj[method](obj, ...) end; return nil end
 local function hideTooltip() call(GameTooltip, "Hide") end
@@ -478,7 +478,7 @@ function NS.BuildMinimapButton(forceRebuild)
     call(btn, "SetHighlightTexture", "Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
 
     btn.bg = makeIcon(btn, 22, "Interface\\Minimap\\UI-Minimap-Background", nil, "CENTER", btn, "CENTER", 0, 0, "BACKGROUND")
-    btn.icon = makeIcon(btn, 20, NS.ICON_TEXTURE or "Interface\\AddOns\\ZT-yellowpages\\Media\\Icon", true, "CENTER", btn, "CENTER", 0, 0, "ARTWORK")
+    btn.icon = makeIcon(btn, 20, NS.ICON_TEXTURE or "Interface\\AddOns\\zt-yellow-pages\\Media\\Icon", true, "CENTER", btn, "CENTER", 0, 0, "ARTWORK")
     if btn.icon and type(btn.CreateMaskTexture) == "function" and type(btn.icon.AddMaskTexture) == "function" then
         pcall(function()
             local mask = btn:CreateMaskTexture()
@@ -515,7 +515,7 @@ function NS.BuildMinimapButton(forceRebuild)
     btn:SetScript("OnDragStop", function(self) self._isDragging = false; self:SetScript("OnUpdate", nil) end)
     btn:SetScript("OnEnter", function(self)
         if type(GameTooltip) == "table" and type(GameTooltip.SetOwner) == "function" then
-            GameTooltip:SetOwner(self, "ANCHOR_LEFT"); GameTooltip:AddLine("|cffffd100Yellow Pages|r |cff94a3b8(ZT-yellowpages)|r")
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT"); GameTooltip:AddLine("|cffffd100ZT Yellow Pages|r")
             for _, ln in ipairs({
                 { "Shard: " .. ((NS.FormatShardLabel and NS.FormatShardLabel()) or "Normal - Horde"), 0.80, 0.84, 0.90 },
                 { "Left-Click: Toggle Directory", 0.95, 0.80, 0.25 }, { "Right-Click: Sync Directory", 0.45, 0.85, 0.60 },

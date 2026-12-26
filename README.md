@@ -1,10 +1,10 @@
-# <img src="Media/Icon-512.png" width="32" align="absmiddle" alt="ZT-yellowpages" /> ZT-yellowpages (Yellow Pages)
+# <img src="Media/Icon-512.png" width="32" align="absmiddle" alt="ZT Yellow Pages" /> ZT Yellow Pages
 
 **Professions & Services Directory for World of Warcraft: Forever**
 
 Find crafters, specializations, missing recipes, and player services across your realm without spamming Trade chat.
 
-[CurseForge](https://www.curseforge.com/wow/addons/zt-yellow-pages) · [Download Latest Release](https://github.com/tysongoulding/ZT-yellowpages/releases/latest) · Interface `16001` · Slash commands: `/yp`, `/yellowpages`
+[CurseForge](https://www.curseforge.com/wow/addons/zt-yellow-pages) · [Download Latest Release](https://github.com/tysongoulding/zt-yellow-pages/releases/latest) · Interface `16001` · Slash commands: `/yp`, `/yellowpages`
 
 ---
 
@@ -23,10 +23,10 @@ Find crafters, specializations, missing recipes, and player services across your
 
 ## Install
 
-1. Download the latest `.zip` from [Releases](https://github.com/tysongoulding/ZT-yellowpages/releases/latest).
-2. Extract the `ZT-yellowpages` folder into:
+1. Download the latest `.zip` from [CurseForge](https://www.curseforge.com/wow/addons/zt-yellow-pages) or [Releases](https://github.com/tysongoulding/zt-yellow-pages/releases/latest).
+2. Extract the `zt-yellow-pages` folder into:
    ```text
-   <WoW Folder>\_forever_\Interface\AddOns\ZT-yellowpages
+   <WoW Folder>\_forever_\Interface\AddOns\zt-yellow-pages
    ```
 3. Launch WoW: Forever, open your profession window once to scan your recipes, and type `/yp`.
 
@@ -34,10 +34,10 @@ Find crafters, specializations, missing recipes, and player services across your
 <summary>Install via Git</summary>
 
 ```powershell
-git clone https://github.com/tysongoulding/ZT-yellowpages.git "<WoW Folder>\_forever_\Interface\AddOns\ZT-yellowpages"
+git clone https://github.com/tysongoulding/zt-yellow-pages.git "<WoW Folder>\_forever_\Interface\AddOns\zt-yellow-pages"
 ```
 
-Update anytime with `git -C "<WoW Folder>\_forever_\Interface\AddOns\ZT-yellowpages" pull`.
+Update anytime with `git -C "<WoW Folder>\_forever_\Interface\AddOns\zt-yellow-pages" pull`.
 
 </details>
 

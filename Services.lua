@@ -4,7 +4,7 @@ if type(NS) ~= "table" then NS = {} end
 local trim, nowTime, MAX_PACKET_LEN = NS.Trim, NS.Now, NS.MAX_PACKET_LEN or 200
 
 -- Lucide Sky-Blue & Gold 64x64 RGBA TGA Icons & Curated 1-Click Service Presets
-local ICON_BASE = NS.LUCIDE_ICON_BASE or "Interface\\AddOns\\ZT-yellowpages\\Media\\Icons\\"
+local ICON_BASE = NS.LUCIDE_ICON_BASE or "Interface\\AddOns\\zt-yellow-pages\\Media\\Icons\\"
 NS.SERVICE_ICONS = {
     All = ICON_BASE .. "layout-grid",
     ["Dungeons & Raids"] = ICON_BASE .. "castle",
@@ -645,7 +645,7 @@ end
 function NS.BuildServiceContactAdminWhisper(shardKey)
     local adminKey = type(NS.GetPrimaryShardAdmin) == "function" and NS.GetPrimaryShardAdmin(shardKey) or nil
     local target = (adminKey and type(NS.FormatWhisperTarget) == "function" and NS.FormatWhisperTarget(adminKey)) or tostring(adminKey or "Admin")
-    return string.format("/w %s Hey, I'd like to unlock 1+ service listings (or Preferred/Spotlight) on ZT-yellowpages", target)
+    return string.format("/w %s Hey, I'd like to unlock 1+ service listings (or Preferred/Spotlight) on ZT Yellow Pages", target)
 end
 
 function NS.PrefillAdminContactWhisper(shardKey)
