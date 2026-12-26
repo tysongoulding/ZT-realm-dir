@@ -4,7 +4,7 @@
 
 Find crafters, specializations, missing recipes, and player services across your realm without spamming Trade chat.
 
-[Download Latest Release](https://github.com/tysongoulding/ZT-yellowpages/releases/latest) · Interface `16001` · Slash commands: `/yp`, `/yellowpages`
+[CurseForge](https://www.curseforge.com/wow/addons/zt-yellow-pages) · [Download Latest Release](https://github.com/tysongoulding/ZT-yellowpages/releases/latest) · Interface `16001` · Slash commands: `/yp`, `/yellowpages`
 
 ---
 
